@@ -1,5 +1,12 @@
 __pycache__/
 *.pyc
 .venv/
+.venv-preview/
 *.egg-info/
 .env
+
+.vscode/
+.idea/
+.DS_Store
+*.swp
+*.swo

@@ -12,7 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 
-from . import core, db, events, jellyfin, jobs, scheduler, views
+from . import __version__, core, db, events, jellyfin, jobs, scheduler, views
 from .config import settings
 
 logging.basicConfig(level=settings.log_level)
@@ -168,4 +168,4 @@ def manual_scan():
 
 @app.get("/health")
 def health():
-    return {"status": "ok"}
+    return {"status": "ok", "version": __version__}

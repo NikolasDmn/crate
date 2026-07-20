@@ -17,21 +17,21 @@ $ crate pull "https://youtube.com/playlist?list=..."
 ## Who this is for
 
 **People moving to self-hosted music who are stuck on the migration step.**
-Standing up Jellyfin/Navidrome/whatever is the easy part; the part that
-actually stalls people is getting years of playlists into it without
-manually re-downloading and re-tagging every track by hand. Crate is that
-migration path: point it at a playlist, it becomes a real library entry.
+Standing up Jellyfin/Navidrome/whatever is the easy part. What actually
+stalls people is getting years of playlists into it without manually
+re-downloading and re-tagging every track by hand. Crate is that migration
+path: point it at a playlist, it becomes a real library entry.
 
 **People who want their listening available offline without buying whole
 albums for it.** A lot of what people actually listen to is scattered
 across single uploads, DJ sets, one-off covers, and mixes that don't exist
 as an "album" anywhere and aren't worth manually downloading and tagging
-one at a time — but are exactly the kind of thing you want on a phone with
-no signal. Crate handles that scattered, infrequent stuff at the same
+one at a time. They're exactly the kind of thing you want on a phone with
+no signal, and crate handles that scattered, infrequent stuff at the same
 "paste a link" cost as a full playlist.
 
-Crate isn't for people who want deep per-track metadata curation or a
-Spotify replacement for new-release listening — it's built around the
+Crate isn't for people who want deep per-track metadata curation, or a
+Spotify replacement for new-release listening. It's built around the
 YouTube-playlist workflow specifically.
 
 ## At a glance
@@ -40,7 +40,7 @@ YouTube-playlist workflow specifically.
 |---|---|
 | **Input** | Any YouTube playlist (or single video) URL |
 | **Output** | Tagged, cover-arted, loudness-normalized MP3s + an `.m3u`, ready for Jellyfin |
-| **Interfaces** | Web UI, CLI, JSON/SSE API — three doors, one shared core |
+| **Interfaces** | Web UI, CLI, and a JSON/SSE API, all three onto one shared core |
 | **Staying in sync** | Optional per-playlist scheduled re-checks, add-only by default |
 | **Deployment** | One Docker container, prebuilt image on GHCR |
 
@@ -79,14 +79,14 @@ YouTube-playlist workflow specifically.
 3. It writes an `.m3u` for the playlist and (optionally) pokes your Jellyfin
    server to rescan.
 4. If you mark the playlist "synced," a background scheduler periodically
-   re-checks the source YouTube playlist and pulls down anything new —
-   already-downloaded tracks are never re-fetched (`yt-dlp`'s download
+   re-checks the source YouTube playlist and pulls down anything new.
+   Already-downloaded tracks are never re-fetched (`yt-dlp`'s download
    archive), and by default nothing is ever deleted even if it disappears
    upstream (see [`PRUNE_REMOVED`](#configuration-reference)).
 
-Everything above is driven by one shared core (`crate/core.py`) — the web
-UI, the CLI, and the API are three different front doors onto the same
-logic, not three separate implementations.
+Everything above runs through one shared core (`crate/core.py`). The web UI,
+the CLI, and the API are three different front doors onto that same logic,
+not three separate implementations.
 
 ## How it works
 
@@ -108,31 +108,32 @@ logic, not three separate implementations.
                         db.py (SQLite: playlists, jobs, runs, tracks)
 ```
 
-A few things worth knowing if you're reading the code:
+A few implementation details worth knowing if you're reading the code:
 
-- **One job runner, three callers.** `jobs.py::run_pull_job` /
-  `run_check_job` is the single path that actually runs a download and
-  updates job/run state — the API's background tasks and the scheduler's
-  periodic check both go through it, so a scheduler-triggered sync is just
-  as visible (same progress bar, same SSE broadcast) as one you started by
-  hand.
-- **Per-slug locking.** `core.py` keeps an in-process `threading.Lock` per
-  playlist slug so a manual "check now" and a scheduler tick can't race on
-  the same yt-dlp download archive.
-- **Live updates over SSE.** `GET /events` is a hand-rolled Server-Sent
-  Events endpoint (`events.py`, pure `asyncio.Queue` +
-  `call_soon_threadsafe`, no extra dependency) that the web UI subscribes to
-  once on load. Job progress and playlist changes — including ones the
-  scheduler triggered while your tab was just sitting there — show up live.
-  Reloading mid-download doesn't lose the progress bar either: the server
-  stamps in-flight job state onto the page on render, and the client
-  repaints immediately before the SSE connection even opens.
-- **The "album" is fake, on purpose.** Jellyfin wants to match music to a
-  canonical album/artist. A YouTube playlist usually isn't one. Rather than
-  fight Jellyfin's metadata matching, crate stamps every track in a
-  playlist's folder with the same album (the playlist title) and the same
-  albumartist (`crate` by default, configurable) so Jellyfin has no choice
-  but to group the whole folder as one release.
+`jobs.py`'s `run_pull_job` and `run_check_job` are the only path that
+actually runs a download and updates job/run state. Both the API's
+background tasks and the scheduler's periodic check go through them, so a
+scheduler-triggered sync is just as visible (same progress bar, same SSE
+broadcast) as one you started by hand.
+
+`core.py` keeps an in-process `threading.Lock` per playlist slug, so a
+manual "check now" and a scheduler tick can't race on the same yt-dlp
+download archive.
+
+`GET /events` is a hand-rolled Server-Sent Events endpoint (`events.py`,
+plain `asyncio.Queue` and `call_soon_threadsafe`, no extra dependency). The
+web UI subscribes to it once on load, so job progress and playlist changes
+show up live, including ones the scheduler triggered while your tab was
+just sitting there. Reloading mid-download doesn't lose the progress bar
+either: the server stamps in-flight job state onto the page on render, and
+the client repaints immediately, before the SSE connection even opens.
+
+The "album" Jellyfin sees is fake on purpose. Jellyfin wants to match music
+to a canonical album and artist, and a YouTube playlist usually isn't one.
+Rather than fight that matching, crate stamps every track in a playlist's
+folder with the same album (the playlist title) and the same albumartist
+(`crate` by default, configurable), so Jellyfin has no choice but to group
+the whole folder as one release.
 
 ## Quick start (Docker)
 
@@ -164,7 +165,8 @@ services:
     restart: unless-stopped
 ```
 
-`.env` next to it:
+`.env` next to it (see [`.env.example`](.env.example) for a starting
+point):
 
 ```
 DATA_PATH=/mnt/whatever/docker
@@ -194,13 +196,13 @@ playlists show up in Jellyfin without any extra copy step. Open
 `http://<host>:8000`, paste a playlist URL, hit `[ PULL ]`.
 
 If your GHCR package is private, you'll need `docker login ghcr.io` with a
-classic PAT (`read:packages` scope) on the host pulling the image — a plain
+classic PAT (`read:packages` scope) on the host pulling the image. A plain
 GitHub password won't work.
 
 ## Configuration reference
 
 Every setting is an environment variable, backed by `crate/config.py`
-(`pydantic-settings`). Nothing is required to boot — Jellyfin scanning is
+(`pydantic-settings`). Nothing is required to boot; Jellyfin scanning is
 just silently skipped if the Jellyfin vars are unset.
 
 | Variable | Default | Meaning |
@@ -209,49 +211,47 @@ just silently skipped if the Jellyfin vars are unset.
 | `JELLYFIN_URL` | `""` | Base URL of your Jellyfin server. Leave unset to disable Jellyfin integration entirely. |
 | `JELLYFIN_API_KEY` | `""` | Jellyfin API key (Dashboard → API Keys). |
 | `JELLYFIN_USER_ID` | `""` | A Jellyfin user id, used for some scan/lookup calls. |
-| `JELLYFIN_LIBRARY_ID` | `""` | Library (or item) id to scope rescans to. If unset, a full library refresh is triggered instead — slower, but works with zero extra setup. |
+| `JELLYFIN_LIBRARY_ID` | `""` | Library (or item) id to scope rescans to. If unset, a full library refresh is triggered instead: slower, but works with zero extra setup. |
 | `SYNC_INTERVAL_HOURS` | `12.0` | Default interval between sync checks for playlists marked "synced." Override per playlist with `crate sync interval` / `POST /playlists/{slug}/interval`. |
-| `SCHEDULER_POLL_MINUTES` | `15.0` | How often the in-process scheduler wakes up to see which synced playlists are actually due — not the sync interval itself, just the polling granularity. |
+| `SCHEDULER_POLL_MINUTES` | `15.0` | How often the in-process scheduler wakes up to check which synced playlists are due. This is polling granularity, not the sync interval itself. |
 | `AUDIO_QUALITY` | `320k` | Passed straight to yt-dlp's `--audio-quality`. |
-| `RSGAIN_MODE` | `track` | `track` or `album` — whether loudness normalization treats each file independently or normalizes the whole playlist folder to one consistent level. |
+| `RSGAIN_MODE` | `track` | `track` or `album`: whether loudness normalization treats each file independently or normalizes the whole playlist folder to one consistent level. |
 | `PLAYLIST_ALBUMARTIST` | `crate` | The fake albumartist stamped onto every track (see [How it works](#how-it-works)). |
 | `MUSICBRAINZ_LOOKUP` | `true` | Best-effort MusicBrainz metadata enrichment per track. Rate-limited, never blocks a download on failure. |
-| `MUSICBRAINZ_CONTACT` | `crate-app (no-contact-configured)` | Sent as the MusicBrainz API contact/user-agent string — MusicBrainz asks for this on any automated client. |
+| `MUSICBRAINZ_CONTACT` | `crate-app (no-contact-configured)` | Sent as the MusicBrainz API contact/user-agent string; MusicBrainz asks for this on any automated client. |
 | `MUSICBRAINZ_TIMEOUT_SECONDS` | `5.0` | Per-lookup timeout. |
 | `PRUNE_REMOVED` | `false` | If `true`, a track that disappears from the source YouTube playlist is deleted locally on the next sync. Off by default: crate only ever adds, never removes, unless you opt in. |
 | `LOG_LEVEL` | `INFO` | Standard Python logging level. |
 
 ## Web UI
 
-A small, mobile-first, terminal-styled single page (`crate/web/`) — no
-frontend framework, no build step, just `style.css` + `app.js` served
+A small, mobile-first, terminal-styled single page (`crate/web/`). No
+frontend framework, no build step, just `style.css` and `app.js` served
 directly.
 
-- **Paste a link, get a live progress readout.** The submit box accepts one
-  URL per line for batch imports; each gets its own tracked job.
-  Progress renders as a boxed segment meter with a live track counter, not
-  a generic spinner.
-  - **Shelf** — every playlist you've ever pulled, grouped by sync state
-    (`SYNCED` / `ONE-OFF`), each with its cover art (pulled from the actual
-    embedded album art), track count, and last-checked time.
-- **Search + sort** — client-side filter box and a sort dropdown (newest
-  added / title / track count / recently checked); no round-trip needed,
-  `/playlists` already returns everything up front.
-- **Live, not just on load.** The page holds an `EventSource` connection to
-  `GET /events` for the whole session: a scheduler-triggered sync on a
-  playlist you're currently looking at updates in place, relative
-  timestamps ("3m ago") tick forward every 30s without a reload, and a page
-  refresh mid-download picks the in-flight progress bar right back up.
-- **Per-playlist controls** — toggle sync on/off, force a check now, or
-  remove the playlist (keeping files on disk unless you ask to purge).
-- Installable as a PWA (`manifest.json` + maskable icon) for a real
-  home-screen icon on mobile instead of a bookmark.
+- Paste one URL or several (one per line) and each gets its own tracked
+  job, with a live boxed progress meter and track counter instead of a
+  generic spinner.
+- The shelf lists every playlist you've pulled, grouped by sync state
+  (`SYNCED` / `ONE-OFF`), with cover art pulled from the actual embedded
+  album art, track count, and last-checked time.
+- A search box and sort dropdown filter the shelf client-side. `/playlists`
+  already returns everything up front, so there's no extra round trip.
+- The page holds an `EventSource` connection to `GET /events` for the
+  whole session. A scheduler-triggered sync on a playlist you're looking at
+  updates in place, relative timestamps like "3m ago" tick forward every
+  30 seconds without a reload, and refreshing mid-download picks the
+  in-flight progress bar right back up.
+- Per-playlist controls: toggle sync on or off, force a check now, or
+  remove the playlist (files stay on disk unless you ask to purge them).
+- Installable as a PWA (`manifest.json` plus a maskable icon), so "Add to
+  Home Screen" gives it a real icon instead of a browser bookmark.
 
 ## CLI reference
 
 Installed as the `crate` console script (`pyproject.toml`'s
 `[project.scripts]`). Every command shares the same SQLite state as the web
-UI/API — there's no separate CLI-only data path.
+UI/API. There's no separate CLI-only data path.
 
 ```
 crate pull <url>
@@ -288,12 +288,15 @@ crate rescan [slug]
 crate rm <slug> [--purge]
     Stop tracking a playlist. Files, the .m3u, and the yt-dlp download
     archive are kept unless --purge is given.
+
+crate --version
+    Print the installed version and exit.
 ```
 
 ## HTTP API reference
 
 The same FastAPI app (`crate/api.py`) that serves the web UI also exposes a
-plain JSON API — everything the UI does, you can script.
+plain JSON API: everything the UI does, you can script.
 
 | Method | Path | Description |
 |---|---|---|
@@ -309,11 +312,11 @@ plain JSON API — everything the UI does, you can script.
 | `POST` | `/playlists/{slug}/sync` | Body `{"enabled": true}`. Toggle scheduler sync for this playlist. |
 | `POST` | `/playlists/{slug}/check` | Force a sync check now, in the background. Returns `{"id": "<job_id>"}`. |
 | `POST` | `/jellyfin/scan` | Manually trigger a Jellyfin library scan. |
-| `GET` | `/health` | Liveness check, also used by the Docker `HEALTHCHECK`. |
+| `GET` | `/health` | Liveness check (includes the running version). Also used by the Docker `HEALTHCHECK`. |
 
 ## Jellyfin integration
 
-Crate doesn't touch Jellyfin's own database or file organization — it just:
+Crate doesn't touch Jellyfin's own database or file organization. It just:
 
 1. Downloads/tags files into a plain folder-per-playlist layout under
    `MUSIC_ROOT`, which you point a Jellyfin music library at.
@@ -322,7 +325,7 @@ Crate doesn't touch Jellyfin's own database or file organization — it just:
    periodic scan.
 
 To find your `JELLYFIN_LIBRARY_ID`: open the library in Jellyfin's web UI
-and check the URL — `.../web/#/music?topParentId=<this is it>`. Leaving it
+and check the URL: `.../web/#/music?topParentId=<this is it>`. Leaving it
 unset just means crate asks Jellyfin for a full refresh instead of a scoped
 one; everything still works, it's just a bigger hammer.
 
@@ -343,17 +346,17 @@ MUSIC_ROOT/
 
 `state.db` (`crate/db.py`) has four tables:
 
-- **`playlists`** — one row per tracked playlist: slug, title, source URL,
+- **`playlists`**: one row per tracked playlist. Slug, title, source URL,
   sync flag, per-playlist interval override, last-checked timestamp.
-- **`jobs`** — every download/check job ever run, with live `current`/
+- **`jobs`**: every download/check job ever run, with live `current`/
   `total` progress columns polled by the UI (or streamed over SSE) while
   it's in flight.
-- **`runs`** — full history of completed sync runs per playlist
-  (added/skipped/failed counts, error if any) — not just the latest one.
-- **`tracks`** — every track ever added to a playlist, keyed by
-  `(slug, video_id)`. Exists specifically to support `PRUNE_REMOVED`: without
-  knowing what was added and when, there'd be no safe way to tell "gone
-  from the source playlist" apart from "never was in it."
+- **`runs`**: full history of completed sync runs per playlist
+  (added/skipped/failed counts, error if any), not just the latest one.
+- **`tracks`**: every track ever added to a playlist, keyed by
+  `(slug, video_id)`. Exists specifically to support `PRUNE_REMOVED`.
+  Without knowing what was added and when, there'd be no safe way to tell
+  "gone from the source playlist" apart from "never was in it."
 
 ## Running from source
 
@@ -367,15 +370,15 @@ crate pull "https://youtube.com/playlist?list=..."   # try the CLI
 uvicorn crate.api:app --reload --port 8000            # or run the web/API
 ```
 
-Requires `ffmpeg` and `rsgain` on `PATH` for audio conversion and loudness
-normalization respectively — both are baked into the Docker image already;
-if you're running straight from source you'll need to install them
-yourself (`apt install ffmpeg`, then grab an `rsgain` release from
+Requires `ffmpeg` and `rsgain` on `PATH`, for audio conversion and loudness
+normalization respectively. Both are baked into the Docker image already;
+running straight from source means installing them yourself
+(`apt install ffmpeg`, then grab an `rsgain` release from
 [complexlogic/rsgain](https://github.com/complexlogic/rsgain/releases)).
 
 ## Building the image yourself
 
-Normally you don't need to — `docker-compose.yml` pulls
+Normally you don't need to. `docker-compose.yml` pulls
 `ghcr.io/nikolasdmn/crate:latest`, built automatically by
 [`.github/workflows/docker-build.yml`](.github/workflows/docker-build.yml)
 on every push to `master` (plus `v*.*.*` tags, plus manual dispatch). If you
@@ -396,19 +399,19 @@ No. Jellyfin reads whatever's on disk and organizes its own database/UI
 around it; crate only ever writes files into `MUSIC_ROOT/<slug>/` and
 optionally asks Jellyfin to rescan. Deleting crate's SQLite state doesn't
 touch your files, and deleting your files doesn't touch Jellyfin's own
-library database — the two are only ever connected by "files exist in a
+library database. The two are only ever connected by "files exist in a
 folder Jellyfin is watching."
 
 **How do I reset crate's state without losing downloaded music?**
-Stop the container, delete `MUSIC_ROOT/.crate/` (this is the SQLite DB +
-yt-dlp archives — none of your actual music), restart. Crate will treat
-every playlist as brand new next time you pull it; already-downloaded
-files stay right where they are, though yt-dlp will re-download anything
-whose archive record was just wiped unless you also keep the old
-`archives/<slug>.txt` files around.
+Stop the container, delete `MUSIC_ROOT/.crate/` (the SQLite DB plus yt-dlp
+archives, none of your actual music), restart. Crate will treat every
+playlist as brand new next time you pull it; already-downloaded files stay
+right where they are, though yt-dlp will re-download anything whose archive
+record was just wiped unless you also keep the old `archives/<slug>.txt`
+files around.
 
 **Why a fake albumartist instead of trying to match real metadata?**
-See [How it works](#how-it-works) — matching real per-track metadata means
+See [How it works](#how-it-works): matching real per-track metadata means
 Jellyfin fragments one playlist across a dozen "albums" based on whatever
 each video happens to claim. Forcing a shared, deliberately artificial
 album/albumartist per playlist folder is the simplest way to get Jellyfin
@@ -435,17 +438,21 @@ default.
 **`docker compose up` fails with `denied` pulling the GHCR image.**
 The package is private. `docker login ghcr.io -u <github-username>` on the
 host, using a classic Personal Access Token with the `read:packages` scope
-as the password — your regular GitHub password won't work here.
+as the password. Your regular GitHub password won't work here.
 
 **`docker compose up` fails with `manifest unknown`.**
-The image was never actually built for the tag you're pulling — check that
+The image was never actually built for the tag you're pulling. Check that
 [`.github/workflows/docker-build.yml`](.github/workflows/docker-build.yml)
 has actually run (Actions tab) and that its `on.push.branches` matches your
 repo's real default branch name (`master` here, not `main`).
 
 **A playlist shows the wrong track count / no cover art.**
-Track count is a live `glob("*.mp3")` over `MUSIC_ROOT/<slug>/` — if it
+Track count is a live `glob("*.mp3")` over `MUSIC_ROOT/<slug>/`. If it
 looks wrong, check that `MUSIC_ROOT` inside the container actually points
 at the volume you think it does. Cover art only appears if at least one
 downloaded track had embedded ID3 art to extract; not every YouTube upload
 has any.
+
+## License
+
+[MIT](LICENSE)

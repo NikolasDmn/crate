@@ -5,7 +5,7 @@ import sys
 
 import typer
 
-from . import core, db
+from . import __version__, core, db
 from .config import settings
 
 logging.basicConfig(level=settings.log_level)
@@ -15,8 +15,18 @@ sync_app = typer.Typer(help="Manage per-playlist sync state")
 app.add_typer(sync_app, name="sync")
 
 
+def _print_version(value: bool) -> None:
+    if value:
+        typer.echo(__version__)
+        raise typer.Exit()
+
+
 @app.callback()
-def _init() -> None:
+def _init(
+    version: bool = typer.Option(
+        False, "--version", callback=_print_version, is_eager=True, help="Show the version and exit."
+    )
+) -> None:
     settings.ensure_dirs()
     db.init_db()
 
