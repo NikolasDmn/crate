@@ -22,6 +22,12 @@ class Settings(BaseSettings):
     audio_quality: str = "320k"  # passed to yt-dlp --audio-quality
     rsgain_mode: str = "track"  # "track" or "album"
 
+    # Fake albumartist stamped onto every track in a playlist folder, so
+    # Jellyfin groups the whole folder as one cohesive "album" named after
+    # the playlist instead of fragmenting on whatever real album each track
+    # happens to claim.
+    playlist_albumartist: str = "crate"
+
     musicbrainz_lookup: bool = True
     musicbrainz_contact: str = "crate-app (no-contact-configured)"
     musicbrainz_timeout_seconds: float = 5.0

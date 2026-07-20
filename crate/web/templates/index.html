@@ -8,44 +8,67 @@
 </head>
 <body>
   <header>
-    <h1>crate</h1>
+    <span class="wordmark">CRATE</span>
+    <span class="tagline">yt rips &rarr; shelf</span>
   </header>
 
   <main>
-    <form id="submit-form">
+    <form id="submit-form" class="label-slot">
       <input
         id="url-input"
         type="url"
         inputmode="url"
-        placeholder="Paste YouTube playlist URL"
+        placeholder="paste playlist url&hellip;"
+        autocomplete="off"
         required
       >
-      <button type="submit">Pull</button>
+      <button type="submit" class="btn-primary">PULL</button>
     </form>
-    <p id="submit-status" class="status" hidden></p>
+
+    <div id="submit-deck" class="deck" hidden>
+      <div class="deck-row">
+        <span id="submit-deck-title" class="deck-title">&mdash;</span>
+        <span id="submit-deck-counter" class="counter">000/000</span>
+      </div>
+      <div id="submit-deck-meter" class="meter"></div>
+      <p id="submit-deck-message" class="deck-message"></p>
+    </div>
 
     <section id="playlists">
-      <h2>Playlists</h2>
+      <h2>Shelf <span class="count-badge">{{ playlists|length }}</span></h2>
       <ul id="playlist-list">
         {% for p in playlists %}
-        <li class="playlist" data-slug="{{ p.slug }}">
-          <div class="playlist-main">
-            <span class="playlist-title">{{ p.title }}</span>
-            <span class="playlist-meta">
-              {{ p.track_count }} track{{ "s" if p.track_count != 1 else "" }}
-              &middot; last checked: <span class="last-checked">{{ p.last_checked or "never" }}</span>
-            </span>
+        <li class="spine" data-slug="{{ p.slug }}">
+          <div class="spine-row">
+            <span class="led {{ 'led-on' if p.synced else 'led-off' }}"></span>
+            <div class="spine-main">
+              <span class="spine-title">{{ p.title }}</span>
+              <span class="spine-meta">
+                <span class="counter">{{ "%03d"|format(p.track_count) }}</span> tracks
+                <span class="sep">&middot;</span>
+                <span class="last-checked">{{ p.last_checked }}</span>
+              </span>
+            </div>
           </div>
-          <div class="playlist-actions">
+          <div class="spine-actions">
             <label class="switch">
               <input type="checkbox" class="sync-toggle" {% if p.synced %}checked{% endif %}>
-              <span>synced</span>
+              <span class="switch-track"><span class="switch-thumb"></span></span>
+              <span class="switch-label">sync</span>
             </label>
-            <button class="check-now">Check now</button>
+            <button class="check-now btn-ghost">check now</button>
+          </div>
+          <div class="deck deck-inline" hidden>
+            <div class="deck-row">
+              <span class="deck-title">&mdash;</span>
+              <span class="counter deck-counter">000/000</span>
+            </div>
+            <div class="meter"></div>
+            <p class="deck-message"></p>
           </div>
         </li>
         {% else %}
-        <li class="empty">No playlists yet -- paste a link above.</li>
+        <li class="empty">crate's empty. paste a link above to start filling it.</li>
         {% endfor %}
       </ul>
     </section>

@@ -100,17 +100,63 @@ def enrich_with_musicbrainz(track: DownloadedTrack) -> None:
     mb_artist = None
     if best.get("artist-credit"):
         mb_artist = best["artist-credit"][0].get("artist", {}).get("name")
-
-    mb_album = None
-    if best.get("release-list"):
-        mb_album = best["release-list"][0].get("title")
+    if not mb_artist:
+        return
 
     try:
         tags = EasyID3(track.path)
-        if mb_artist:
-            tags["artist"] = mb_artist
-        if mb_album:
-            tags["album"] = mb_album
+        tags["artist"] = mb_artist
         tags.save(track.path)
     except Exception as exc:  # noqa: BLE001
         log.debug("failed writing MB-enriched tags for %r: %s", track.path, exc)
+
+
+def finalize_playlist_tags(slug: str, playlist_title: str) -> None:
+    """Force a single, consistent album/albumartist across every track in a
+    playlist folder.
+
+    This runs last (after per-track MusicBrainz enrichment, which can only
+    ever speak to one recording at a time) so Jellyfin's tag-based grouping
+    sees one cohesive "album" named after the playlist, rather than a folder
+    of tracks each claiming a different real album from a different match.
+    It's a deliberately fake album -- the playlist itself is the real unit,
+    this just gives Jellyfin's music view something coherent to group on.
+    """
+    playlist_dir = settings.playlist_dir(slug)
+    for path in playlist_dir.glob("*.mp3"):
+        try:
+            tags = EasyID3(path)
+        except ID3NoHeaderError:
+            tags = EasyID3()
+            tags.save(path)
+            tags = EasyID3(path)
+        tags["album"] = playlist_title
+        tags["albumartist"] = settings.playlist_albumartist
+        tags.save(path)
+
+
+def write_folder_cover(slug: str) -> None:
+    """Drop a cover.jpg into the playlist folder from the first track's
+    embedded thumbnail, so Jellyfin has real local art for the fake album
+    instead of guessing via an online metadata provider.
+
+    Never overwrites an existing cover -- if you drop your own art in the
+    folder, it sticks.
+    """
+    from mutagen.id3 import ID3  # local import: only needed for raw APIC access
+
+    playlist_dir = settings.playlist_dir(slug)
+    if any(playlist_dir.glob("cover.*")):
+        return
+
+    for path in sorted(playlist_dir.glob("*.mp3")):
+        try:
+            id3 = ID3(path)
+        except Exception:  # noqa: BLE001
+            continue
+        apics = id3.getall("APIC")
+        if not apics:
+            continue
+        ext = "png" if "png" in apics[0].mime else "jpg"
+        (playlist_dir / f"cover.{ext}").write_bytes(apics[0].data)
+        return

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
@@ -41,11 +42,26 @@ class SyncToggle(BaseModel):
     enabled: bool
 
 
+def _progress_reporter(job_id: str):
+    def report(current: int, total: int, title: str) -> None:
+        with db.get_conn() as conn:
+            db.update_job(
+                conn,
+                job_id,
+                status="running",
+                message=f"Downloading {current}/{total}: {title}",
+                current=current,
+                total=total,
+            )
+
+    return report
+
+
 def _run_pull_job(job_id: str, url: str) -> None:
     with db.get_conn() as conn:
         db.update_job(conn, job_id, status="running")
     try:
-        result = core.pull_playlist(url)
+        result = core.pull_playlist(url, on_progress=_progress_reporter(job_id))
     except Exception as exc:  # noqa: BLE001
         with db.get_conn() as conn:
             db.update_job(conn, job_id, status="error", message=str(exc))
@@ -67,7 +83,7 @@ def _run_check_job(job_id: str, slug: str) -> None:
     with db.get_conn() as conn:
         db.update_job(conn, job_id, status="running")
     try:
-        result = core.sync_check(slug)
+        result = core.sync_check(slug, on_progress=_progress_reporter(job_id))
     except Exception as exc:  # noqa: BLE001
         with db.get_conn() as conn:
             db.update_job(conn, job_id, status="error", message=str(exc))
@@ -81,6 +97,23 @@ def _run_check_job(job_id: str, slug: str) -> None:
         )
 
 
+def _humanize(iso_ts: str | None) -> str:
+    if not iso_ts:
+        return "never checked"
+    then = datetime.fromisoformat(iso_ts)
+    delta = datetime.now(timezone.utc) - then
+    seconds = delta.total_seconds()
+    if seconds < 60:
+        return "just now"
+    if seconds < 3600:
+        return f"{int(seconds // 60)}m ago"
+    if seconds < 86400:
+        return f"{int(seconds // 3600)}h ago"
+    if seconds < 30 * 86400:
+        return f"{int(seconds // 86400)}d ago"
+    return then.strftime("%d %b %Y")
+
+
 def _playlist_view(p: db.Playlist) -> dict:
     track_count = len(list(settings.playlist_dir(p.slug).glob("*.mp3")))
     with db.get_conn() as conn:
@@ -90,7 +123,7 @@ def _playlist_view(p: db.Playlist) -> dict:
         "title": p.title,
         "url": p.url,
         "synced": p.synced,
-        "last_checked": p.last_checked,
+        "last_checked": _humanize(p.last_checked),
         "track_count": track_count,
         "last_run": run,
     }

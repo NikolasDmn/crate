@@ -27,6 +27,8 @@ CREATE TABLE IF NOT EXISTS jobs (
     url         TEXT,
     status      TEXT NOT NULL DEFAULT 'pending',
     message     TEXT,
+    current     INTEGER,
+    total       INTEGER,
     created_at  TEXT NOT NULL,
     updated_at  TEXT NOT NULL
 );
@@ -65,6 +67,11 @@ def get_conn() -> Iterator[sqlite3.Connection]:
 def init_db() -> None:
     with get_conn() as conn:
         conn.executescript(SCHEMA)
+        # Defensive migration for pre-existing dbs from before progress tracking.
+        existing_cols = {row["name"] for row in conn.execute("PRAGMA table_info(jobs)")}
+        for col in ("current", "total"):
+            if col not in existing_cols:
+                conn.execute(f"ALTER TABLE jobs ADD COLUMN {col} INTEGER")
 
 
 @dataclass
@@ -169,10 +176,20 @@ def create_job(conn: sqlite3.Connection, *, url: Optional[str] = None, slug: Opt
     return job_id
 
 
-def update_job(conn: sqlite3.Connection, job_id: str, *, status: str, message: str = "") -> None:
+def update_job(
+    conn: sqlite3.Connection,
+    job_id: str,
+    *,
+    status: str,
+    message: str = "",
+    current: Optional[int] = None,
+    total: Optional[int] = None,
+) -> None:
     conn.execute(
-        "UPDATE jobs SET status = ?, message = ?, updated_at = ? WHERE id = ?",
-        (status, message, _now(), job_id),
+        "UPDATE jobs SET status = ?, message = ?, "
+        "current = COALESCE(?, current), total = COALESCE(?, total), updated_at = ? "
+        "WHERE id = ?",
+        (status, message, current, total, _now(), job_id),
     )
 
 
