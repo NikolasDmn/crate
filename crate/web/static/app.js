@@ -86,7 +86,6 @@ async function runSingle(url) {
       document.getElementById("submit-deck-title").textContent =
         job.status === "success" ? "done" : "failed";
       if (job.status === "success") {
-        urlInput.value = "";
         setTimeout(() => location.reload(), 900);
       }
     },
@@ -126,7 +125,6 @@ async function runBatch(urls) {
       });
     });
   }
-  urlInput.value = "";
   setTimeout(() => location.reload(), 900);
 }
 
@@ -151,6 +149,10 @@ form.addEventListener("submit", async (e) => {
     .map((u) => u.trim())
     .filter(Boolean);
   if (urls.length === 0) return;
+
+  urlInput.value = "";
+  urlInput.rows = 1;
+
   if (urls.length === 1) {
     runSingle(urls[0]);
   } else {
@@ -196,9 +198,17 @@ document.querySelectorAll(".check-now").forEach((btn) => {
       onDone: (job) => {
         btn.disabled = false;
         btn.textContent = "check now";
+        if (job.status === "success") {
+          lastChecked.textContent = "just now";
+          if (!job.total) {
+            // Nothing new to download -- collapse the bar instead of
+            // leaving an empty, permanently "finished" progress box.
+            deck.hidden = true;
+            return;
+          }
+        }
         deck.querySelector(".deck-title").textContent =
           job.status === "success" ? "up to date" : "check failed";
-        if (job.status === "success") lastChecked.textContent = "just now";
       },
     });
   });
@@ -245,6 +255,22 @@ setInterval(() => {
 function renderJobIntoDeck(li, job) {
   const deck = li.querySelector(".deck-inline");
   const btn = li.querySelector(".check-now");
+
+  const finished = job.status === "success" || job.status === "error";
+
+  if (finished && job.status === "success") {
+    li.querySelector(".last-checked").textContent = "just now";
+  }
+
+  if (finished && job.status === "success" && !job.total) {
+    // Nothing new found -- don't leave an empty, permanently "finished"
+    // progress box sitting under the playlist.
+    deck.hidden = true;
+    btn.disabled = false;
+    btn.textContent = "check now";
+    return;
+  }
+
   deck.hidden = false;
 
   const meter = deck.querySelector(".meter");
@@ -258,20 +284,18 @@ function renderJobIntoDeck(li, job) {
   }
   if (job.message) message.textContent = job.message;
 
-  const finished = job.status === "success" || job.status === "error";
   meter.classList.toggle("pulse", !finished);
   title.textContent = finished
     ? job.status === "success"
-      ? "up to date"
-      : "check failed"
-    : "checking for new tracks…";
+      ? "done"
+      : "failed"
+    : job.total
+      ? "downloading…"
+      : "checking for new tracks…";
   message.className = "deck-message" + (finished ? ` ${job.status === "error" ? "error" : "success"}` : "");
 
   btn.disabled = !finished;
-  btn.textContent = finished ? "check now" : "checking…";
-  if (finished && job.status === "success") {
-    li.querySelector(".last-checked").textContent = "just now";
-  }
+  btn.textContent = finished ? "check now" : "syncing…";
 }
 
 function upsertSpineFromPlaylist(p) {

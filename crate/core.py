@@ -6,7 +6,7 @@ import threading
 from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
 from . import db, jellyfin, m3u, replaygain
 from .config import settings
@@ -95,13 +95,22 @@ def _resolve_slug(conn, yt_id: str, title: str) -> str:
 
 
 def pull_playlist(
-    url: str, *, mark_synced: bool = False, on_progress: Optional[ProgressCallback] = None
+    url: str,
+    *,
+    mark_synced: bool = False,
+    on_progress: Optional[ProgressCallback] = None,
+    on_slug_resolved: Optional[Callable[[str], None]] = None,
 ) -> RunResult:
     """Run the full workflow: download -> tag -> enrich -> ReplayGain ->
     finalize album/cover -> m3u -> Jellyfin scan. Shared by the CLI, the
     API, and the scheduler. Idempotent -- safe to call repeatedly on the
     same playlist, since yt-dlp's download archive means already-pulled
     tracks are skipped.
+
+    on_slug_resolved, if given, fires as soon as the slug is known -- before
+    any downloading starts. Callers that create a job before the slug
+    exists (an ad-hoc pull from a pasted url) use this to attach the job to
+    its playlist right away, so a page reload mid-download can find it.
     """
     info = probe_playlist(url)
 
@@ -110,6 +119,9 @@ def pull_playlist(
         db.upsert_playlist(conn, yt_id=info.yt_id, slug=slug, title=info.title, url=url)
         if mark_synced:
             db.set_synced(conn, slug, True)
+
+    if on_slug_resolved:
+        on_slug_resolved(slug)
 
     with _lock_for(slug):
         with db.get_conn() as conn:

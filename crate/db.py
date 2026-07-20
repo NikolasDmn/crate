@@ -235,6 +235,15 @@ def update_job(
     )
 
 
+def set_job_slug(conn: sqlite3.Connection, job_id: str, slug: str) -> None:
+    """Attach a job to the playlist it turned out to resolve to. Needed for
+    ad-hoc pulls: the slug isn't known until yt-dlp resolves the playlist,
+    which happens after the job row is created with slug=NULL -- without
+    this, latest_active_job() can never find an in-flight pull, so a reload
+    mid-download shows no progress at all."""
+    conn.execute("UPDATE jobs SET slug = ?, updated_at = ? WHERE id = ?", (slug, _now(), job_id))
+
+
 def get_job(conn: sqlite3.Connection, job_id: str) -> Optional[dict]:
     row = conn.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
     return dict(row) if row else None

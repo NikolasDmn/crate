@@ -46,14 +46,33 @@ def _finish(job_id: str, slug: str, status: str, message: str) -> None:
 
 
 def run_pull_job(job_id: str, url: str) -> None:
-    """Ad-hoc pull from a pasted url. The playlist (and its slug) isn't
-    known until core.pull_playlist resolves it, so unlike run_check_job this
-    doesn't broadcast live per-track progress -- just the final result, once
-    a slug exists to attach it to."""
+    """Ad-hoc pull from a pasted url. The playlist (and its slug) aren't
+    known until core.pull_playlist resolves them, so this attaches the job
+    to its playlist -- and starts broadcasting slug-aware progress -- via
+    on_slug_resolved as soon as that happens, rather than only at the very
+    end. Without this, a reload mid-download (or a second tab) has no way
+    to find the in-flight job for this playlist."""
     with db.get_conn() as conn:
         db.update_job(conn, job_id, status="running")
+
+    resolved_slug: dict[str, Optional[str]] = {"value": None}
+
+    def on_slug_resolved(slug: str) -> None:
+        resolved_slug["value"] = slug
+        with db.get_conn() as conn:
+            db.set_job_slug(conn, job_id, slug)
+            playlist = db.get_playlist_by_slug(conn, slug)
+        events.broadcast(
+            {"type": "job", "id": job_id, "slug": slug, "status": "running", "message": "downloading…"}
+        )
+        if playlist is not None:
+            events.broadcast({"type": "playlist", **views.playlist_view(playlist)})
+
+    def on_progress(current: int, total: int, title: str) -> None:
+        _progress_reporter(job_id, resolved_slug["value"])(current, total, title)
+
     try:
-        result = core.pull_playlist(url, on_progress=_progress_reporter(job_id))
+        result = core.pull_playlist(url, on_progress=on_progress, on_slug_resolved=on_slug_resolved)
     except Exception as exc:  # noqa: BLE001
         with db.get_conn() as conn:
             db.update_job(conn, job_id, status="error", message=str(exc))
