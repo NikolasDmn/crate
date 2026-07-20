@@ -4,24 +4,29 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
   <title>crate</title>
+  <meta name="theme-color" content="#151312">
+  <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/static/icon-maskable.svg">
+  <link rel="manifest" href="/static/manifest.json">
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
   <header>
+    <img class="logo-mark" src="/static/icon.svg" alt="">
     <span class="wordmark">CRATE</span>
     <span class="tagline">yt rips &rarr; shelf</span>
   </header>
 
   <main>
     <form id="submit-form" class="label-slot">
-      <input
+      <textarea
         id="url-input"
-        type="url"
+        rows="1"
         inputmode="url"
-        placeholder="paste playlist url&hellip;"
+        placeholder="paste playlist url(s)&hellip;"
         autocomplete="off"
         required
-      >
+      ></textarea>
       <button type="submit" class="btn-primary">PULL</button>
     </form>
 
@@ -34,19 +39,47 @@
       <p id="submit-deck-message" class="deck-message"></p>
     </div>
 
+    <ul id="bulk-queue" hidden></ul>
+
     <section id="playlists">
       <h2>Shelf <span class="count-badge">{{ playlists|length }}</span></h2>
+
+      <div class="shelf-toolbar">
+        <input type="search" id="shelf-search" placeholder="filter&hellip;" autocomplete="off">
+        <select id="shelf-sort">
+          <option value="added">newest added</option>
+          <option value="title">title (a&ndash;z)</option>
+          <option value="tracks">most tracks</option>
+          <option value="checked">recently checked</option>
+        </select>
+      </div>
+
       <ul id="playlist-list">
         {% for p in playlists %}
-        <li class="spine" data-slug="{{ p.slug }}">
+        <li class="spine" data-slug="{{ p.slug }}"
+            data-title="{{ p.title }}"
+            data-synced="{{ 'true' if p.synced else 'false' }}"
+            data-track-count="{{ p.track_count }}"
+            data-last-checked-iso="{{ p.last_checked_iso or '' }}"
+            data-created-at="{{ p.created_at }}"
+            {% if p.active_job %}
+            data-job-id="{{ p.active_job.id }}"
+            data-job-status="{{ p.active_job.status }}"
+            data-job-current="{{ p.active_job.current or 0 }}"
+            data-job-total="{{ p.active_job.total or 0 }}"
+            data-job-message="{{ p.active_job.message or '' }}"
+            {% endif %}>
           <div class="spine-row">
+            {% if p.has_cover %}
+            <img class="spine-cover" src="/playlists/{{ p.slug }}/cover" alt="">
+            {% endif %}
             <span class="led {{ 'led-on' if p.synced else 'led-off' }}"></span>
             <div class="spine-main">
               <span class="spine-title">{{ p.title }}</span>
               <span class="spine-meta">
                 <span class="counter">{{ "%03d"|format(p.track_count) }}</span> tracks
                 <span class="sep">&middot;</span>
-                <span class="last-checked">{{ p.last_checked }}</span>
+                <span class="last-checked" data-checked-iso="{{ p.last_checked_iso or '' }}">{{ p.last_checked }}</span>
               </span>
             </div>
           </div>
@@ -56,7 +89,10 @@
               <span class="switch-track"><span class="switch-thumb"></span></span>
               <span class="switch-label">sync</span>
             </label>
-            <button class="check-now btn-ghost">check now</button>
+            <span class="spine-actions-right">
+              <button class="check-now btn-ghost">check now</button>
+              <button class="remove-playlist btn-ghost btn-danger" title="Stop tracking this playlist (keeps files)">remove</button>
+            </span>
           </div>
           <div class="deck deck-inline" hidden>
             <div class="deck-row">

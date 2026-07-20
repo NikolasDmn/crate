@@ -1,0 +1,16 @@
+{
+  "name": "crate",
+  "short_name": "crate",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#151312",
+  "theme_color": "#151312",
+  "icons": [
+    {
+      "src": "/static/icon-maskable.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

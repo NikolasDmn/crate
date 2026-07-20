@@ -43,6 +43,17 @@ CREATE TABLE IF NOT EXISTS runs (
     failed      INTEGER NOT NULL DEFAULT 0,
     error       TEXT
 );
+
+-- Maps each downloaded file back to its source video id, per playlist.
+-- Exists so PRUNE_REMOVED can know which local file to delete when a video
+-- disappears from the source playlist -- filenames alone don't encode this.
+CREATE TABLE IF NOT EXISTS tracks (
+    slug        TEXT NOT NULL,
+    video_id    TEXT NOT NULL,
+    path        TEXT NOT NULL,
+    added_at    TEXT NOT NULL,
+    PRIMARY KEY (slug, video_id)
+);
 """
 
 
@@ -143,6 +154,37 @@ def set_synced(conn: sqlite3.Connection, slug: str, synced: bool) -> None:
     conn.execute("UPDATE playlists SET synced = ? WHERE slug = ?", (int(synced), slug))
 
 
+def set_interval(conn: sqlite3.Connection, slug: str, hours: Optional[float]) -> None:
+    """Per-playlist sync interval override. None clears it back to the
+    global SYNC_INTERVAL_HOURS default (see due_for_sync)."""
+    conn.execute("UPDATE playlists SET interval_hours = ? WHERE slug = ?", (hours, slug))
+
+
+def delete_playlist(conn: sqlite3.Connection, slug: str) -> None:
+    """Drop a playlist's DB rows (playlist + its jobs/runs/tracks history).
+    Does not touch anything on disk -- see core.remove_playlist for that."""
+    conn.execute("DELETE FROM jobs WHERE slug = ?", (slug,))
+    conn.execute("DELETE FROM runs WHERE slug = ?", (slug,))
+    conn.execute("DELETE FROM tracks WHERE slug = ?", (slug,))
+    conn.execute("DELETE FROM playlists WHERE slug = ?", (slug,))
+
+
+def record_track(conn: sqlite3.Connection, slug: str, video_id: str, path: str) -> None:
+    conn.execute(
+        "INSERT OR REPLACE INTO tracks (slug, video_id, path, added_at) VALUES (?, ?, ?, ?)",
+        (slug, video_id, path, _now()),
+    )
+
+
+def tracks_for_playlist(conn: sqlite3.Connection, slug: str) -> list[dict]:
+    rows = conn.execute("SELECT * FROM tracks WHERE slug = ?", (slug,)).fetchall()
+    return [dict(r) for r in rows]
+
+
+def delete_track(conn: sqlite3.Connection, slug: str, video_id: str) -> None:
+    conn.execute("DELETE FROM tracks WHERE slug = ? AND video_id = ?", (slug, video_id))
+
+
 def touch_last_checked(conn: sqlite3.Connection, slug: str) -> None:
     conn.execute("UPDATE playlists SET last_checked = ? WHERE slug = ?", (_now(), slug))
 
@@ -198,6 +240,18 @@ def get_job(conn: sqlite3.Connection, job_id: str) -> Optional[dict]:
     return dict(row) if row else None
 
 
+def latest_active_job(conn: sqlite3.Connection, slug: str) -> Optional[dict]:
+    """The in-flight job (if any) for a playlist -- used so a page reload
+    mid-download can immediately resume showing live progress instead of
+    the deck just disappearing."""
+    row = conn.execute(
+        "SELECT * FROM jobs WHERE slug = ? AND status IN ('pending', 'running') "
+        "ORDER BY created_at DESC LIMIT 1",
+        (slug,),
+    ).fetchone()
+    return dict(row) if row else None
+
+
 # --- runs -------------------------------------------------------------------
 
 
@@ -229,3 +283,10 @@ def last_run(conn: sqlite3.Connection, slug: str) -> Optional[dict]:
         "SELECT * FROM runs WHERE slug = ? ORDER BY id DESC LIMIT 1", (slug,)
     ).fetchone()
     return dict(row) if row else None
+
+
+def recent_runs(conn: sqlite3.Connection, slug: str, limit: int = 20) -> list[dict]:
+    rows = conn.execute(
+        "SELECT * FROM runs WHERE slug = ? ORDER BY id DESC LIMIT ?", (slug, limit)
+    ).fetchall()
+    return [dict(r) for r in rows]

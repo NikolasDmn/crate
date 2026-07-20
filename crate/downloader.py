@@ -38,6 +38,48 @@ class DownloadedTrack:
     video_id: str
 
 
+@dataclass
+class BatchResult:
+    tracks: list[DownloadedTrack]
+    skipped: int
+    failed: int
+
+
+def _read_archive_ids(archive_path: Path) -> set[str]:
+    if not archive_path.exists():
+        return set()
+    ids = set()
+    for line in archive_path.read_text().splitlines():
+        parts = line.strip().split()
+        if parts:
+            ids.add(parts[-1])
+    return ids
+
+
+def remove_from_archive(archive_path: Path, video_id: str) -> None:
+    """Drop one id from the download-archive file, so that if it later
+    reappears in the source playlist, it gets re-downloaded rather than
+    being treated as already-pulled forever. Used by PRUNE_REMOVED."""
+    if not archive_path.exists():
+        return
+    lines = archive_path.read_text().splitlines()
+    kept = [line for line in lines if line.strip().split()[-1:] != [video_id]]
+    archive_path.write_text("\n".join(kept) + ("\n" if kept else ""))
+
+
+def _flat_entry_ids(url: str) -> list[str]:
+    """Cheap metadata-only lookup of every entry id -- used only to work out
+    accurate skipped/failed counts when the real download call returns None
+    (which happens when everything in it was already fully archived)."""
+    opts = {"quiet": True, "no_warnings": True, "extract_flat": "in_playlist", "skip_download": True}
+    with yt_dlp.YoutubeDL(opts) as ydl:
+        info = ydl.extract_info(url, download=False)
+    if info is None:
+        return []
+    entries = info.get("entries") if "entries" in info else [info]
+    return [e["id"] for e in (entries or []) if e and e.get("id")]
+
+
 def probe_playlist(url: str) -> PlaylistInfo:
     """Cheap metadata-only lookup (no download) to get playlist id/title."""
     opts = {
@@ -57,7 +99,7 @@ def probe_playlist(url: str) -> PlaylistInfo:
 
 def download_new_tracks(
     url: str, slug: str, on_progress: Optional[ProgressCallback] = None
-) -> list[DownloadedTrack]:
+) -> BatchResult:
     """Download any tracks not already in this playlist's archive file.
 
     Idempotent: yt-dlp's --download-archive means already-pulled tracks are
@@ -71,6 +113,7 @@ def download_new_tracks(
     playlist_dir = settings.playlist_dir(slug)
     playlist_dir.mkdir(parents=True, exist_ok=True)
     archive_path = settings.archive_path(slug)
+    previously_archived = _read_archive_ids(archive_path)
 
     quality = settings.audio_quality.lower().rstrip("k")
 
@@ -107,23 +150,39 @@ def download_new_tracks(
         info = ydl.extract_info(url, download=True)
 
     if info is None:
-        return []
+        # A lone already-archived video (not a playlist) makes yt-dlp return
+        # None entirely rather than a dict with a skipped entry -- there's
+        # nothing to inspect, so fall back to a cheap flat probe just to
+        # count this correctly as skipped vs failed.
+        flat_ids = _flat_entry_ids(url)
+        skipped = sum(1 for vid in flat_ids if vid in previously_archived)
+        failed = len(flat_ids) - skipped
+        return BatchResult(tracks=[], skipped=skipped, failed=failed)
 
     entries = info.get("entries") if "entries" in info else [info]
     tracks: list[DownloadedTrack] = []
+    skipped = 0
+    failed = 0
     for idx, entry in enumerate(entries or [], start=1):
         if not entry:
+            # ignoreerrors swallowed an extraction failure -- entry is None.
+            failed += 1
             continue
         requested = entry.get("requested_downloads")
         if not requested:
-            # Already in archive (skipped) or extraction failed -- not new.
+            # No new file produced: either already in the archive from a
+            # previous run (skipped, expected) or this entry's download
+            # failed for some other reason (counted as failed).
+            if entry.get("id") in previously_archived:
+                skipped += 1
+            else:
+                failed += 1
             continue
         filepath = requested[0].get("filepath")
-        if not filepath:
+        if not filepath or not Path(filepath).exists():
+            failed += 1
             continue
         path = Path(filepath)
-        if not path.exists():
-            continue
         tracks.append(
             DownloadedTrack(
                 path=path,
@@ -133,4 +192,4 @@ def download_new_tracks(
                 video_id=entry.get("id") or "",
             )
         )
-    return tracks
+    return BatchResult(tracks=tracks, skipped=skipped, failed=failed)

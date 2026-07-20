@@ -15,6 +15,7 @@ services:
       - AUDIO_QUALITY=${AUDIO_QUALITY:-320k}
       - RSGAIN_MODE=${RSGAIN_MODE:-track}
       - MUSICBRAINZ_LOOKUP=${MUSICBRAINZ_LOOKUP:-true}
+      - PRUNE_REMOVED=${PRUNE_REMOVED:-false}
     restart: unless-stopped
     labels:
       - traefik.enable=true

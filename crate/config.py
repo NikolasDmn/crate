@@ -32,6 +32,11 @@ class Settings(BaseSettings):
     musicbrainz_contact: str = "crate-app (no-contact-configured)"
     musicbrainz_timeout_seconds: float = 5.0
 
+    # Off by default: tracks are only ever added, never removed, even if
+    # they disappear from the source YouTube playlist. Flip this on if you'd
+    # rather crate mirror the source playlist exactly (delete-on-removal).
+    prune_removed: bool = False
+
     log_level: str = "INFO"
 
     @property

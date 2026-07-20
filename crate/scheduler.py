@@ -4,7 +4,7 @@ import logging
 
 from apscheduler.schedulers.background import BackgroundScheduler
 
-from . import core, db
+from . import db, jobs
 from .config import settings
 
 log = logging.getLogger(__name__)
@@ -17,8 +17,13 @@ def _check_due_playlists() -> None:
         due = db.due_for_sync(conn, settings.sync_interval_hours)
     for playlist in due:
         log.info("sync check due for %s", playlist.slug)
+        with db.get_conn() as conn:
+            job_id = db.create_job(conn, slug=playlist.slug)
         try:
-            core.pull_playlist(playlist.url)
+            # Routed through jobs.run_check_job (not core.pull_playlist
+            # directly) so a scheduler-triggered sync is exactly as visible
+            # -- live progress + a playlist broadcast -- as a manual check.
+            jobs.run_check_job(job_id, playlist.slug)
         except Exception:  # noqa: BLE001 -- one bad playlist shouldn't kill the loop
             log.exception("scheduled sync check failed for %s", playlist.slug)
 

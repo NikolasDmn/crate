@@ -1,17 +1,18 @@
 from __future__ import annotations
 
+import asyncio
+import json
 import logging
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 
-from . import core, db, jellyfin, scheduler
+from . import core, db, events, jellyfin, jobs, scheduler, views
 from .config import settings
 
 logging.basicConfig(level=settings.log_level)
@@ -24,6 +25,7 @@ WEB_DIR = Path(__file__).parent / "web"
 async def lifespan(app: FastAPI):
     settings.ensure_dirs()
     db.init_db()
+    events.bind_loop(asyncio.get_running_loop())
     scheduler.start()
     yield
     scheduler.shutdown()
@@ -42,91 +44,8 @@ class SyncToggle(BaseModel):
     enabled: bool
 
 
-def _progress_reporter(job_id: str):
-    def report(current: int, total: int, title: str) -> None:
-        with db.get_conn() as conn:
-            db.update_job(
-                conn,
-                job_id,
-                status="running",
-                message=f"Downloading {current}/{total}: {title}",
-                current=current,
-                total=total,
-            )
-
-    return report
-
-
-def _run_pull_job(job_id: str, url: str) -> None:
-    with db.get_conn() as conn:
-        db.update_job(conn, job_id, status="running")
-    try:
-        result = core.pull_playlist(url, on_progress=_progress_reporter(job_id))
-    except Exception as exc:  # noqa: BLE001
-        with db.get_conn() as conn:
-            db.update_job(conn, job_id, status="error", message=str(exc))
-        return
-    if result.error:
-        with db.get_conn() as conn:
-            db.update_job(conn, job_id, status="error", message=result.error)
-        return
-    with db.get_conn() as conn:
-        db.update_job(
-            conn,
-            job_id,
-            status="success",
-            message=f"{result.added} new track(s) added to '{result.title}'",
-        )
-
-
-def _run_check_job(job_id: str, slug: str) -> None:
-    with db.get_conn() as conn:
-        db.update_job(conn, job_id, status="running")
-    try:
-        result = core.sync_check(slug, on_progress=_progress_reporter(job_id))
-    except Exception as exc:  # noqa: BLE001
-        with db.get_conn() as conn:
-            db.update_job(conn, job_id, status="error", message=str(exc))
-        return
-    with db.get_conn() as conn:
-        db.update_job(
-            conn,
-            job_id,
-            status="error" if result.error else "success",
-            message=result.error or f"{result.added} new track(s)",
-        )
-
-
-def _humanize(iso_ts: str | None) -> str:
-    if not iso_ts:
-        return "never checked"
-    then = datetime.fromisoformat(iso_ts)
-    delta = datetime.now(timezone.utc) - then
-    seconds = delta.total_seconds()
-    if seconds < 60:
-        return "just now"
-    if seconds < 3600:
-        return f"{int(seconds // 60)}m ago"
-    if seconds < 86400:
-        return f"{int(seconds // 3600)}h ago"
-    if seconds < 30 * 86400:
-        return f"{int(seconds // 86400)}d ago"
-    return then.strftime("%d %b %Y")
-
-
-def _playlist_view(p: db.Playlist) -> dict:
-    track_count = len(list(settings.playlist_dir(p.slug).glob("*.mp3")))
-    with db.get_conn() as conn:
-        run = db.last_run(conn, p.slug)
-    return {
-        "slug": p.slug,
-        "title": p.title,
-        "url": p.url,
-        "synced": p.synced,
-        "last_checked": _humanize(p.last_checked),
-        "track_count": track_count,
-        "last_run": run,
-    }
+class IntervalUpdate(BaseModel):
+    hours: float | None = None
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -134,15 +53,38 @@ def index(request: Request):
     with db.get_conn() as conn:
         playlists = db.list_playlists(conn)
     return templates.TemplateResponse(
-        request, "index.html", {"playlists": [_playlist_view(p) for p in playlists]}
+        request, "index.html", {"playlists": [views.playlist_view(p) for p in playlists]}
     )
+
+
+@app.get("/events")
+async def event_stream(request: Request):
+    """Server-sent events: job progress + playlist updates, so background
+    scheduler activity is visible live and a page reload mid-download can
+    resume showing progress instead of the deck just vanishing."""
+    queue = events.subscribe()
+
+    async def gen():
+        try:
+            while True:
+                if await request.is_disconnected():
+                    break
+                try:
+                    event = await asyncio.wait_for(queue.get(), timeout=15)
+                    yield f"data: {json.dumps(event)}\n\n"
+                except asyncio.TimeoutError:
+                    yield ": keepalive\n\n"
+        finally:
+            events.unsubscribe(queue)
+
+    return StreamingResponse(gen(), media_type="text/event-stream")
 
 
 @app.post("/jobs")
 def submit_job(payload: SubmitUrl, background_tasks: BackgroundTasks):
     with db.get_conn() as conn:
         job_id = db.create_job(conn, url=payload.url)
-    background_tasks.add_task(_run_pull_job, job_id, payload.url)
+    background_tasks.add_task(jobs.run_pull_job, job_id, payload.url)
     return {"id": job_id}
 
 
@@ -159,7 +101,42 @@ def get_job(job_id: str):
 def list_playlists():
     with db.get_conn() as conn:
         playlists = db.list_playlists(conn)
-    return [_playlist_view(p) for p in playlists]
+    return [views.playlist_view(p) for p in playlists]
+
+
+@app.post("/playlists/{slug}/interval")
+def set_interval(slug: str, payload: IntervalUpdate):
+    with db.get_conn() as conn:
+        playlist = db.get_playlist_by_slug(conn, slug)
+        if playlist is None:
+            raise HTTPException(404, "playlist not found")
+        db.set_interval(conn, slug, payload.hours)
+    return {"slug": slug, "interval_hours": payload.hours}
+
+
+@app.get("/playlists/{slug}/runs")
+def playlist_runs(slug: str, limit: int = 20):
+    with db.get_conn() as conn:
+        if db.get_playlist_by_slug(conn, slug) is None:
+            raise HTTPException(404, "playlist not found")
+        return db.recent_runs(conn, slug, limit=limit)
+
+
+@app.delete("/playlists/{slug}")
+def delete_playlist(slug: str, purge: bool = False):
+    try:
+        core.remove_playlist(slug, purge=purge)
+    except ValueError:
+        raise HTTPException(404, "playlist not found")
+    return {"slug": slug, "purged": purge}
+
+
+@app.get("/playlists/{slug}/cover")
+def playlist_cover(slug: str):
+    path = views.cover_path(slug)
+    if path is None:
+        raise HTTPException(404, "no cover art for this playlist")
+    return FileResponse(path)
 
 
 @app.post("/playlists/{slug}/sync")
@@ -179,7 +156,7 @@ def check_now(slug: str, background_tasks: BackgroundTasks):
         if playlist is None:
             raise HTTPException(404, "playlist not found")
         job_id = db.create_job(conn, slug=slug)
-    background_tasks.add_task(_run_check_job, job_id, slug)
+    background_tasks.add_task(jobs.run_check_job, job_id, slug)
     return {"id": job_id}
 
 

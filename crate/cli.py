@@ -21,6 +21,15 @@ def _init() -> None:
     db.init_db()
 
 
+def _summarize(result: core.RunResult) -> str:
+    parts = [f"{result.added} new track(s)"]
+    if result.skipped:
+        parts.append(f"{result.skipped} already had")
+    if result.failed:
+        parts.append(f"{result.failed} failed")
+    return ", ".join(parts)
+
+
 @app.command()
 def pull(url: str) -> None:
     """One-off pull of a playlist (not marked synced)."""
@@ -28,10 +37,7 @@ def pull(url: str) -> None:
     if result.error:
         typer.secho(f"Failed: {result.error}", fg=typer.colors.RED)
         raise typer.Exit(1)
-    typer.secho(
-        f"'{result.title}' ({result.slug}): {result.added} new track(s)",
-        fg=typer.colors.GREEN,
-    )
+    typer.secho(f"'{result.title}' ({result.slug}): {_summarize(result)}", fg=typer.colors.GREEN)
 
 
 @sync_app.command("enable")
@@ -56,6 +62,27 @@ def sync_disable(playlist_name: str) -> None:
     typer.echo(f"Sync disabled for {playlist_name}")
 
 
+@sync_app.command("interval")
+def sync_interval(
+    playlist_name: str, hours: float = typer.Argument(None, help="Omit to clear override")
+) -> None:
+    """Set (or clear) a per-playlist sync-check interval override.
+
+    Without HOURS, clears the override so this playlist falls back to the
+    global SYNC_INTERVAL_HOURS default.
+    """
+    with db.get_conn() as conn:
+        playlist = db.get_playlist_by_slug(conn, playlist_name)
+        if playlist is None:
+            typer.secho(f"No such playlist: {playlist_name}", fg=typer.colors.RED)
+            raise typer.Exit(1)
+        db.set_interval(conn, playlist_name, hours)
+    if hours is None:
+        typer.echo(f"Interval override cleared for {playlist_name} (using global default)")
+    else:
+        typer.echo(f"{playlist_name} will be checked every {hours}h")
+
+
 @sync_app.command("check")
 def sync_check(playlist_name: str) -> None:
     """Force an out-of-band sync run now, regardless of schedule."""
@@ -67,7 +94,7 @@ def sync_check(playlist_name: str) -> None:
     if result.error:
         typer.secho(f"Failed: {result.error}", fg=typer.colors.RED)
         raise typer.Exit(1)
-    typer.secho(f"{result.added} new track(s) for {result.slug}", fg=typer.colors.GREEN)
+    typer.secho(f"{result.slug}: {_summarize(result)}", fg=typer.colors.GREEN)
 
 
 @sync_app.command("list")
@@ -80,7 +107,27 @@ def sync_list() -> None:
     for p in playlists:
         state = "synced" if p.synced else "one-off"
         last = p.last_checked or "never"
-        typer.echo(f"{p.slug:30} {state:8} last checked: {last}")
+        interval = f" (every {p.interval_hours}h)" if p.interval_hours else ""
+        typer.echo(f"{p.slug:30} {state:8}{interval} last checked: {last}")
+
+
+@app.command()
+def rm(
+    playlist_name: str,
+    purge: bool = typer.Option(
+        False, "--purge", help="Also delete the downloaded tracks, m3u, and archive on disk"
+    ),
+) -> None:
+    """Stop tracking a playlist. Keeps downloaded files unless --purge is given."""
+    try:
+        core.remove_playlist(playlist_name, purge=purge)
+    except ValueError as exc:
+        typer.secho(str(exc), fg=typer.colors.RED)
+        raise typer.Exit(1)
+    if purge:
+        typer.echo(f"Removed {playlist_name} and deleted its files.")
+    else:
+        typer.echo(f"Removed {playlist_name} (files kept on disk).")
 
 
 @app.command()
@@ -110,8 +157,34 @@ def status() -> None:
             if run["error"]:
                 run_summary = f"last run FAILED: {run['error']}"
             else:
-                run_summary = f"last run added {run['added']} track(s) at {run['finished_at']}"
+                bits = [f"added {run['added']}"]
+                if run["skipped"]:
+                    bits.append(f"skipped {run['skipped']}")
+                if run["failed"]:
+                    bits.append(f"failed {run['failed']}")
+                run_summary = f"last run: {', '.join(bits)} at {run['finished_at']}"
         typer.echo(f"{p.slug} -- {track_count} track(s) -- {run_summary}")
+
+
+@app.command()
+def history(playlist_name: str, limit: int = 20) -> None:
+    """Show recent run history for a playlist (not just the latest run)."""
+    with db.get_conn() as conn:
+        if db.get_playlist_by_slug(conn, playlist_name) is None:
+            typer.secho(f"No such playlist: {playlist_name}", fg=typer.colors.RED)
+            raise typer.Exit(1)
+        runs = db.recent_runs(conn, playlist_name, limit=limit)
+    if not runs:
+        typer.echo("No runs yet.")
+        return
+    for run in runs:
+        when = run["finished_at"] or f"{run['started_at']} (in progress)"
+        if run["error"]:
+            typer.echo(f"{when} -- FAILED: {run['error']}")
+        else:
+            typer.echo(
+                f"{when} -- added {run['added']}, skipped {run['skipped']}, failed {run['failed']}"
+            )
 
 
 if __name__ == "__main__":
