@@ -1,21 +1,67 @@
 # crate
 
-YouTube playlist → Jellyfin, on autopilot.
+### Paste a playlist. Get a library.
 
-Paste a playlist URL in, get a tagged, gain-normalized, cover-arted MP3
-folder out — synced on a schedule if you want it to stay that way, with a
-terminal-flavored web UI, a full CLI, and a JSON API sitting over the same
-core.
+Crate turns any YouTube playlist into a real, tagged, cover-arted MP3 album
+sitting in your Jellyfin library — and keeps it that way, on a schedule,
+forever, without you thinking about it again.
+
+No re-ripping. No mystery folders full of `NA - track3.mp3`. No playlist
+that quietly drifts out of sync with the one you actually follow. You paste
+a link once; crate downloads it, tags it, normalizes its loudness, gives it
+real cover art, and — if you flip sync on — checks back on its own so new
+uploads just show up.
+
+<p align="center">
+  <img src="docs/screenshot.png" alt="crate's web UI: a terminal-styled shelf of synced and one-off playlists, each with a live download progress bar" width="420">
+</p>
 
 ```
 $ crate pull "https://youtube.com/playlist?list=..."
 'Lofi Beats to Relax/Study to' (lofi-beats): 41 new track(s), 3 already had
 ```
 
+That's the whole learning curve. Everything past this point is detail.
+
+## Why crate exists
+
+Every other version of "YouTube to MP3" stops at the download. Crate exists
+for the part that comes *after*: making that download actually livable in a
+real media library, indefinitely, without babysitting it.
+
+- **It doesn't just download — it curates.** Real ID3 tags, embedded cover
+  art pulled straight from the source, and loudness normalization so a
+  playlist ripped from six different uploaders doesn't whiplash your ears
+  between tracks.
+- **It doesn't fight Jellyfin — it directs it.** Every track in a playlist's
+  folder gets stamped with the same album and artist on purpose, so
+  Jellyfin shows you "the playlist," one coherent shelf, instead of forty
+  tracks scattered across whatever real album metadata each upload happens
+  to claim.
+- **It doesn't forget about a playlist the moment you paste it.** Flip sync
+  on and crate quietly re-checks it on a schedule, pulling only what's new
+  — already-downloaded tracks are never re-fetched, nothing is ever
+  deleted unless you explicitly ask it to be.
+- **It doesn't hide what it's doing.** Every download shows real progress —
+  live, over the whole app, not just the tab that started it — and that
+  progress survives a page reload instead of vanishing.
+
+## At a glance
+
+| | |
+|---|---|
+| **Input** | Any YouTube playlist (or single video) URL |
+| **Output** | Tagged, cover-arted, loudness-normalized MP3s + an `.m3u`, ready for Jellyfin |
+| **Interfaces** | Web UI, CLI, JSON/SSE API — three doors, one shared core |
+| **Staying in sync** | Optional per-playlist scheduled re-checks, add-only by default |
+| **Deployment** | One Docker container, prebuilt image on GHCR |
+
 ---
 
 ## Contents
 
+- [Why crate exists](#why-crate-exists)
+- [At a glance](#at-a-glance)
 - [What it does](#what-it-does)
 - [How it works](#how-it-works)
 - [Quick start (Docker)](#quick-start-docker)
