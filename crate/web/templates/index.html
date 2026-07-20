@@ -12,9 +12,9 @@
 </head>
 <body>
   <header>
-    <img class="logo-mark" src="/static/icon.svg" alt="">
+    <img class="logo-mark" src="/static/icon.svg" alt="" width="18" height="18">
     <span class="wordmark">CRATE</span>
-    <span class="tagline">yt rips &rarr; shelf</span>
+    <span class="tagline">yt rips &rarr; shelf<span class="cursor-blink">_</span></span>
   </header>
 
   <main>
@@ -46,12 +46,14 @@
 
       <div class="shelf-toolbar">
         <input type="search" id="shelf-search" placeholder="filter&hellip;" autocomplete="off">
-        <select id="shelf-sort">
-          <option value="added">newest added</option>
-          <option value="title">title (a&ndash;z)</option>
-          <option value="tracks">most tracks</option>
-          <option value="checked">recently checked</option>
-        </select>
+        <div class="select-wrap">
+          <select id="shelf-sort">
+            <option value="added">newest added</option>
+            <option value="title">title (a&ndash;z)</option>
+            <option value="tracks">most tracks</option>
+            <option value="checked">recently checked</option>
+          </select>
+        </div>
       </div>
 
       <ul id="playlist-list">
@@ -86,7 +88,7 @@
           <div class="spine-actions">
             <label class="switch">
               <input type="checkbox" class="sync-toggle" {% if p.synced %}checked{% endif %}>
-              <span class="switch-track"><span class="switch-thumb"></span></span>
+              <span class="switch-track"></span>
               <span class="switch-label">sync</span>
             </label>
             <span class="spine-actions-right">
