@@ -1,0 +1,50 @@
+from __future__ import annotations
+
+import logging
+
+from apscheduler.schedulers.background import BackgroundScheduler
+
+from . import core, db
+from .config import settings
+
+log = logging.getLogger(__name__)
+
+_scheduler: BackgroundScheduler | None = None
+
+
+def _check_due_playlists() -> None:
+    with db.get_conn() as conn:
+        due = db.due_for_sync(conn, settings.sync_interval_hours)
+    for playlist in due:
+        log.info("sync check due for %s", playlist.slug)
+        try:
+            core.pull_playlist(playlist.url)
+        except Exception:  # noqa: BLE001 -- one bad playlist shouldn't kill the loop
+            log.exception("scheduled sync check failed for %s", playlist.slug)
+
+
+def start() -> BackgroundScheduler:
+    global _scheduler
+    if _scheduler is not None:
+        return _scheduler
+    _scheduler = BackgroundScheduler(timezone="UTC")
+    _scheduler.add_job(
+        _check_due_playlists,
+        "interval",
+        minutes=settings.scheduler_poll_minutes,
+        id="sync_check_poll",
+    )
+    _scheduler.start()
+    log.info(
+        "scheduler started: polling every %.1f min for playlists due (default interval %.1fh)",
+        settings.scheduler_poll_minutes,
+        settings.sync_interval_hours,
+    )
+    return _scheduler
+
+
+def shutdown() -> None:
+    global _scheduler
+    if _scheduler is not None:
+        _scheduler.shutdown(wait=False)
+        _scheduler = None

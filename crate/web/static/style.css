@@ -1,0 +1,160 @@
+:root {
+  color-scheme: light dark;
+  --bg: #111214;
+  --surface: #1b1c20;
+  --border: #2c2d32;
+  --text: #e8e8ea;
+  --muted: #9a9ba3;
+  --accent: #6ee7b7;
+  --accent-text: #04140d;
+  --danger: #f87171;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  padding-bottom: 3rem;
+}
+
+header {
+  padding: 1.25rem 1rem 0.5rem;
+}
+
+header h1 {
+  margin: 0;
+  font-size: 1.5rem;
+  letter-spacing: 0.02em;
+}
+
+main {
+  max-width: 640px;
+  margin: 0 auto;
+  padding: 0 1rem;
+}
+
+#submit-form {
+  display: flex;
+  gap: 0.5rem;
+  margin: 1rem 0;
+}
+
+#url-input {
+  flex: 1;
+  min-width: 0;
+  font-size: 1rem;
+  padding: 0.75rem 0.9rem;
+  border-radius: 0.6rem;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+}
+
+button {
+  font-size: 1rem;
+  padding: 0.75rem 1.1rem;
+  border-radius: 0.6rem;
+  border: none;
+  background: var(--accent);
+  color: var(--accent-text);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+button:active { transform: translateY(1px); }
+
+.playlist-actions button {
+  background: transparent;
+  color: var(--text);
+  border: 1px solid var(--border);
+  padding: 0.5rem 0.75rem;
+  font-size: 0.85rem;
+  font-weight: 500;
+}
+
+.status {
+  font-size: 0.9rem;
+  color: var(--muted);
+  min-height: 1.2em;
+}
+.status.error { color: var(--danger); }
+.status.success { color: var(--accent); }
+
+h2 {
+  font-size: 1rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+  margin: 1.5rem 0 0.5rem;
+}
+
+#playlist-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.playlist {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+  padding: 0.9rem 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.playlist-main {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.playlist-title {
+  font-weight: 600;
+}
+
+.playlist-meta {
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.playlist-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.switch {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.switch input { width: 1.1rem; height: 1.1rem; }
+
+.empty {
+  color: var(--muted);
+  font-size: 0.9rem;
+  list-style: none;
+}
+
+@media (prefers-color-scheme: light) {
+  :root {
+    --bg: #f5f5f7;
+    --surface: #ffffff;
+    --border: #e2e2e5;
+    --text: #1a1a1e;
+    --muted: #6b6c74;
+    --accent: #059669;
+    --accent-text: #ffffff;
+  }
+}

@@ -1,0 +1,25 @@
+services:
+  crate:
+    image: ghcr.io/nikolasdmn/crate:latest
+    build: .
+    networks: [main-net]
+    volumes:
+      - ${DATA_PATH}/music-misc:/data/music-misc
+    environment:
+      - TZ=${TZ}
+      - JELLYFIN_URL=${JELLYFIN_URL}
+      - JELLYFIN_API_KEY=${JELLYFIN_API_KEY}
+      - JELLYFIN_USER_ID=${JELLYFIN_USER_ID}
+      - JELLYFIN_LIBRARY_ID=${JELLYFIN_LIBRARY_ID}
+      - SYNC_INTERVAL_HOURS=${SYNC_INTERVAL_HOURS:-12}
+      - AUDIO_QUALITY=${AUDIO_QUALITY:-320k}
+      - RSGAIN_MODE=${RSGAIN_MODE:-track}
+      - MUSICBRAINZ_LOOKUP=${MUSICBRAINZ_LOOKUP:-true}
+    restart: unless-stopped
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.crate.rule=Host(`crate.${DOMAIN}`)
+
+networks:
+  main-net:
+    external: true

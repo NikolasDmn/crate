@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+  <title>crate</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header>
+    <h1>crate</h1>
+  </header>
+
+  <main>
+    <form id="submit-form">
+      <input
+        id="url-input"
+        type="url"
+        inputmode="url"
+        placeholder="Paste YouTube playlist URL"
+        required
+      >
+      <button type="submit">Pull</button>
+    </form>
+    <p id="submit-status" class="status" hidden></p>
+
+    <section id="playlists">
+      <h2>Playlists</h2>
+      <ul id="playlist-list">
+        {% for p in playlists %}
+        <li class="playlist" data-slug="{{ p.slug }}">
+          <div class="playlist-main">
+            <span class="playlist-title">{{ p.title }}</span>
+            <span class="playlist-meta">
+              {{ p.track_count }} track{{ "s" if p.track_count != 1 else "" }}
+              &middot; last checked: <span class="last-checked">{{ p.last_checked or "never" }}</span>
+            </span>
+          </div>
+          <div class="playlist-actions">
+            <label class="switch">
+              <input type="checkbox" class="sync-toggle" {% if p.synced %}checked{% endif %}>
+              <span>synced</span>
+            </label>
+            <button class="check-now">Check now</button>
+          </div>
+        </li>
+        {% else %}
+        <li class="empty">No playlists yet -- paste a link above.</li>
+        {% endfor %}
+      </ul>
+    </section>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

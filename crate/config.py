@@ -1,0 +1,60 @@
+from pathlib import Path
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="", extra="ignore")
+
+    # Single shared root -- tracks and playlists both live under here.
+    music_root: Path = Path("/data/music-misc")
+
+    jellyfin_url: str = ""
+    jellyfin_api_key: str = ""
+    jellyfin_user_id: str = ""
+    # Library (or item) id to scope scans to; if unset, a full library refresh is triggered.
+    jellyfin_library_id: str = ""
+
+    sync_interval_hours: float = 12.0
+    # How often the scheduler wakes up to check which synced playlists are due.
+    scheduler_poll_minutes: float = 15.0
+
+    audio_quality: str = "320k"  # passed to yt-dlp --audio-quality
+    rsgain_mode: str = "track"  # "track" or "album"
+
+    musicbrainz_lookup: bool = True
+    musicbrainz_contact: str = "crate-app (no-contact-configured)"
+    musicbrainz_timeout_seconds: float = 5.0
+
+    log_level: str = "INFO"
+
+    @property
+    def playlists_dir(self) -> Path:
+        return self.music_root / "playlists"
+
+    @property
+    def state_dir(self) -> Path:
+        return self.music_root / ".crate"
+
+    @property
+    def db_path(self) -> Path:
+        return self.state_dir / "state.db"
+
+    @property
+    def archives_dir(self) -> Path:
+        return self.state_dir / "archives"
+
+    def playlist_dir(self, slug: str) -> Path:
+        return self.music_root / slug
+
+    def archive_path(self, slug: str) -> Path:
+        return self.archives_dir / f"{slug}.txt"
+
+    def ensure_dirs(self) -> None:
+        self.music_root.mkdir(parents=True, exist_ok=True)
+        self.playlists_dir.mkdir(parents=True, exist_ok=True)
+        self.state_dir.mkdir(parents=True, exist_ok=True)
+        self.archives_dir.mkdir(parents=True, exist_ok=True)
+
+
+settings = Settings()

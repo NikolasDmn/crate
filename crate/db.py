@@ -1,0 +1,214 @@
+from __future__ import annotations
+
+import sqlite3
+import uuid
+from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from typing import Iterator, Optional
+
+from .config import settings
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS playlists (
+    yt_id           TEXT PRIMARY KEY,
+    slug            TEXT UNIQUE NOT NULL,
+    title           TEXT NOT NULL,
+    url             TEXT NOT NULL,
+    synced          INTEGER NOT NULL DEFAULT 0,
+    interval_hours  REAL,
+    last_checked    TEXT,
+    created_at      TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS jobs (
+    id          TEXT PRIMARY KEY,
+    slug        TEXT,
+    url         TEXT,
+    status      TEXT NOT NULL DEFAULT 'pending',
+    message     TEXT,
+    created_at  TEXT NOT NULL,
+    updated_at  TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS runs (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    slug        TEXT NOT NULL,
+    started_at  TEXT NOT NULL,
+    finished_at TEXT,
+    added       INTEGER NOT NULL DEFAULT 0,
+    skipped     INTEGER NOT NULL DEFAULT 0,
+    failed      INTEGER NOT NULL DEFAULT 0,
+    error       TEXT
+);
+"""
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+@contextmanager
+def get_conn() -> Iterator[sqlite3.Connection]:
+    settings.ensure_dirs()
+    conn = sqlite3.connect(settings.db_path, timeout=30)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA foreign_keys=ON")
+    try:
+        yield conn
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def init_db() -> None:
+    with get_conn() as conn:
+        conn.executescript(SCHEMA)
+
+
+@dataclass
+class Playlist:
+    yt_id: str
+    slug: str
+    title: str
+    url: str
+    synced: bool
+    interval_hours: Optional[float]
+    last_checked: Optional[str]
+    created_at: str
+
+    @classmethod
+    def from_row(cls, row: sqlite3.Row) -> "Playlist":
+        return cls(
+            yt_id=row["yt_id"],
+            slug=row["slug"],
+            title=row["title"],
+            url=row["url"],
+            synced=bool(row["synced"]),
+            interval_hours=row["interval_hours"],
+            last_checked=row["last_checked"],
+            created_at=row["created_at"],
+        )
+
+
+def slug_taken_by_other(conn: sqlite3.Connection, slug: str, yt_id: str) -> bool:
+    row = conn.execute(
+        "SELECT yt_id FROM playlists WHERE slug = ? AND yt_id != ?", (slug, yt_id)
+    ).fetchone()
+    return row is not None
+
+
+def get_playlist_by_yt_id(conn: sqlite3.Connection, yt_id: str) -> Optional[Playlist]:
+    row = conn.execute("SELECT * FROM playlists WHERE yt_id = ?", (yt_id,)).fetchone()
+    return Playlist.from_row(row) if row else None
+
+
+def get_playlist_by_slug(conn: sqlite3.Connection, slug: str) -> Optional[Playlist]:
+    row = conn.execute("SELECT * FROM playlists WHERE slug = ?", (slug,)).fetchone()
+    return Playlist.from_row(row) if row else None
+
+
+def list_playlists(conn: sqlite3.Connection) -> list[Playlist]:
+    rows = conn.execute("SELECT * FROM playlists ORDER BY created_at DESC").fetchall()
+    return [Playlist.from_row(r) for r in rows]
+
+
+def upsert_playlist(
+    conn: sqlite3.Connection, *, yt_id: str, slug: str, title: str, url: str
+) -> Playlist:
+    existing = get_playlist_by_yt_id(conn, yt_id)
+    if existing:
+        conn.execute(
+            "UPDATE playlists SET title = ?, url = ? WHERE yt_id = ?",
+            (title, url, yt_id),
+        )
+        return get_playlist_by_yt_id(conn, yt_id)  # type: ignore[return-value]
+    conn.execute(
+        "INSERT INTO playlists (yt_id, slug, title, url, synced, created_at) "
+        "VALUES (?, ?, ?, ?, 0, ?)",
+        (yt_id, slug, title, url, _now()),
+    )
+    return get_playlist_by_yt_id(conn, yt_id)  # type: ignore[return-value]
+
+
+def set_synced(conn: sqlite3.Connection, slug: str, synced: bool) -> None:
+    conn.execute("UPDATE playlists SET synced = ? WHERE slug = ?", (int(synced), slug))
+
+
+def touch_last_checked(conn: sqlite3.Connection, slug: str) -> None:
+    conn.execute("UPDATE playlists SET last_checked = ? WHERE slug = ?", (_now(), slug))
+
+
+def due_for_sync(conn: sqlite3.Connection, default_interval_hours: float) -> list[Playlist]:
+    due: list[Playlist] = []
+    for p in list_playlists(conn):
+        if not p.synced:
+            continue
+        interval = timedelta(hours=p.interval_hours or default_interval_hours)
+        if p.last_checked is None:
+            due.append(p)
+            continue
+        last = datetime.fromisoformat(p.last_checked)
+        if datetime.now(timezone.utc) - last >= interval:
+            due.append(p)
+    return due
+
+
+# --- jobs -----------------------------------------------------------------
+
+
+def create_job(conn: sqlite3.Connection, *, url: Optional[str] = None, slug: Optional[str] = None) -> str:
+    job_id = uuid.uuid4().hex
+    now = _now()
+    conn.execute(
+        "INSERT INTO jobs (id, slug, url, status, message, created_at, updated_at) "
+        "VALUES (?, ?, ?, 'pending', '', ?, ?)",
+        (job_id, slug, url, now, now),
+    )
+    return job_id
+
+
+def update_job(conn: sqlite3.Connection, job_id: str, *, status: str, message: str = "") -> None:
+    conn.execute(
+        "UPDATE jobs SET status = ?, message = ?, updated_at = ? WHERE id = ?",
+        (status, message, _now(), job_id),
+    )
+
+
+def get_job(conn: sqlite3.Connection, job_id: str) -> Optional[dict]:
+    row = conn.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
+    return dict(row) if row else None
+
+
+# --- runs -------------------------------------------------------------------
+
+
+def start_run(conn: sqlite3.Connection, slug: str) -> int:
+    cur = conn.execute(
+        "INSERT INTO runs (slug, started_at) VALUES (?, ?)", (slug, _now())
+    )
+    return cur.lastrowid
+
+
+def finish_run(
+    conn: sqlite3.Connection,
+    run_id: int,
+    *,
+    added: int = 0,
+    skipped: int = 0,
+    failed: int = 0,
+    error: Optional[str] = None,
+) -> None:
+    conn.execute(
+        "UPDATE runs SET finished_at = ?, added = ?, skipped = ?, failed = ?, error = ? "
+        "WHERE id = ?",
+        (_now(), added, skipped, failed, error, run_id),
+    )
+
+
+def last_run(conn: sqlite3.Connection, slug: str) -> Optional[dict]:
+    row = conn.execute(
+        "SELECT * FROM runs WHERE slug = ? ORDER BY id DESC LIMIT 1", (slug,)
+    ).fetchone()
+    return dict(row) if row else None
