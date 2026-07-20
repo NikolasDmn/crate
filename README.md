@@ -2,15 +2,8 @@
 
 ### Paste a playlist. Get a library.
 
-Crate turns any YouTube playlist into a real, tagged, cover-arted MP3 album
-sitting in your Jellyfin library — and keeps it that way, on a schedule,
-forever, without you thinking about it again.
-
-No re-ripping. No mystery folders full of `NA - track3.mp3`. No playlist
-that quietly drifts out of sync with the one you actually follow. You paste
-a link once; crate downloads it, tags it, normalizes its loudness, gives it
-real cover art, and — if you flip sync on — checks back on its own so new
-uploads just show up.
+Crate turns a YouTube playlist into a tagged, cover-arted MP3 album in your
+Jellyfin library, and keeps it that way on a schedule if you want.
 
 <p align="center">
   <img src="docs/screenshot.png" alt="crate's web UI: a terminal-styled shelf of synced and one-off playlists, each with a live download progress bar" width="420">
@@ -21,30 +14,25 @@ $ crate pull "https://youtube.com/playlist?list=..."
 'Lofi Beats to Relax/Study to' (lofi-beats): 41 new track(s), 3 already had
 ```
 
-That's the whole learning curve. Everything past this point is detail.
+## Who this is for
 
-## Why crate exists
+**People moving to self-hosted music who are stuck on the migration step.**
+Standing up Jellyfin/Navidrome/whatever is the easy part; the part that
+actually stalls people is getting years of playlists into it without
+manually re-downloading and re-tagging every track by hand. Crate is that
+migration path: point it at a playlist, it becomes a real library entry.
 
-Every other version of "YouTube to MP3" stops at the download. Crate exists
-for the part that comes *after*: making that download actually livable in a
-real media library, indefinitely, without babysitting it.
+**People who want their listening available offline without buying whole
+albums for it.** A lot of what people actually listen to is scattered
+across single uploads, DJ sets, one-off covers, and mixes that don't exist
+as an "album" anywhere and aren't worth manually downloading and tagging
+one at a time — but are exactly the kind of thing you want on a phone with
+no signal. Crate handles that scattered, infrequent stuff at the same
+"paste a link" cost as a full playlist.
 
-- **It doesn't just download — it curates.** Real ID3 tags, embedded cover
-  art pulled straight from the source, and loudness normalization so a
-  playlist ripped from six different uploaders doesn't whiplash your ears
-  between tracks.
-- **It doesn't fight Jellyfin — it directs it.** Every track in a playlist's
-  folder gets stamped with the same album and artist on purpose, so
-  Jellyfin shows you "the playlist," one coherent shelf, instead of forty
-  tracks scattered across whatever real album metadata each upload happens
-  to claim.
-- **It doesn't forget about a playlist the moment you paste it.** Flip sync
-  on and crate quietly re-checks it on a schedule, pulling only what's new
-  — already-downloaded tracks are never re-fetched, nothing is ever
-  deleted unless you explicitly ask it to be.
-- **It doesn't hide what it's doing.** Every download shows real progress —
-  live, over the whole app, not just the tab that started it — and that
-  progress survives a page reload instead of vanishing.
+Crate isn't for people who want deep per-track metadata curation or a
+Spotify replacement for new-release listening — it's built around the
+YouTube-playlist workflow specifically.
 
 ## At a glance
 
@@ -60,7 +48,7 @@ real media library, indefinitely, without babysitting it.
 
 ## Contents
 
-- [Why crate exists](#why-crate-exists)
+- [Who this is for](#who-this-is-for)
 - [At a glance](#at-a-glance)
 - [What it does](#what-it-does)
 - [How it works](#how-it-works)
