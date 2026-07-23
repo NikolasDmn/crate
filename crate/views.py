@@ -33,8 +33,8 @@ def cover_path(slug: str) -> Path | None:
 
 
 def playlist_view(p: db.Playlist) -> dict:
-    track_count = len(list(settings.playlist_dir(p.slug).glob("*.mp3")))
     with db.get_conn() as conn:
+        track_count = len(db.tracks_for_playlist(conn, p.slug))
         run = db.last_run(conn, p.slug)
         active_job = db.latest_active_job(conn, p.slug)
     return {

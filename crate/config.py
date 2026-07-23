@@ -37,6 +37,14 @@ class Settings(BaseSettings):
     # rather crate mirror the source playlist exactly (delete-on-removal).
     prune_removed: bool = False
 
+    # On by default: before downloading a track, check whether it already
+    # exists somewhere in the configured Jellyfin library and skip it if so
+    # (pointing the m3u at the existing file instead); on every sync, also
+    # re-check previously-downloaded tracks and delete+repoint them if they
+    # turn out to duplicate something added to Jellyfin afterward. No-ops
+    # entirely if Jellyfin isn't configured. Flip off to disable both checks.
+    dedupe_enabled: bool = True
+
     log_level: str = "INFO"
 
     @property

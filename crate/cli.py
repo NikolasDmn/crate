@@ -35,6 +35,8 @@ def _summarize(result: core.RunResult) -> str:
     parts = [f"{result.added} new track(s)"]
     if result.skipped:
         parts.append(f"{result.skipped} already had")
+    if result.deduped:
+        parts.append(f"{result.deduped} deduped")
     if result.failed:
         parts.append(f"{result.failed} failed")
     return ", ".join(parts)
@@ -159,8 +161,8 @@ def status() -> None:
         typer.echo("No playlists yet.")
         return
     for p in playlists:
-        track_count = len(list(settings.playlist_dir(p.slug).glob("*.mp3")))
         with db.get_conn() as conn:
+            track_count = len(db.tracks_for_playlist(conn, p.slug))
             run = db.last_run(conn, p.slug)
         run_summary = "no runs yet"
         if run:

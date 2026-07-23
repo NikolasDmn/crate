@@ -19,7 +19,7 @@ musicbrainzngs.set_useragent("crate", "0.1", settings.musicbrainz_contact)
 _MB_MATCH_THRESHOLD = 85
 
 
-def _split_title(raw: str) -> tuple[str | None, str]:
+def split_title(raw: str) -> tuple[str | None, str]:
     """Best-effort 'Artist - Title' split. Falls back to the raw title."""
     for sep in (" - ", " – ", " — "):
         if sep in raw:
@@ -44,7 +44,7 @@ def apply_basic_tags(track: DownloadedTrack) -> None:
         tags.save(track.path)
         tags = EasyID3(track.path)
 
-    parsed_artist, parsed_title = _split_title(track.title)
+    parsed_artist, parsed_title = split_title(track.title)
     artist = track.artist or parsed_artist or "Unknown Artist"
     title = parsed_title if parsed_artist else track.title
 
@@ -76,7 +76,7 @@ def enrich_with_musicbrainz(track: DownloadedTrack) -> None:
     if not settings.musicbrainz_lookup:
         return
 
-    parsed_artist, parsed_title = _split_title(track.title)
+    parsed_artist, parsed_title = split_title(track.title)
     artist = track.artist or parsed_artist
     query_title = parsed_title if parsed_artist else track.title
 

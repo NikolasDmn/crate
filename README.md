@@ -58,6 +58,7 @@ YouTube-playlist workflow specifically.
 - [CLI reference](#cli-reference)
 - [HTTP API reference](#http-api-reference)
 - [Jellyfin integration](#jellyfin-integration)
+- [Duplicate detection](#duplicate-detection)
 - [Data model / on-disk layout](#data-model--on-disk-layout)
 - [Running from source](#running-from-source)
 - [Building the image yourself](#building-the-image-yourself)
@@ -70,18 +71,25 @@ YouTube-playlist workflow specifically.
 
 1. You give crate a YouTube playlist URL (via the web UI, the CLI, or the
    API).
-2. It downloads every track as an MP3 (`yt-dlp`), tags it (`mutagen`),
-   stamps a fake-but-consistent album/albumartist across the whole folder so
+2. If Jellyfin is configured, each track is first checked against your
+   Jellyfin library — see [Duplicate detection](#duplicate-detection) — and
+   skipped (no download) if it's already there. Everything else downloads
+   as an MP3 (`yt-dlp`) and gets tagged (`mutagen`). It stamps a
+   fake-but-consistent album/albumartist across the whole folder so
    Jellyfin treats the playlist as one cohesive album instead of scattering
    tracks across whatever real album metadata each video happens to claim,
    extracts embedded cover art to `cover.jpg`/`.png`, and loudness-normalizes
    the folder (`rsgain`).
-3. It writes an `.m3u` for the playlist and (optionally) pokes your Jellyfin
-   server to rescan.
+3. It writes an `.m3u` for the playlist — including, for any skipped
+   duplicate, the existing file's real path rather than a local one — and
+   (optionally) pokes your Jellyfin server to rescan.
 4. If you mark the playlist "synced," a background scheduler periodically
-   re-checks the source YouTube playlist and pulls down anything new.
-   Already-downloaded tracks are never re-fetched (`yt-dlp`'s download
-   archive), and by default nothing is ever deleted even if it disappears
+   re-checks the source YouTube playlist and pulls down anything new. Every
+   sync also re-runs [duplicate detection](#duplicate-detection) against
+   already-downloaded tracks, so a song you later add to Jellyfin yourself
+   still gets deduplicated after the fact. Already-downloaded tracks are
+   never re-fetched (`yt-dlp`'s download archive), and by default nothing
+   is ever deleted for other reasons even if it disappears
    upstream (see [`PRUNE_REMOVED`](#configuration-reference)).
 
 Everything above runs through one shared core (`crate/core.py`). The web UI,
@@ -162,6 +170,7 @@ services:
       - RSGAIN_MODE=${RSGAIN_MODE:-track}
       - MUSICBRAINZ_LOOKUP=${MUSICBRAINZ_LOOKUP:-true}
       - PRUNE_REMOVED=${PRUNE_REMOVED:-false}
+      - DEDUPE_ENABLED=${DEDUPE_ENABLED:-true}
     restart: unless-stopped
 ```
 
@@ -182,6 +191,7 @@ AUDIO_QUALITY=320k
 RSGAIN_MODE=track
 MUSICBRAINZ_LOOKUP=true
 PRUNE_REMOVED=false
+DEDUPE_ENABLED=true
 ```
 
 Then:
@@ -210,7 +220,7 @@ just silently skipped if the Jellyfin vars are unset.
 | `MUSIC_ROOT` | `/data/music-misc` | Root directory. Playlists live at `MUSIC_ROOT/<slug>`; app state (SQLite DB, yt-dlp download archives) lives under `MUSIC_ROOT/.crate/`. |
 | `JELLYFIN_URL` | `""` | Base URL of your Jellyfin server. Leave unset to disable Jellyfin integration entirely. |
 | `JELLYFIN_API_KEY` | `""` | Jellyfin API key (Dashboard → API Keys). |
-| `JELLYFIN_USER_ID` | `""` | A Jellyfin user id, used for some scan/lookup calls. |
+| `JELLYFIN_USER_ID` | `""` | A Jellyfin user id. Required (alongside `JELLYFIN_URL`/`JELLYFIN_API_KEY`) for [duplicate detection](#duplicate-detection) — the library search endpoint is scoped to a user. Scanning works without it; dedupe does not. |
 | `JELLYFIN_LIBRARY_ID` | `""` | Library (or item) id to scope rescans to. If unset, a full library refresh is triggered instead: slower, but works with zero extra setup. |
 | `SYNC_INTERVAL_HOURS` | `12.0` | Default interval between sync checks for playlists marked "synced." Override per playlist with `crate sync interval` / `POST /playlists/{slug}/interval`. |
 | `SCHEDULER_POLL_MINUTES` | `15.0` | How often the in-process scheduler wakes up to check which synced playlists are due. This is polling granularity, not the sync interval itself. |
@@ -221,6 +231,7 @@ just silently skipped if the Jellyfin vars are unset.
 | `MUSICBRAINZ_CONTACT` | `crate-app (no-contact-configured)` | Sent as the MusicBrainz API contact/user-agent string; MusicBrainz asks for this on any automated client. |
 | `MUSICBRAINZ_TIMEOUT_SECONDS` | `5.0` | Per-lookup timeout. |
 | `PRUNE_REMOVED` | `false` | If `true`, a track that disappears from the source YouTube playlist is deleted locally on the next sync. Off by default: crate only ever adds, never removes, unless you opt in. |
+| `DEDUPE_ENABLED` | `true` | See [Duplicate detection](#duplicate-detection). No-ops entirely if Jellyfin isn't configured (or `JELLYFIN_USER_ID` is missing); set to `false` to disable even when Jellyfin is set up. |
 | `LOG_LEVEL` | `INFO` | Standard Python logging level. |
 
 ## Web UI
@@ -329,6 +340,44 @@ and check the URL: `.../web/#/music?topParentId=<this is it>`. Leaving it
 unset just means crate asks Jellyfin for a full refresh instead of a scoped
 one; everything still works, it's just a bigger hammer.
 
+## Duplicate detection
+
+If `JELLYFIN_URL`, `JELLYFIN_API_KEY`, and `JELLYFIN_USER_ID` are all set,
+crate avoids downloading songs that already exist somewhere in your
+Jellyfin library:
+
+1. **Before downloading**, each new track is checked against Jellyfin by
+   title + artist (normalized: lowercased, punctuation/whitespace
+   stripped, compared for exact equality — not fuzzy). If a match is
+   found, the track is skipped entirely (no download) and the `.m3u` line
+   for it points straight at the existing file's real path instead.
+2. **On every sync** (scheduled or manual `crate sync check`), previously
+   *downloaded* tracks are re-checked too. This catches a song you
+   manually added to Jellyfin yourself, some time after crate had already
+   downloaded its own copy. If a match now exists elsewhere in the
+   library, **crate deletes its own local copy** and repoints the `.m3u`
+   at the other file. This is destructive by design (that's the point —
+   one copy of the song, not two); disable with `DEDUPE_ENABLED=false` if
+   you'd rather crate never delete anything on your behalf.
+
+A match only ever counts as "elsewhere" if it resolves to a path outside
+`MUSIC_ROOT` entirely. Anything Jellyfin reports under `MUSIC_ROOT` is, by
+definition, something crate itself already manages (this exact file, or
+another crate-managed playlist's copy) and is never treated as grounds for
+deletion — this is what stops a freshly-downloaded playlist from
+"discovering" its own files in Jellyfin's index and deleting itself on the
+very next sync.
+
+If a dedupe-matched track's external file later disappears from Jellyfin
+(you removed or moved it), crate notices on the next sync, drops the stale
+record, and re-evaluates it from scratch — either re-downloading it for
+real, or finding it newly duplicated somewhere else.
+
+Set `DEDUPE_ENABLED=false` to turn all of the above off without touching
+your Jellyfin config. With Jellyfin unconfigured (or `JELLYFIN_USER_ID`
+left blank), dedupe is inert regardless — crate behaves exactly as it did
+before this feature existed.
+
 ## Data model / on-disk layout
 
 ```
@@ -354,9 +403,15 @@ MUSIC_ROOT/
 - **`runs`**: full history of completed sync runs per playlist
   (added/skipped/failed counts, error if any), not just the latest one.
 - **`tracks`**: every track ever added to a playlist, keyed by
-  `(slug, video_id)`. Exists specifically to support `PRUNE_REMOVED`.
-  Without knowing what was added and when, there'd be no safe way to tell
-  "gone from the source playlist" apart from "never was in it."
+  `(slug, video_id)`. Originally existed just to support `PRUNE_REMOVED`
+  (without knowing what was added and when, there'd be no safe way to tell
+  "gone from the source playlist" apart from "never was in it"); now also
+  the source of truth for `.m3u` generation and track counts. Each row has
+  a `kind` (`local` — a real file crate downloaded and owns, under
+  `MUSIC_ROOT/<slug>/`; or `external` — a [duplicate-detection](#duplicate-detection)
+  match living elsewhere, which crate will never delete or move) and a
+  `seq` (explicit playlist ordering, since local and external files don't
+  share a common filename convention to sort by).
 
 ## Running from source
 
@@ -433,6 +488,13 @@ completely reasonable expectations, and silently deleting music because
 someone else edited a playlist you don't control felt like the wrong
 default.
 
+**What happens if Jellyfin is briefly unreachable during a sync?**
+[Duplicate detection](#duplicate-detection) fails open: any lookup error
+(timeout, connection refused, non-2xx response) is logged and treated as
+"no match found," never as "confirmed duplicate." A flaky Jellyfin can only
+ever cause crate to download something it might otherwise have skipped —
+it can never cause a wrongful skip or a wrongful delete.
+
 ## Troubleshooting
 
 **`docker compose up` fails with `denied` pulling the GHCR image.**
@@ -447,11 +509,13 @@ has actually run (Actions tab) and that its `on.push.branches` matches your
 repo's real default branch name (`master` here, not `main`).
 
 **A playlist shows the wrong track count / no cover art.**
-Track count is a live `glob("*.mp3")` over `MUSIC_ROOT/<slug>/`. If it
-looks wrong, check that `MUSIC_ROOT` inside the container actually points
-at the volume you think it does. Cover art only appears if at least one
-downloaded track had embedded ID3 art to extract; not every YouTube upload
-has any.
+Track count comes from the `tracks` table (both locally-downloaded and
+[dedupe-matched external](#duplicate-detection) rows). If it looks wrong
+for local tracks specifically, check that `MUSIC_ROOT` inside the
+container actually points at the volume you think it does. Cover art only
+appears if at least one downloaded track had embedded ID3 art to extract;
+not every YouTube upload has any, and dedupe-matched external tracks are
+never scanned for cover art since crate never touches that file.
 
 ## License
 

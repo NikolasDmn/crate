@@ -1,13 +1,17 @@
 from __future__ import annotations
 
+import re
 import sqlite3
 import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Iterator, Optional
 
 from .config import settings
+
+_TRACK_NUM_RE = re.compile(r"^(\d+)\s*-\s*")
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS playlists (
@@ -83,6 +87,27 @@ def init_db() -> None:
         for col in ("current", "total"):
             if col not in existing_cols:
                 conn.execute(f"ALTER TABLE jobs ADD COLUMN {col} INTEGER")
+
+        # Defensive migration for pre-existing dbs from before dedupe:
+        # `kind` distinguishes a crate-owned local file from a dedupe match
+        # living elsewhere; `seq` is an explicit ordering column, replacing
+        # filename-prefix sniffing (needed once a playlist can mix local and
+        # external rows, which won't share a filename convention).
+        track_cols = {row["name"] for row in conn.execute("PRAGMA table_info(tracks)")}
+        if "kind" not in track_cols:
+            conn.execute("ALTER TABLE tracks ADD COLUMN kind TEXT NOT NULL DEFAULT 'local'")
+        if "seq" not in track_cols:
+            conn.execute("ALTER TABLE tracks ADD COLUMN seq INTEGER")
+            # Backfill from today's filename-prefix convention ("001 - Title.mp3")
+            # so the first post-upgrade m3u rebuild doesn't silently reorder
+            # already-downloaded playlists.
+            for row in conn.execute("SELECT slug, video_id, path FROM tracks"):
+                m = _TRACK_NUM_RE.match(Path(row["path"]).name)
+                if m:
+                    conn.execute(
+                        "UPDATE tracks SET seq = ? WHERE slug = ? AND video_id = ?",
+                        (int(m.group(1)), row["slug"], row["video_id"]),
+                    )
 
 
 @dataclass
@@ -169,15 +194,55 @@ def delete_playlist(conn: sqlite3.Connection, slug: str) -> None:
     conn.execute("DELETE FROM playlists WHERE slug = ?", (slug,))
 
 
-def record_track(conn: sqlite3.Connection, slug: str, video_id: str, path: str) -> None:
+def record_track(
+    conn: sqlite3.Connection,
+    slug: str,
+    video_id: str,
+    path: str,
+    *,
+    kind: str = "local",
+    seq: Optional[int] = None,
+) -> None:
     conn.execute(
-        "INSERT OR REPLACE INTO tracks (slug, video_id, path, added_at) VALUES (?, ?, ?, ?)",
-        (slug, video_id, path, _now()),
+        "INSERT OR REPLACE INTO tracks (slug, video_id, path, added_at, kind, seq) "
+        "VALUES (?, ?, ?, ?, ?, ?)",
+        (slug, video_id, path, _now(), kind, seq),
+    )
+
+
+def mark_track_external(conn: sqlite3.Connection, slug: str, video_id: str, external_path: str) -> None:
+    """Reconciliation flip: a previously-local row's file was deleted
+    elsewhere by the caller; this just repoints the DB row. Never touches
+    disk itself."""
+    conn.execute(
+        "UPDATE tracks SET path = ?, kind = 'external' WHERE slug = ? AND video_id = ?",
+        (external_path, slug, video_id),
     )
 
 
 def tracks_for_playlist(conn: sqlite3.Connection, slug: str) -> list[dict]:
     rows = conn.execute("SELECT * FROM tracks WHERE slug = ?", (slug,)).fetchall()
+    return [dict(r) for r in rows]
+
+
+def ordered_tracks_for_playlist(conn: sqlite3.Connection, slug: str) -> list[dict]:
+    """Like tracks_for_playlist, but in m3u display order. NULL seq (rows
+    from before the dedupe migration that had no filename-prefix to backfill
+    from) sorts last, then by insertion order."""
+    rows = conn.execute(
+        "SELECT * FROM tracks WHERE slug = ? ORDER BY COALESCE(seq, 2147483647), added_at",
+        (slug,),
+    ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def tracks_with_path_prefix(conn: sqlite3.Connection, prefix: str) -> list[dict]:
+    """External rows (any playlist) whose path lives under `prefix`. Used to
+    find playlists that deduped against a file physically inside a playlist
+    folder that's about to be purged."""
+    rows = conn.execute(
+        "SELECT * FROM tracks WHERE kind = 'external' AND path LIKE ? || '%'", (prefix,)
+    ).fetchall()
     return [dict(r) for r in rows]
 
 

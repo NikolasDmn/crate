@@ -45,6 +45,13 @@ class BatchResult:
     failed: int
 
 
+@dataclass
+class PlaylistEntry:
+    video_id: str
+    title: str
+    index: int
+
+
 def _read_archive_ids(archive_path: Path) -> set[str]:
     if not archive_path.exists():
         return set()
@@ -54,6 +61,18 @@ def _read_archive_ids(archive_path: Path) -> set[str]:
         if parts:
             ids.add(parts[-1])
     return ids
+
+
+def add_to_archive(archive_path: Path, video_id: str, extractor: str = "youtube") -> None:
+    """Mark a video id as already-downloaded without downloading it, so a
+    later download_new_tracks call skips it via yt-dlp's own archive
+    mechanism. Used by the pre-download dedupe pass to skip tracks that
+    already exist elsewhere in the library. Idempotent."""
+    if video_id in _read_archive_ids(archive_path):
+        return
+    archive_path.parent.mkdir(parents=True, exist_ok=True)
+    with archive_path.open("a") as f:
+        f.write(f"{extractor} {video_id}\n")
 
 
 def remove_from_archive(archive_path: Path, video_id: str) -> None:
@@ -67,17 +86,36 @@ def remove_from_archive(archive_path: Path, video_id: str) -> None:
     archive_path.write_text("\n".join(kept) + ("\n" if kept else ""))
 
 
-def _flat_entry_ids(url: str) -> list[str]:
-    """Cheap metadata-only lookup of every entry id -- used only to work out
-    accurate skipped/failed counts when the real download call returns None
-    (which happens when everything in it was already fully archived)."""
+def list_playlist_entries(url: str) -> list[PlaylistEntry]:
+    """Cheap metadata-only listing of every entry's id/raw-title/position,
+    with no download. Used for the pre-download dedupe pass, which needs a
+    title to guess artist/title from before any real download/tagging has
+    happened."""
     opts = {"quiet": True, "no_warnings": True, "extract_flat": "in_playlist", "skip_download": True}
     with yt_dlp.YoutubeDL(opts) as ydl:
         info = ydl.extract_info(url, download=False)
     if info is None:
         return []
     entries = info.get("entries") if "entries" in info else [info]
-    return [e["id"] for e in (entries or []) if e and e.get("id")]
+    result = []
+    for i, e in enumerate(entries or [], start=1):
+        if not e or not e.get("id"):
+            continue
+        result.append(
+            PlaylistEntry(
+                video_id=e["id"],
+                title=e.get("title") or "",
+                index=e.get("playlist_index") or i,
+            )
+        )
+    return result
+
+
+def _flat_entry_ids(url: str) -> list[str]:
+    """Every entry id -- used only to work out accurate skipped/failed
+    counts when the real download call returns None (which happens when
+    everything in it was already fully archived)."""
+    return [e.video_id for e in list_playlist_entries(url)]
 
 
 def probe_playlist(url: str) -> PlaylistInfo:
