@@ -4,6 +4,30 @@ All notable changes to this project are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). This project uses
 [semantic versioning](https://semver.org/).
 
+## [0.2.2] - 2026-07-24
+
+### Fixed
+
+- 0.2.1's fix for the deletion bug went too far: requiring crate to verify
+  a matched path exists from its own filesystem view, *before* the quality
+  gate even ran, meant dedupe never fired at all for anyone whose media
+  server mounts the same storage at a different in-container path than
+  crate's own `MUSIC_ROOT` (the same topology that caused the original
+  bug) — the exact scenario the fix was supposed to make safe instead
+  silently went blind. Path/inode checks are now used only to positively
+  rule a candidate *out* (confirmed self, or confirmed still crate's own)
+  and never to require a candidate *in* — when the path can't be verified,
+  the quality gate alone decides, which is what actually protected against
+  the original self-deletion bug in the first place (a self-match can
+  never be strictly higher bitrate than itself).
+- Added `JELLYFIN_PATH_FROM` / `JELLYFIN_PATH_TO` (Sonarr/Radarr-style
+  remote path mapping) so crate can translate Jellyfin's reported paths
+  into its own filesystem view when the two differ. This restores full
+  device+inode self-verification and lets deduped/skipped tracks actually
+  show up in the generated `.m3u` (without it, dedupe decisions still work
+  off the quality gate alone, but such a track won't appear in the `.m3u`
+  since crate has no working path to write for it).
+
 ## [0.2.1] - 2026-07-24
 
 ### Fixed

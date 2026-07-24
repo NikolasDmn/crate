@@ -127,58 +127,52 @@ def _own_audio_quality_kbps() -> int | None:
 def _pick_genuine_duplicate(
     candidates: list[TrackMatch], *, exclude_path: Path | None, music_root: Path
 ) -> TrackMatch | None:
-    """Turn raw search results into an actual dedupe decision. This is
-    deliberately conservative in two independent ways, because a match that
-    merely *shows up in a search* is not enough evidence to skip a download
-    or -- far more dangerously -- delete a local file:
+    """Turn raw search results into an actual dedupe decision.
 
-    1. Verification: a candidate only counts if crate can see a real file
-       at that path from its OWN filesystem view (match.exists()), and that
-       file is confirmed to not already be one crate owns. The backend's
-       reported path is untrusted input -- Jellyfin/Navidrome may mount the
-       same underlying storage at a completely different in-container path
-       than crate's own MUSIC_ROOT, so a self-match (crate finding its own
-       freshly-downloaded, freshly-indexed file) can easily fail to look
-       like "under MUSIC_ROOT" as a plain string. Comparing by device+inode
-       (Path.samefile) catches that regardless of how different the two
-       path strings look; the MUSIC_ROOT containment check on top of it
-       catches a different-but-still-crate-managed file (e.g. another
-       playlist's copy). Skipping unverifiable or self-owned candidates
-       entirely is what actually closes the "wipe the whole playlist"
-       failure mode -- everything below this is a second, independent
-       layer of caution on top of that.
+    Path/inode checks are used ONLY to positively rule a candidate OUT --
+    confirmed-self (Path.samefile, device+inode, robust to the two path
+    strings looking nothing alike) or confirmed-still-crate's-own
+    (resolves under MUSIC_ROOT). They are never used to require a candidate
+    in: if crate's own container can't see a file at the reported path at
+    all (a normal, expected situation whenever the media server mounts the
+    same storage at a different in-container path than crate's own
+    MUSIC_ROOT -- see JELLYFIN_PATH_FROM/JELLYFIN_PATH_TO for fixing that),
+    the candidate is neither excluded nor blindly trusted -- it falls
+    through to the quality gate below, which is what actually has to catch
+    a self-match in that case.
 
-    2. Quality gate: even a verified, genuinely-different file is only
-       "worth" skipping a download or deleting a local copy for if it's
-       actually as good or better -- lossless, strictly higher bitrate than
-       what crate would download itself, or corroborated by more than one
-       independently-found copy (strong evidence it's a real, widely-held
-       duplicate rather than one flaky/misresolved match).
+    Quality gate: a candidate is only "worth" skipping a download or
+    deleting a local copy for if it's actually as good or better --
+    lossless, strictly higher bitrate than what crate would download
+    itself, or corroborated by more than one independently-found copy. A
+    self-match can never be strictly higher bitrate than the exact file it
+    is, so this alone is what closed the original "wipe the whole
+    playlist" bug -- the path checks above are an extra, positive-only
+    layer on top for setups where they happen to be verifiable.
     """
-    verified: list[TrackMatch] = []
+    surviving: list[TrackMatch] = []
     for cand in candidates:
-        if not cand.path.exists():
-            continue
-        if exclude_path is not None:
-            try:
-                if exclude_path.samefile(cand.path):
-                    continue
-            except OSError:
-                pass
-        resolved = cand.path.resolve()
-        if resolved == music_root or music_root in resolved.parents:
-            continue  # still crate's own file (self or another managed playlist)
-        verified.append(cand)
+        if cand.path.exists():
+            if exclude_path is not None:
+                try:
+                    if exclude_path.samefile(cand.path):
+                        continue  # confirmed: same file
+                except OSError:
+                    pass
+            resolved = cand.path.resolve()
+            if resolved == music_root or music_root in resolved.parents:
+                continue  # confirmed: still crate's own (self or another managed playlist)
+        surviving.append(cand)
 
-    if not verified:
+    if not surviving:
         return None
 
     own_kbps = _own_audio_quality_kbps()
-    best = max(verified, key=lambda c: (c.lossless, c.bitrate_kbps or 0))
+    best = max(surviving, key=lambda c: (c.lossless, c.bitrate_kbps or 0))
     quality_ok = best.lossless or (
         own_kbps is not None and best.bitrate_kbps is not None and best.bitrate_kbps > own_kbps
     )
-    if quality_ok or len(verified) > 1:
+    if quality_ok or len(surviving) > 1:
         return best
     return None
 

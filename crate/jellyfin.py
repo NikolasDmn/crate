@@ -25,6 +25,17 @@ def is_configured() -> bool:
     return scan_configured() and bool(settings.jellyfin_user_id)
 
 
+def _translate_path(raw: str) -> Path:
+    """Rewrite a Jellyfin-reported path through JELLYFIN_PATH_FROM/TO, for
+    setups where Jellyfin mounts the same storage at a different
+    in-container path than crate's own MUSIC_ROOT. A no-op if either is
+    unset, or if the reported path doesn't start with the configured
+    prefix."""
+    if settings.jellyfin_path_from and raw.startswith(settings.jellyfin_path_from):
+        raw = settings.jellyfin_path_to + raw[len(settings.jellyfin_path_from):]
+    return Path(raw)
+
+
 def search_tracks(title: str, artist: str | None) -> list[TrackMatch]:
     """Search Jellyfin's library for audio items matching title+artist
     (normalized exact match). Returns every raw match found -- unverified:
@@ -66,18 +77,19 @@ def search_tracks(title: str, artist: str | None) -> list[TrackMatch]:
             artist_candidates = [item["AlbumArtist"]]
         if not any(titles_match(item.get("Name"), a, title, artist) for a in artist_candidates):
             continue
-        path = item.get("Path")
-        if not path:
+        raw_path = item.get("Path")
+        if not raw_path:
             continue
+        path = _translate_path(raw_path)
 
         sources = item.get("MediaSources") or []
-        container = ((sources[0].get("Container") if sources else None) or Path(path).suffix.lstrip(".")).lower()
+        container = ((sources[0].get("Container") if sources else None) or path.suffix.lstrip(".")).lower()
         bitrate_kbps = None
         if sources and sources[0].get("Bitrate"):
             bitrate_kbps = int(sources[0]["Bitrate"]) // 1000
 
         matches.append(
-            TrackMatch(path=Path(path), bitrate_kbps=bitrate_kbps, lossless=container in LOSSLESS_FORMATS)
+            TrackMatch(path=path, bitrate_kbps=bitrate_kbps, lossless=container in LOSSLESS_FORMATS)
         )
     return matches
 

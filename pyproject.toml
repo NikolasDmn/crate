@@ -1,6 +1,6 @@
 [project]
 name = "crate"
-version = "0.2.1"
+version = "0.2.2"
 description = "YouTube playlist -> Jellyfin automation"
 requires-python = ">=3.11"
 dependencies = [

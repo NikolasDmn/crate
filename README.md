@@ -238,6 +238,7 @@ to start (see [Duplicate detection](#duplicate-detection)).
 | `JELLYFIN_API_KEY` | `""` | Jellyfin API key (Dashboard → API Keys). |
 | `JELLYFIN_USER_ID` | `""` | A Jellyfin user id. Required (alongside `JELLYFIN_URL`/`JELLYFIN_API_KEY`) for [duplicate detection](#duplicate-detection) — the library search endpoint is scoped to a user. Scanning works without it; dedupe does not. |
 | `JELLYFIN_LIBRARY_ID` | `""` | Library (or item) id to scope rescans to. If unset, a full library refresh is triggered instead: slower, but works with zero extra setup. |
+| `JELLYFIN_PATH_FROM` / `JELLYFIN_PATH_TO` | `""` | Remote-path-mapping pair (same idea as Sonarr/Radarr) for setups where Jellyfin mounts the same storage at a different in-container path than crate's own `MUSIC_ROOT`. See [Duplicate detection](#duplicate-detection). Leave both blank if the paths already match. |
 | `NAVIDROME_URL` | `""` | Base URL of your Navidrome server. Leave unset to disable Navidrome integration entirely. Mutually exclusive with the `JELLYFIN_*` vars above. |
 | `NAVIDROME_USERNAME` / `NAVIDROME_PASSWORD` | `""` | Credentials used for Subsonic token auth against Navidrome. |
 | `NAVIDROME_MUSIC_ROOT` | `""` | Absolute path, from crate's own filesystem view, matching Navidrome's configured music root. Required for [duplicate detection](#duplicate-detection) — Navidrome's search API reports song paths relative to that root, not absolute. Scanning works without it; dedupe does not. |
@@ -400,25 +401,33 @@ library:
    two); disable with `DEDUPE_ENABLED=false` if you'd rather crate never
    delete anything on your behalf.
 
-A search hit only ever counts as a **genuine** match if it clears two
-independent checks:
+A search hit only ever counts as a **genuine** match once it clears a
+quality gate: it has to be lossless (FLAC/WAV/ALAC/APE/WV/AIFF), strictly
+higher bitrate than `AUDIO_QUALITY`, or corroborated by more than one
+independently-found copy. A single equal-or-lower-quality match isn't
+enough on its own — crate keeps its own copy rather than replace it with
+something worse, or act on one ambiguous signal. This quality requirement
+is also what protects against a self-match (crate finding its own
+freshly-downloaded, freshly-indexed file in the search results): a file
+can never be strictly higher bitrate than itself.
 
-- **Verification.** Crate must be able to see a real file at the reported
-  path from its own filesystem view, and confirm (by device+inode, not
-  just comparing path strings) that it isn't a file crate already owns —
-  either this exact file, or another crate-managed playlist's copy. This
-  matters because Jellyfin/Navidrome may mount the same underlying storage
-  at a completely different path inside their own container than crate's
-  `MUSIC_ROOT` — so a self-match (crate finding its own freshly-downloaded,
-  freshly-indexed file) can't be ruled out just by checking whether the
-  reported path starts with `MUSIC_ROOT`.
-- **Quality.** A verified, genuinely-different file is only worth
-  deferring to if it's actually as good or better: lossless (FLAC/WAV/
-  ALAC/APE/WV/AIFF), strictly higher bitrate than `AUDIO_QUALITY`, or
-  corroborated by more than one independently-found copy. A single
-  equal-or-lower-quality match is not enough — crate keeps its own copy
-  rather than replace it with something worse (or delete it on a single
-  ambiguous signal).
+On top of that, crate applies path/inode checks wherever it actually can
+verify them — if it can see a real file at the reported path from its own
+filesystem and confirm (by device+inode, not path string) that it's the
+exact file it already has, or another crate-managed playlist's copy, that
+candidate is ruled out immediately regardless of the quality gate. This is
+a bonus layer, not a requirement: whether it fires depends on Jellyfin and
+crate resolving to the same usable path, which isn't guaranteed. Jellyfin
+may mount the same underlying storage at a completely different
+in-container path than crate's own `MUSIC_ROOT` (common when each app gets
+its own volume mount even for the same host directory) — in that case
+crate simply can't verify the path at all, so this layer sits out and the
+quality gate above is what decides. Set `JELLYFIN_PATH_FROM` /
+`JELLYFIN_PATH_TO` (see Configuration reference) to bridge that gap so
+verification can engage — without it, dedupe decisions still work off the
+quality gate alone, but a track that gets skipped or deduped this way
+won't show up in the generated `.m3u` either, since crate still can't
+resolve a working path for it to write there.
 
 If a dedupe-matched track's external file later disappears from the
 backend's library (you removed or moved it), crate notices on the next

@@ -14,6 +14,14 @@ class Settings(BaseSettings):
     jellyfin_user_id: str = ""
     # Library (or item) id to scope scans to; if unset, a full library refresh is triggered.
     jellyfin_library_id: str = ""
+    # Remote-path-mapping pair (same idea as Sonarr/Radarr): if Jellyfin
+    # runs in a separate container mounting the same underlying storage at
+    # a different in-container path than crate's own MUSIC_ROOT, set these
+    # so crate can rewrite a reported Jellyfin path (e.g. "/music/...")
+    # into crate's own equivalent (e.g. "/data/music-misc/..."). Leave both
+    # blank if crate and Jellyfin share identical absolute paths already.
+    jellyfin_path_from: str = ""
+    jellyfin_path_to: str = ""
 
     # crate only supports one media server backend at a time -- see
     # mediaserver.validate_single_backend(). Leave all four blank to run
