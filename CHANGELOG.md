@@ -4,6 +4,34 @@ All notable changes to this project are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). This project uses
 [semantic versioning](https://semver.org/).
 
+## [0.2.0] - 2026-07-24
+
+### Added
+
+- Duplicate detection: before downloading a track, crate checks the
+  configured media server library by normalized title+artist and skips it
+  if a match exists, pointing the `.m3u` at the existing file instead of
+  downloading a second copy. Every sync also re-checks already-downloaded
+  tracks, so a song added to the library by hand later gets deleted
+  locally and repointed too. A containment check guarantees a match is
+  never acted on unless it resolves outside `MUSIC_ROOT` entirely, so a
+  freshly-scanned playlist can never "discover" itself and self-delete.
+  Opt out with `DEDUPE_ENABLED=false`.
+- Navidrome support as an alternative to Jellyfin for library scanning and
+  duplicate detection (Subsonic API, token auth). Crate supports exactly
+  one media server backend at a time and refuses to start if both are
+  configured.
+- Backend auto-migration: switching between Jellyfin and Navidrome (env
+  vars + restart) is detected automatically, and every known playlist is
+  eagerly re-synced against the new backend right away instead of waiting
+  for the normal sync schedule.
+
+### Changed
+
+- `.m3u` generation and playlist track counts are now driven by the
+  `tracks` table instead of globbing the playlist folder, since a
+  duplicate-matched track can live outside it.
+
 ## [0.1.0] - 2026-07-20
 
 First tagged release. Not yet covered by automated tests, so treat as an
