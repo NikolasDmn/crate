@@ -4,6 +4,37 @@ All notable changes to this project are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). This project uses
 [semantic versioning](https://semver.org/).
 
+## [0.2.1] - 2026-07-24
+
+### Fixed
+
+- **Critical: duplicate-detection sync could delete an entire playlist's
+  local files.** `_reconcile_duplicates`'s only defense against a
+  self-match (crate's own file, freshly indexed by the media server,
+  matching itself in a search) was checking whether the reported path's
+  string started with `MUSIC_ROOT`. That check silently fails whenever
+  Jellyfin/Navidrome mounts the same underlying storage at a *different*
+  in-container path than crate's own `MUSIC_ROOT` (a very common setup,
+  e.g. separate app containers each mounting the same host directory under
+  their own path) — every local track then looked like a duplicate of
+  itself and got deleted on the very next sync. Fixed by (1) requiring
+  crate to actually see and verify the reported file from its own
+  filesystem (`match.exists()`), (2) comparing by device+inode
+  (`Path.samefile`) instead of path strings to detect a self-match
+  regardless of mount-path differences, and (3) a new quality gate: a
+  match is now only ever acted on if it's lossless, strictly higher
+  bitrate than `AUDIO_QUALITY`, or corroborated by more than one
+  independently-found copy — a single equal-or-lower-quality match no
+  longer triggers a skip or delete at all. See [Duplicate
+  detection](README.md#duplicate-detection).
+
+**If you're running 0.2.0 with a dedupe-capable backend configured,
+upgrade immediately** and re-run a sync check on any playlist you suspect
+was affected — crate's existing self-healing (a track pointing at a file
+it can no longer find gets its record cleared and is treated as new
+again) will redownload anything wrongly deleted, since the source is
+still just a YouTube playlist.
+
 ## [0.2.0] - 2026-07-24
 
 ### Added

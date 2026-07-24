@@ -6,7 +6,7 @@ from pathlib import Path
 import httpx
 
 from .config import settings
-from .matching import titles_match
+from .matching import LOSSLESS_FORMATS, TrackMatch, titles_match
 
 log = logging.getLogger(__name__)
 
@@ -25,22 +25,19 @@ def is_configured() -> bool:
     return scan_configured() and bool(settings.jellyfin_user_id)
 
 
-def find_track(title: str, artist: str | None, *, exclude_path: Path | None = None) -> Path | None:
-    """Search Jellyfin's library for an audio item matching title+artist
-    (normalized exact match). Returns the matched item's absolute path, or
-    None if nothing matches, Jellyfin isn't configured, or the lookup fails.
+def search_tracks(title: str, artist: str | None) -> list[TrackMatch]:
+    """Search Jellyfin's library for audio items matching title+artist
+    (normalized exact match). Returns every raw match found -- unverified:
+    the caller is responsible for confirming each path is real, isn't
+    crate's own file, and clearing the dedupe quality gate before treating
+    any of them as a genuine duplicate. Returns an empty list if nothing
+    matches, Jellyfin isn't configured, or the lookup fails.
 
     Fails open on any HTTP error: a transient failure must never look like
-    "confirmed duplicate" to a caller, since callers use a match to decide
-    whether to skip a download or delete a local file.
-
-    exclude_path filters out a result resolving to that exact path -- but is
-    only a cheap first filter. Callers that need to guarantee a track never
-    matches itself (or another crate-managed file) should additionally check
-    the returned path isn't under their own managed root.
+    "confirmed duplicate" to a caller.
     """
     if not is_configured():
-        return None
+        return []
 
     base = settings.jellyfin_url.rstrip("/")
     url = f"{base}/Users/{settings.jellyfin_user_id}/Items"
@@ -48,7 +45,7 @@ def find_track(title: str, artist: str | None, *, exclude_path: Path | None = No
         "searchTerm": title,
         "IncludeItemTypes": "Audio",
         "Recursive": "true",
-        "Fields": "Path,ArtistItems",
+        "Fields": "Path,ArtistItems,MediaSources",
         "Limit": 25,
     }
     headers = {"X-Emby-Token": settings.jellyfin_api_key}
@@ -60,9 +57,9 @@ def find_track(title: str, artist: str | None, *, exclude_path: Path | None = No
         items = resp.json().get("Items", [])
     except httpx.HTTPError as exc:
         log.warning("Jellyfin dedupe lookup failed: %s", exc)
-        return None
+        return []
 
-    exclude_resolved = exclude_path.resolve() if exclude_path else None
+    matches: list[TrackMatch] = []
     for item in items:
         artist_candidates = [a.get("Name") for a in item.get("ArtistItems", []) if a.get("Name")]
         if not artist_candidates and item.get("AlbumArtist"):
@@ -72,11 +69,17 @@ def find_track(title: str, artist: str | None, *, exclude_path: Path | None = No
         path = item.get("Path")
         if not path:
             continue
-        candidate = Path(path)
-        if exclude_resolved and candidate.resolve() == exclude_resolved:
-            continue
-        return candidate
-    return None
+
+        sources = item.get("MediaSources") or []
+        container = ((sources[0].get("Container") if sources else None) or Path(path).suffix.lstrip(".")).lower()
+        bitrate_kbps = None
+        if sources and sources[0].get("Bitrate"):
+            bitrate_kbps = int(sources[0]["Bitrate"]) // 1000
+
+        matches.append(
+            TrackMatch(path=Path(path), bitrate_kbps=bitrate_kbps, lossless=container in LOSSLESS_FORMATS)
+        )
+    return matches
 
 
 def trigger_scan() -> None:

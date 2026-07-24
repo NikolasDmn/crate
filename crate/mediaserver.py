@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 import sqlite3
-from pathlib import Path
 
 from . import db, jellyfin, navidrome
+from .matching import TrackMatch
 
 _BACKEND_META_KEY = "active_backend"
 
@@ -46,11 +46,14 @@ def is_configured() -> bool:
     return _dedupe_backend() is not None
 
 
-def find_track(title: str, artist: str | None, *, exclude_path: Path | None = None) -> Path | None:
+def search_tracks(title: str, artist: str | None) -> list[TrackMatch]:
+    """Raw, unverified search results from whichever backend is configured.
+    See core._pick_genuine_duplicate for the verification + quality gate
+    that turns these into an actual dedupe decision."""
     backend = _dedupe_backend()
     if backend is None:
-        return None
-    return backend.find_track(title, artist, exclude_path=exclude_path)
+        return []
+    return backend.search_tracks(title, artist)
 
 
 def trigger_scan() -> None:

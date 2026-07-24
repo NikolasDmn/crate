@@ -12,6 +12,7 @@ from mutagen.easyid3 import EasyID3
 
 from . import db, m3u, mediaserver, replaygain
 from .config import settings
+from .matching import TrackMatch
 from .downloader import (
     ProgressCallback,
     _flat_entry_ids,
@@ -116,14 +117,83 @@ def _heal_missing_external(slug: str) -> int:
     return healed
 
 
+def _own_audio_quality_kbps() -> int | None:
+    try:
+        return int(settings.audio_quality.lower().rstrip("k"))
+    except ValueError:
+        return None
+
+
+def _pick_genuine_duplicate(
+    candidates: list[TrackMatch], *, exclude_path: Path | None, music_root: Path
+) -> TrackMatch | None:
+    """Turn raw search results into an actual dedupe decision. This is
+    deliberately conservative in two independent ways, because a match that
+    merely *shows up in a search* is not enough evidence to skip a download
+    or -- far more dangerously -- delete a local file:
+
+    1. Verification: a candidate only counts if crate can see a real file
+       at that path from its OWN filesystem view (match.exists()), and that
+       file is confirmed to not already be one crate owns. The backend's
+       reported path is untrusted input -- Jellyfin/Navidrome may mount the
+       same underlying storage at a completely different in-container path
+       than crate's own MUSIC_ROOT, so a self-match (crate finding its own
+       freshly-downloaded, freshly-indexed file) can easily fail to look
+       like "under MUSIC_ROOT" as a plain string. Comparing by device+inode
+       (Path.samefile) catches that regardless of how different the two
+       path strings look; the MUSIC_ROOT containment check on top of it
+       catches a different-but-still-crate-managed file (e.g. another
+       playlist's copy). Skipping unverifiable or self-owned candidates
+       entirely is what actually closes the "wipe the whole playlist"
+       failure mode -- everything below this is a second, independent
+       layer of caution on top of that.
+
+    2. Quality gate: even a verified, genuinely-different file is only
+       "worth" skipping a download or deleting a local copy for if it's
+       actually as good or better -- lossless, strictly higher bitrate than
+       what crate would download itself, or corroborated by more than one
+       independently-found copy (strong evidence it's a real, widely-held
+       duplicate rather than one flaky/misresolved match).
+    """
+    verified: list[TrackMatch] = []
+    for cand in candidates:
+        if not cand.path.exists():
+            continue
+        if exclude_path is not None:
+            try:
+                if exclude_path.samefile(cand.path):
+                    continue
+            except OSError:
+                pass
+        resolved = cand.path.resolve()
+        if resolved == music_root or music_root in resolved.parents:
+            continue  # still crate's own file (self or another managed playlist)
+        verified.append(cand)
+
+    if not verified:
+        return None
+
+    own_kbps = _own_audio_quality_kbps()
+    best = max(verified, key=lambda c: (c.lossless, c.bitrate_kbps or 0))
+    quality_ok = best.lossless or (
+        own_kbps is not None and best.bitrate_kbps is not None and best.bitrate_kbps > own_kbps
+    )
+    if quality_ok or len(verified) > 1:
+        return best
+    return None
+
+
 def _dedupe_before_download(slug: str, url: str) -> int:
     """Before downloading, check the configured media server (Jellyfin or
     Navidrome -- see mediaserver.py) for each not-yet-seen entry and skip
-    anything that already exists in the library, pointing the eventual m3u
-    at the existing file instead of downloading a duplicate."""
+    anything that already exists in the library at equal-or-better quality,
+    pointing the eventual m3u at the existing file instead of downloading a
+    duplicate. See _pick_genuine_duplicate for the verification + quality
+    gate that decides whether a search hit actually counts."""
     if not settings.dedupe_enabled or not mediaserver.is_configured():
         return 0
 
+    music_root = settings.music_root.resolve()
     with db.get_conn() as conn:
         known_ids = {t["video_id"] for t in db.tracks_for_playlist(conn, slug)}
 
@@ -133,12 +203,13 @@ def _dedupe_before_download(slug: str, url: str) -> int:
         if not entry.video_id or entry.video_id in known_ids:
             continue
         artist, title = split_title(entry.title)
-        match = mediaserver.find_track(title, artist)
+        candidates = mediaserver.search_tracks(title, artist)
+        match = _pick_genuine_duplicate(candidates, exclude_path=None, music_root=music_root)
         if match is None:
             continue
         add_to_archive(archive_path, entry.video_id)
         with db.get_conn() as conn:
-            db.record_track(conn, slug, entry.video_id, str(match), kind="external", seq=entry.index)
+            db.record_track(conn, slug, entry.video_id, str(match.path), kind="external", seq=entry.index)
         deduped += 1
     return deduped
 
@@ -146,19 +217,10 @@ def _dedupe_before_download(slug: str, url: str) -> int:
 def _reconcile_duplicates(slug: str) -> int:
     """Re-check every already-downloaded (local) track against the
     configured media server -- catches songs the user added to their own
-    library after crate already downloaded them. On a match, delete crate's
-    local copy and repoint the DB row at the library's copy instead.
-
-    The mandatory safety check here is containment, not exclude_path: a
-    match only counts as a genuine external duplicate if it resolves
-    somewhere *outside* settings.music_root entirely. The configured
-    backend's library also indexes crate's own downloaded files (same
-    shared filesystem), so without this guard, any path-normalization
-    mismatch (mount point, symlink, trailing slash) between how crate and
-    the backend see "the same" file could make every track in a playlist
-    look like a duplicate of itself and get deleted the moment the backend
-    finishes scanning it.
-    """
+    library after crate already downloaded them. On a genuine, verified,
+    equal-or-better-quality match, delete crate's local copy and repoint
+    the DB row at the library's copy instead. See _pick_genuine_duplicate
+    for the safety checks that gate this."""
     if not settings.dedupe_enabled or not mediaserver.is_configured():
         return 0
 
@@ -180,17 +242,15 @@ def _reconcile_duplicates(slug: str) -> int:
         except Exception:  # noqa: BLE001 -- best-effort, never blocks the run
             continue
 
-        match = mediaserver.find_track(title, artist, exclude_path=path)
+        candidates = mediaserver.search_tracks(title, artist)
+        match = _pick_genuine_duplicate(candidates, exclude_path=path, music_root=music_root)
         if match is None:
             continue
-        match_resolved = match.resolve()
-        if match_resolved == music_root or music_root in match_resolved.parents:
-            continue  # still crate's own file (self or another managed playlist) -- never delete
 
         path.unlink(missing_ok=True)
         remove_from_archive(settings.archive_path(slug), row["video_id"])
         with db.get_conn() as conn:
-            db.mark_track_external(conn, slug, row["video_id"], str(match))
+            db.mark_track_external(conn, slug, row["video_id"], str(match.path))
         reconciled += 1
 
     if reconciled:

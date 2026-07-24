@@ -8,7 +8,7 @@ from pathlib import Path
 import httpx
 
 from .config import settings
-from .matching import titles_match
+from .matching import LOSSLESS_FORMATS, TrackMatch, titles_match
 
 log = logging.getLogger(__name__)
 
@@ -32,18 +32,21 @@ def _auth_params() -> dict:
     return {"u": settings.navidrome_username, "t": token, "s": salt, "v": "1.16.1", "c": "crate", "f": "json"}
 
 
-def find_track(title: str, artist: str | None, *, exclude_path: Path | None = None) -> Path | None:
-    """Search Navidrome's (Subsonic) library for a song matching
-    title+artist (normalized exact match). Returns the matched song's
-    absolute path, resolved against NAVIDROME_MUSIC_ROOT since Subsonic's
-    `path` field is relative to the server's own music root. Returns None
-    if nothing matches, Navidrome isn't configured, or the lookup fails.
+def search_tracks(title: str, artist: str | None) -> list[TrackMatch]:
+    """Search Navidrome's (Subsonic) library for songs matching
+    title+artist (normalized exact match). Returns every raw match found --
+    unverified: the caller is responsible for confirming each path is real,
+    isn't crate's own file, and clearing the dedupe quality gate before
+    treating any of them as a genuine duplicate. Paths are resolved against
+    NAVIDROME_MUSIC_ROOT since Subsonic's `path` field is relative to the
+    server's own music root. Returns an empty list if nothing matches,
+    Navidrome isn't configured, or the lookup fails.
 
-    Fails open on any HTTP error, same rationale as jellyfin.find_track:
+    Fails open on any HTTP error, same rationale as jellyfin.search_tracks:
     a transient failure must never look like "confirmed duplicate."
     """
     if not is_configured():
-        return None
+        return []
 
     base = settings.navidrome_url.rstrip("/")
     params = {**_auth_params(), "query": title, "songCount": 25, "albumCount": 0, "artistCount": 0}
@@ -55,20 +58,25 @@ def find_track(title: str, artist: str | None, *, exclude_path: Path | None = No
         songs = resp.json().get("subsonic-response", {}).get("searchResult3", {}).get("song", [])
     except httpx.HTTPError as exc:
         log.warning("Navidrome dedupe lookup failed: %s", exc)
-        return None
+        return []
 
-    exclude_resolved = exclude_path.resolve() if exclude_path else None
+    matches: list[TrackMatch] = []
     for song in songs:
         if not titles_match(song.get("title"), song.get("artist"), title, artist):
             continue
         rel = song.get("path")
         if not rel:
             continue
-        candidate = (settings.navidrome_music_root / rel).resolve()
-        if exclude_resolved and candidate == exclude_resolved:
-            continue
-        return candidate
-    return None
+        bitrate = song.get("bitRate")
+        suffix = (song.get("suffix") or "").lower()
+        matches.append(
+            TrackMatch(
+                path=(settings.navidrome_music_root / rel).resolve(),
+                bitrate_kbps=int(bitrate) if bitrate else None,
+                lossless=suffix in LOSSLESS_FORMATS,
+            )
+        )
+    return matches
 
 
 def trigger_scan() -> None:

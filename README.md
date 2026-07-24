@@ -388,25 +388,37 @@ library:
 
 1. **Before downloading**, each new track is checked by title + artist
    (normalized: lowercased, punctuation/whitespace stripped, compared for
-   exact equality — not fuzzy). If a match is found, the track is skipped
-   entirely (no download) and the `.m3u` line for it points straight at
-   the existing file's real path instead.
+   exact equality — not fuzzy). If a genuine match is found (see below),
+   the track is skipped entirely (no download) and the `.m3u` line for it
+   points straight at the existing file's real path instead.
 2. **On every sync** (scheduled or manual `crate sync check`), previously
    *downloaded* tracks are re-checked too. This catches a song you
    manually added to your library yourself, some time after crate had
-   already downloaded its own copy. If a match now exists elsewhere in the
-   library, **crate deletes its own local copy** and repoints the `.m3u`
-   at the other file. This is destructive by design (that's the point —
-   one copy of the song, not two); disable with `DEDUPE_ENABLED=false` if
-   you'd rather crate never delete anything on your behalf.
+   already downloaded its own copy. On a genuine match, **crate deletes
+   its own local copy** and repoints the `.m3u` at the other file. This is
+   destructive by design (that's the point — one copy of the song, not
+   two); disable with `DEDUPE_ENABLED=false` if you'd rather crate never
+   delete anything on your behalf.
 
-A match only ever counts as "elsewhere" if it resolves to a path outside
-`MUSIC_ROOT` entirely. Anything the backend reports under `MUSIC_ROOT` is,
-by definition, something crate itself already manages (this exact file, or
-another crate-managed playlist's copy) and is never treated as grounds for
-deletion — this is what stops a freshly-downloaded playlist from
-"discovering" its own files in the backend's index and deleting itself on
-the very next sync.
+A search hit only ever counts as a **genuine** match if it clears two
+independent checks:
+
+- **Verification.** Crate must be able to see a real file at the reported
+  path from its own filesystem view, and confirm (by device+inode, not
+  just comparing path strings) that it isn't a file crate already owns —
+  either this exact file, or another crate-managed playlist's copy. This
+  matters because Jellyfin/Navidrome may mount the same underlying storage
+  at a completely different path inside their own container than crate's
+  `MUSIC_ROOT` — so a self-match (crate finding its own freshly-downloaded,
+  freshly-indexed file) can't be ruled out just by checking whether the
+  reported path starts with `MUSIC_ROOT`.
+- **Quality.** A verified, genuinely-different file is only worth
+  deferring to if it's actually as good or better: lossless (FLAC/WAV/
+  ALAC/APE/WV/AIFF), strictly higher bitrate than `AUDIO_QUALITY`, or
+  corroborated by more than one independently-found copy. A single
+  equal-or-lower-quality match is not enough — crate keeps its own copy
+  rather than replace it with something worse (or delete it on a single
+  ambiguous signal).
 
 If a dedupe-matched track's external file later disappears from the
 backend's library (you removed or moved it), crate notices on the next
