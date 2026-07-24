@@ -57,7 +57,7 @@ YouTube-playlist workflow specifically.
 - [Web UI](#web-ui)
 - [CLI reference](#cli-reference)
 - [HTTP API reference](#http-api-reference)
-- [Jellyfin integration](#jellyfin-integration)
+- [Media server integration](#media-server-integration)
 - [Duplicate detection](#duplicate-detection)
 - [Data model / on-disk layout](#data-model--on-disk-layout)
 - [Running from source](#running-from-source)
@@ -71,9 +71,10 @@ YouTube-playlist workflow specifically.
 
 1. You give crate a YouTube playlist URL (via the web UI, the CLI, or the
    API).
-2. If Jellyfin is configured, each track is first checked against your
-   Jellyfin library — see [Duplicate detection](#duplicate-detection) — and
-   skipped (no download) if it's already there. Everything else downloads
+2. If a media server backend is configured (Jellyfin or Navidrome), each
+   track is first checked against that library — see [Duplicate
+   detection](#duplicate-detection) — and skipped (no download) if it's
+   already there. Everything else downloads
    as an MP3 (`yt-dlp`) and gets tagged (`mutagen`). It stamps a
    fake-but-consistent album/albumartist across the whole folder so
    Jellyfin treats the playlist as one cohesive album instead of scattering
@@ -82,12 +83,12 @@ YouTube-playlist workflow specifically.
    the folder (`rsgain`).
 3. It writes an `.m3u` for the playlist — including, for any skipped
    duplicate, the existing file's real path rather than a local one — and
-   (optionally) pokes your Jellyfin server to rescan.
+   (optionally) pokes your media server to rescan.
 4. If you mark the playlist "synced," a background scheduler periodically
    re-checks the source YouTube playlist and pulls down anything new. Every
    sync also re-runs [duplicate detection](#duplicate-detection) against
-   already-downloaded tracks, so a song you later add to Jellyfin yourself
-   still gets deduplicated after the fact. Already-downloaded tracks are
+   already-downloaded tracks, so a song you later add to your library
+   yourself still gets deduplicated after the fact. Already-downloaded tracks are
    never re-fetched (`yt-dlp`'s download archive), and by default nothing
    is ever deleted for other reasons even if it disappears
    upstream (see [`PRUNE_REMOVED`](#configuration-reference)).
@@ -104,7 +105,7 @@ not three separate implementations.
                      │  (orchestr- │──▶ yt-dlp (download + archive)
                      │  ation)     │──▶ tagging.py (mutagen + cover art)
                      └──────┬──────┘──▶ rsgain (loudness normalization)
-                            │        ──▶ jellyfin.py (rescan trigger)
+                            │        ──▶ mediaserver.py (dedupe + scan trigger)
                  ┌──────────┼──────────┐
                  ▼          ▼          ▼
              CLI (cli.py) API (api.py) scheduler.py
@@ -113,7 +114,7 @@ not three separate implementations.
                        jobs.py ◀── shared job runner ──▶ events.py (SSE)
                             │
                             ▼
-                        db.py (SQLite: playlists, jobs, runs, tracks)
+                        db.py (SQLite: playlists, jobs, runs, tracks, meta)
 ```
 
 A few implementation details worth knowing if you're reading the code:
@@ -165,6 +166,10 @@ services:
       - JELLYFIN_API_KEY=${JELLYFIN_API_KEY}
       - JELLYFIN_USER_ID=${JELLYFIN_USER_ID}
       - JELLYFIN_LIBRARY_ID=${JELLYFIN_LIBRARY_ID}
+      - NAVIDROME_URL=${NAVIDROME_URL}
+      - NAVIDROME_USERNAME=${NAVIDROME_USERNAME}
+      - NAVIDROME_PASSWORD=${NAVIDROME_PASSWORD}
+      - NAVIDROME_MUSIC_ROOT=${NAVIDROME_MUSIC_ROOT}
       - SYNC_INTERVAL_HOURS=${SYNC_INTERVAL_HOURS:-12}
       - AUDIO_QUALITY=${AUDIO_QUALITY:-320k}
       - RSGAIN_MODE=${RSGAIN_MODE:-track}
@@ -181,10 +186,18 @@ point):
 DATA_PATH=/mnt/whatever/docker
 TZ=Europe/Athens
 
+# Pick ONE of Jellyfin or Navidrome -- crate refuses to start if both are
+# configured. Leave the other section's vars blank/unset.
+
 JELLYFIN_URL=https://jellyfin.example.com
 JELLYFIN_API_KEY=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 JELLYFIN_USER_ID=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 JELLYFIN_LIBRARY_ID=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+
+# NAVIDROME_URL=https://navidrome.example.com
+# NAVIDROME_USERNAME=you
+# NAVIDROME_PASSWORD=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+# NAVIDROME_MUSIC_ROOT=/data/music-misc
 
 SYNC_INTERVAL_HOURS=12
 AUDIO_QUALITY=320k
@@ -212,8 +225,11 @@ GitHub password won't work.
 ## Configuration reference
 
 Every setting is an environment variable, backed by `crate/config.py`
-(`pydantic-settings`). Nothing is required to boot; Jellyfin scanning is
-just silently skipped if the Jellyfin vars are unset.
+(`pydantic-settings`). Nothing is required to boot; media server
+integration is just silently skipped if neither Jellyfin nor Navidrome is
+configured. **crate supports one media server backend at a time** — if
+both Jellyfin's and Navidrome's env vars are set together, crate refuses
+to start (see [Duplicate detection](#duplicate-detection)).
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -222,6 +238,9 @@ just silently skipped if the Jellyfin vars are unset.
 | `JELLYFIN_API_KEY` | `""` | Jellyfin API key (Dashboard → API Keys). |
 | `JELLYFIN_USER_ID` | `""` | A Jellyfin user id. Required (alongside `JELLYFIN_URL`/`JELLYFIN_API_KEY`) for [duplicate detection](#duplicate-detection) — the library search endpoint is scoped to a user. Scanning works without it; dedupe does not. |
 | `JELLYFIN_LIBRARY_ID` | `""` | Library (or item) id to scope rescans to. If unset, a full library refresh is triggered instead: slower, but works with zero extra setup. |
+| `NAVIDROME_URL` | `""` | Base URL of your Navidrome server. Leave unset to disable Navidrome integration entirely. Mutually exclusive with the `JELLYFIN_*` vars above. |
+| `NAVIDROME_USERNAME` / `NAVIDROME_PASSWORD` | `""` | Credentials used for Subsonic token auth against Navidrome. |
+| `NAVIDROME_MUSIC_ROOT` | `""` | Absolute path, from crate's own filesystem view, matching Navidrome's configured music root. Required for [duplicate detection](#duplicate-detection) — Navidrome's search API reports song paths relative to that root, not absolute. Scanning works without it; dedupe does not. |
 | `SYNC_INTERVAL_HOURS` | `12.0` | Default interval between sync checks for playlists marked "synced." Override per playlist with `crate sync interval` / `POST /playlists/{slug}/interval`. |
 | `SCHEDULER_POLL_MINUTES` | `15.0` | How often the in-process scheduler wakes up to check which synced playlists are due. This is polling granularity, not the sync interval itself. |
 | `AUDIO_QUALITY` | `320k` | Passed straight to yt-dlp's `--audio-quality`. |
@@ -231,7 +250,7 @@ just silently skipped if the Jellyfin vars are unset.
 | `MUSICBRAINZ_CONTACT` | `crate-app (no-contact-configured)` | Sent as the MusicBrainz API contact/user-agent string; MusicBrainz asks for this on any automated client. |
 | `MUSICBRAINZ_TIMEOUT_SECONDS` | `5.0` | Per-lookup timeout. |
 | `PRUNE_REMOVED` | `false` | If `true`, a track that disappears from the source YouTube playlist is deleted locally on the next sync. Off by default: crate only ever adds, never removes, unless you opt in. |
-| `DEDUPE_ENABLED` | `true` | See [Duplicate detection](#duplicate-detection). No-ops entirely if Jellyfin isn't configured (or `JELLYFIN_USER_ID` is missing); set to `false` to disable even when Jellyfin is set up. |
+| `DEDUPE_ENABLED` | `true` | See [Duplicate detection](#duplicate-detection). No-ops entirely if no dedupe-capable backend is configured (Jellyfin needs `JELLYFIN_USER_ID` too; Navidrome needs `NAVIDROME_MUSIC_ROOT` too); set to `false` to disable even when one is fully set up. |
 | `LOG_LEVEL` | `INFO` | Standard Python logging level. |
 
 ## Web UI
@@ -322,61 +341,83 @@ plain JSON API: everything the UI does, you can script.
 | `GET` | `/playlists/{slug}/cover` | Streams the playlist's extracted cover art (404 if none). |
 | `POST` | `/playlists/{slug}/sync` | Body `{"enabled": true}`. Toggle scheduler sync for this playlist. |
 | `POST` | `/playlists/{slug}/check` | Force a sync check now, in the background. Returns `{"id": "<job_id>"}`. |
-| `POST` | `/jellyfin/scan` | Manually trigger a Jellyfin library scan. |
+| `POST` | `/jellyfin/scan` | Manually trigger a scan on whichever media server backend is configured (name kept for backward compatibility; also works for Navidrome). |
 | `GET` | `/health` | Liveness check (includes the running version). Also used by the Docker `HEALTHCHECK`. |
 
-## Jellyfin integration
+## Media server integration
 
-Crate doesn't touch Jellyfin's own database or file organization. It just:
+Crate supports **one** media server backend at a time — Jellyfin or
+Navidrome, never both (crate refuses to start if both are configured; see
+`crate/mediaserver.py`). Whichever one is set up is used for both
+optional library scanning and [duplicate detection](#duplicate-detection).
+Crate never touches either server's own database or file organization —
+it only downloads/tags files into a plain folder-per-playlist layout under
+`MUSIC_ROOT`, which you point that server's music library at, and
+optionally calls its API to nudge a rescan after a pull finishes.
 
-1. Downloads/tags files into a plain folder-per-playlist layout under
-   `MUSIC_ROOT`, which you point a Jellyfin music library at.
-2. Optionally calls Jellyfin's API to trigger a library rescan after a pull
-   finishes, so new tracks show up without waiting for Jellyfin's own
-   periodic scan.
+**Jellyfin**: set `JELLYFIN_URL` + `JELLYFIN_API_KEY` (and `JELLYFIN_USER_ID`
+for dedupe too). To find your `JELLYFIN_LIBRARY_ID`: open the library in
+Jellyfin's web UI and check the URL: `.../web/#/music?topParentId=<this is
+it>`. Leaving it unset just means crate asks Jellyfin for a full refresh
+instead of a scoped one; everything still works, it's just a bigger
+hammer.
 
-To find your `JELLYFIN_LIBRARY_ID`: open the library in Jellyfin's web UI
-and check the URL: `.../web/#/music?topParentId=<this is it>`. Leaving it
-unset just means crate asks Jellyfin for a full refresh instead of a scoped
-one; everything still works, it's just a bigger hammer.
+**Switching backends** (Jellyfin → Navidrome or back): just change the env
+vars and restart — no manual migration step. Crate remembers which backend
+was active last time it ran; if it notices a change on startup, it
+automatically re-syncs every known playlist right away (in the
+background), reconciling previously-downloaded tracks against the new
+backend instead of waiting for each playlist's normal sync schedule to
+come around. First-time setup and unsetting a backend entirely don't
+trigger this (there's nothing to reconcile yet in either case) — it only
+fires on an actual switch between two configured backends.
+
+**Navidrome**: set `NAVIDROME_URL` + `NAVIDROME_USERNAME` +
+`NAVIDROME_PASSWORD` (and `NAVIDROME_MUSIC_ROOT` for dedupe too), using
+standard Subsonic API auth. Navidrome indexes new files fast enough on its
+own that the scan trigger is a nice-to-have nudge rather than something
+you're likely to notice missing.
 
 ## Duplicate detection
 
-If `JELLYFIN_URL`, `JELLYFIN_API_KEY`, and `JELLYFIN_USER_ID` are all set,
-crate avoids downloading songs that already exist somewhere in your
-Jellyfin library:
+If a dedupe-capable backend is configured (Jellyfin with `JELLYFIN_URL` +
+`JELLYFIN_API_KEY` + `JELLYFIN_USER_ID`, or Navidrome with `NAVIDROME_URL`
++ `NAVIDROME_USERNAME` + `NAVIDROME_PASSWORD` + `NAVIDROME_MUSIC_ROOT`),
+crate avoids downloading songs that already exist somewhere in that
+library:
 
-1. **Before downloading**, each new track is checked against Jellyfin by
-   title + artist (normalized: lowercased, punctuation/whitespace
-   stripped, compared for exact equality — not fuzzy). If a match is
-   found, the track is skipped entirely (no download) and the `.m3u` line
-   for it points straight at the existing file's real path instead.
+1. **Before downloading**, each new track is checked by title + artist
+   (normalized: lowercased, punctuation/whitespace stripped, compared for
+   exact equality — not fuzzy). If a match is found, the track is skipped
+   entirely (no download) and the `.m3u` line for it points straight at
+   the existing file's real path instead.
 2. **On every sync** (scheduled or manual `crate sync check`), previously
    *downloaded* tracks are re-checked too. This catches a song you
-   manually added to Jellyfin yourself, some time after crate had already
-   downloaded its own copy. If a match now exists elsewhere in the
+   manually added to your library yourself, some time after crate had
+   already downloaded its own copy. If a match now exists elsewhere in the
    library, **crate deletes its own local copy** and repoints the `.m3u`
    at the other file. This is destructive by design (that's the point —
    one copy of the song, not two); disable with `DEDUPE_ENABLED=false` if
    you'd rather crate never delete anything on your behalf.
 
 A match only ever counts as "elsewhere" if it resolves to a path outside
-`MUSIC_ROOT` entirely. Anything Jellyfin reports under `MUSIC_ROOT` is, by
-definition, something crate itself already manages (this exact file, or
+`MUSIC_ROOT` entirely. Anything the backend reports under `MUSIC_ROOT` is,
+by definition, something crate itself already manages (this exact file, or
 another crate-managed playlist's copy) and is never treated as grounds for
 deletion — this is what stops a freshly-downloaded playlist from
-"discovering" its own files in Jellyfin's index and deleting itself on the
-very next sync.
+"discovering" its own files in the backend's index and deleting itself on
+the very next sync.
 
-If a dedupe-matched track's external file later disappears from Jellyfin
-(you removed or moved it), crate notices on the next sync, drops the stale
-record, and re-evaluates it from scratch — either re-downloading it for
-real, or finding it newly duplicated somewhere else.
+If a dedupe-matched track's external file later disappears from the
+backend's library (you removed or moved it), crate notices on the next
+sync, drops the stale record, and re-evaluates it from scratch — either
+re-downloading it for real, or finding it newly duplicated somewhere else.
 
 Set `DEDUPE_ENABLED=false` to turn all of the above off without touching
-your Jellyfin config. With Jellyfin unconfigured (or `JELLYFIN_USER_ID`
-left blank), dedupe is inert regardless — crate behaves exactly as it did
-before this feature existed.
+your Jellyfin/Navidrome config. With no dedupe-capable backend configured
+(or a scan-only Jellyfin setup missing `JELLYFIN_USER_ID`, or a Navidrome
+setup missing `NAVIDROME_MUSIC_ROOT`), dedupe is inert regardless — crate
+behaves exactly as it did before this feature existed.
 
 ## Data model / on-disk layout
 
@@ -388,12 +429,12 @@ MUSIC_ROOT/
 │   ├── cover.jpg             # extracted from embedded ID3 art, if present
 │   └── <slug>.m3u
 └── .crate/
-    ├── state.db              # SQLite: playlists, jobs, runs, tracks
+    ├── state.db              # SQLite: playlists, jobs, runs, tracks, meta
     └── archives/
         └── <slug>.txt        # yt-dlp download archive (video ids already pulled)
 ```
 
-`state.db` (`crate/db.py`) has four tables:
+`state.db` (`crate/db.py`) has five tables:
 
 - **`playlists`**: one row per tracked playlist. Slug, title, source URL,
   sync flag, per-playlist interval override, last-checked timestamp.
@@ -412,6 +453,9 @@ MUSIC_ROOT/
   match living elsewhere, which crate will never delete or move) and a
   `seq` (explicit playlist ordering, since local and external files don't
   share a common filename convention to sort by).
+- **`meta`**: tiny key/value store. Currently holds one key,
+  `active_backend`, so a [Jellyfin↔Navidrome switch](#media-server-integration)
+  can be detected across restarts and trigger an eager re-sync.
 
 ## Running from source
 
@@ -488,12 +532,19 @@ completely reasonable expectations, and silently deleting music because
 someone else edited a playlist you don't control felt like the wrong
 default.
 
-**What happens if Jellyfin is briefly unreachable during a sync?**
+**What happens if Jellyfin/Navidrome is briefly unreachable during a sync?**
 [Duplicate detection](#duplicate-detection) fails open: any lookup error
 (timeout, connection refused, non-2xx response) is logged and treated as
-"no match found," never as "confirmed duplicate." A flaky Jellyfin can only
+"no match found," never as "confirmed duplicate." A flaky backend can only
 ever cause crate to download something it might otherwise have skipped —
 it can never cause a wrongful skip or a wrongful delete.
+
+**Why can't I configure both Jellyfin and Navidrome?**
+Because dedupe and scanning both need one unambiguous "ground truth" for
+what's already in your library. Supporting both at once means deciding
+what happens when they disagree (one has the song, the other doesn't) —
+crate sidesteps that entirely by requiring exactly one backend. Pick
+whichever one you actually run.
 
 ## Troubleshooting
 

@@ -10,7 +10,7 @@ from typing import Callable, Optional
 
 from mutagen.easyid3 import EasyID3
 
-from . import db, jellyfin, m3u, replaygain
+from . import db, m3u, mediaserver, replaygain
 from .config import settings
 from .downloader import (
     ProgressCallback,
@@ -117,10 +117,11 @@ def _heal_missing_external(slug: str) -> int:
 
 
 def _dedupe_before_download(slug: str, url: str) -> int:
-    """Before downloading, check Jellyfin for each not-yet-seen entry and
-    skip anything that already exists in the library -- pointing the
-    eventual m3u at the existing file instead of downloading a duplicate."""
-    if not settings.dedupe_enabled or not jellyfin.is_configured():
+    """Before downloading, check the configured media server (Jellyfin or
+    Navidrome -- see mediaserver.py) for each not-yet-seen entry and skip
+    anything that already exists in the library, pointing the eventual m3u
+    at the existing file instead of downloading a duplicate."""
+    if not settings.dedupe_enabled or not mediaserver.is_configured():
         return 0
 
     with db.get_conn() as conn:
@@ -132,7 +133,7 @@ def _dedupe_before_download(slug: str, url: str) -> int:
         if not entry.video_id or entry.video_id in known_ids:
             continue
         artist, title = split_title(entry.title)
-        match = jellyfin.find_track(title, artist)
+        match = mediaserver.find_track(title, artist)
         if match is None:
             continue
         add_to_archive(archive_path, entry.video_id)
@@ -143,21 +144,22 @@ def _dedupe_before_download(slug: str, url: str) -> int:
 
 
 def _reconcile_duplicates(slug: str) -> int:
-    """Re-check every already-downloaded (local) track against Jellyfin --
-    catches songs the user added to their own library after crate already
-    downloaded them. On a match, delete crate's local copy and repoint the
-    DB row at the library's copy instead.
+    """Re-check every already-downloaded (local) track against the
+    configured media server -- catches songs the user added to their own
+    library after crate already downloaded them. On a match, delete crate's
+    local copy and repoint the DB row at the library's copy instead.
 
     The mandatory safety check here is containment, not exclude_path: a
     match only counts as a genuine external duplicate if it resolves
-    somewhere *outside* settings.music_root entirely. Jellyfin's library
-    also indexes crate's own downloaded files (same shared filesystem), so
-    without this guard, any path-normalization mismatch (mount point,
-    symlink, trailing slash) between how crate and Jellyfin see "the same"
-    file could make every track in a playlist look like a duplicate of
-    itself and get deleted the moment Jellyfin finishes scanning it.
+    somewhere *outside* settings.music_root entirely. The configured
+    backend's library also indexes crate's own downloaded files (same
+    shared filesystem), so without this guard, any path-normalization
+    mismatch (mount point, symlink, trailing slash) between how crate and
+    the backend see "the same" file could make every track in a playlist
+    look like a duplicate of itself and get deleted the moment the backend
+    finishes scanning it.
     """
-    if not settings.dedupe_enabled or not jellyfin.is_configured():
+    if not settings.dedupe_enabled or not mediaserver.is_configured():
         return 0
 
     music_root = settings.music_root.resolve()
@@ -178,7 +180,7 @@ def _reconcile_duplicates(slug: str) -> int:
         except Exception:  # noqa: BLE001 -- best-effort, never blocks the run
             continue
 
-        match = jellyfin.find_track(title, artist, exclude_path=path)
+        match = mediaserver.find_track(title, artist, exclude_path=path)
         if match is None:
             continue
         match_resolved = match.resolve()
@@ -279,7 +281,7 @@ def pull_playlist(
             finalize_playlist_tags(slug, info.title)
             write_folder_cover(slug)
             m3u.regenerate(slug)
-            jellyfin.trigger_scan()
+            mediaserver.trigger_scan()
         except Exception as exc:  # noqa: BLE001 -- surfaced via run log / job status
             log.exception("pull failed for playlist %s", slug)
             with db.get_conn() as conn:
@@ -315,7 +317,7 @@ def sync_check(slug: str, *, on_progress: Optional[ProgressCallback] = None) -> 
 def rescan(slug: str) -> None:
     """Regenerate the m3u + trigger a Jellyfin scan without downloading."""
     m3u.regenerate(slug)
-    jellyfin.trigger_scan()
+    mediaserver.trigger_scan()
 
 
 def rescan_all() -> None:
@@ -323,7 +325,7 @@ def rescan_all() -> None:
         playlists = db.list_playlists(conn)
     for p in playlists:
         m3u.regenerate(p.slug)
-    jellyfin.trigger_scan()
+    mediaserver.trigger_scan()
 
 
 def remove_playlist(slug: str, *, purge: bool = False) -> None:
@@ -345,4 +347,4 @@ def remove_playlist(slug: str, *, purge: bool = False) -> None:
         shutil.rmtree(playlist_dir, ignore_errors=True)
         (settings.playlists_dir / f"{slug}.m3u").unlink(missing_ok=True)
         settings.archive_path(slug).unlink(missing_ok=True)
-        jellyfin.trigger_scan()
+        mediaserver.trigger_scan()

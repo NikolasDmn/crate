@@ -1,32 +1,28 @@
 from __future__ import annotations
 
 import logging
-import re
 from pathlib import Path
 
 import httpx
 
 from .config import settings
+from .matching import titles_match
 
 log = logging.getLogger(__name__)
 
-_STRIP_RE = re.compile(r"[^a-z0-9]+")
 
-
-def _normalize(s: str | None) -> str:
-    """Lowercase + strip all punctuation/whitespace, for equality comparison
-    only (e.g. "The Weeknd" -> "theweeknd"). Not for display."""
-    return _STRIP_RE.sub("", (s or "").lower())
-
-
-def _titles_match(title_a: str | None, artist_a: str | None, title_b: str | None, artist_b: str | None) -> bool:
-    return _normalize(title_a) == _normalize(title_b) and _normalize(artist_a) == _normalize(artist_b)
+def scan_configured() -> bool:
+    """Enough config present to trigger a scan (what trigger_scan itself has
+    always required). Deliberately looser than is_configured() -- scan-only
+    setups that predate dedupe (no JELLYFIN_USER_ID) must keep working
+    exactly as before."""
+    return bool(settings.jellyfin_url and settings.jellyfin_api_key)
 
 
 def is_configured() -> bool:
-    """jellyfin_user_id is required here (unlike for trigger_scan) because
+    """Dedupe-capable: jellyfin_user_id is additionally required, because
     the Items search endpoint is scoped to a user."""
-    return bool(settings.jellyfin_url and settings.jellyfin_api_key and settings.jellyfin_user_id)
+    return scan_configured() and bool(settings.jellyfin_user_id)
 
 
 def find_track(title: str, artist: str | None, *, exclude_path: Path | None = None) -> Path | None:
@@ -71,7 +67,7 @@ def find_track(title: str, artist: str | None, *, exclude_path: Path | None = No
         artist_candidates = [a.get("Name") for a in item.get("ArtistItems", []) if a.get("Name")]
         if not artist_candidates and item.get("AlbumArtist"):
             artist_candidates = [item["AlbumArtist"]]
-        if not any(_titles_match(item.get("Name"), a, title, artist) for a in artist_candidates):
+        if not any(titles_match(item.get("Name"), a, title, artist) for a in artist_candidates):
             continue
         path = item.get("Path")
         if not path:
@@ -89,7 +85,7 @@ def trigger_scan() -> None:
     here shouldn't fail the whole pull, since the scheduled Jellyfin scan
     will eventually pick the changes up anyway.
     """
-    if not settings.jellyfin_url or not settings.jellyfin_api_key:
+    if not scan_configured():
         log.debug("Jellyfin not configured -- skipping scan trigger")
         return
 

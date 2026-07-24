@@ -58,6 +58,15 @@ CREATE TABLE IF NOT EXISTS tracks (
     added_at    TEXT NOT NULL,
     PRIMARY KEY (slug, video_id)
 );
+
+-- Small persistent key/value store. Currently just remembers which media
+-- server backend was active last time crate ran, so a Jellyfin<->Navidrome
+-- switch can be detected and reconciled automatically (see
+-- mediaserver.check_and_record_backend_switch).
+CREATE TABLE IF NOT EXISTS meta (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
 """
 
 
@@ -364,3 +373,18 @@ def recent_runs(conn: sqlite3.Connection, slug: str, limit: int = 20) -> list[di
         "SELECT * FROM runs WHERE slug = ? ORDER BY id DESC LIMIT ?", (slug, limit)
     ).fetchall()
     return [dict(r) for r in rows]
+
+
+# --- meta -------------------------------------------------------------------
+
+
+def get_meta(conn: sqlite3.Connection, key: str) -> Optional[str]:
+    row = conn.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+    return row["value"] if row else None
+
+
+def set_meta(conn: sqlite3.Connection, key: str, value: str) -> None:
+    conn.execute(
+        "INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        (key, value),
+    )

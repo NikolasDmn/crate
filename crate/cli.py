@@ -5,7 +5,7 @@ import sys
 
 import typer
 
-from . import __version__, core, db
+from . import __version__, core, db, mediaserver
 from .config import settings
 
 logging.basicConfig(level=settings.log_level)
@@ -28,6 +28,7 @@ def _init(
     )
 ) -> None:
     settings.ensure_dirs()
+    mediaserver.validate_single_backend()
     db.init_db()
 
 

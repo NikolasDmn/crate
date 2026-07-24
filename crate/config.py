@@ -15,6 +15,18 @@ class Settings(BaseSettings):
     # Library (or item) id to scope scans to; if unset, a full library refresh is triggered.
     jellyfin_library_id: str = ""
 
+    # crate only supports one media server backend at a time -- see
+    # mediaserver.validate_single_backend(). Leave all four blank to run
+    # without Navidrome integration.
+    navidrome_url: str = ""
+    navidrome_username: str = ""
+    navidrome_password: str = ""
+    # Absolute path, from crate's own filesystem view, corresponding to
+    # Navidrome's configured music root. Required for dedupe (not scanning)
+    # because Subsonic's search3 API returns song paths relative to that
+    # root, not absolute -- this is what turns them back into real paths.
+    navidrome_music_root: Path = Path("")
+
     sync_interval_hours: float = 12.0
     # How often the scheduler wakes up to check which synced playlists are due.
     scheduler_poll_minutes: float = 15.0
@@ -38,11 +50,12 @@ class Settings(BaseSettings):
     prune_removed: bool = False
 
     # On by default: before downloading a track, check whether it already
-    # exists somewhere in the configured Jellyfin library and skip it if so
-    # (pointing the m3u at the existing file instead); on every sync, also
-    # re-check previously-downloaded tracks and delete+repoint them if they
-    # turn out to duplicate something added to Jellyfin afterward. No-ops
-    # entirely if Jellyfin isn't configured. Flip off to disable both checks.
+    # exists somewhere in the configured media server library (Jellyfin or
+    # Navidrome -- see mediaserver.py) and skip it if so (pointing the m3u
+    # at the existing file instead); on every sync, also re-check
+    # previously-downloaded tracks and delete+repoint them if they turn out
+    # to duplicate something added to the library afterward. No-ops
+    # entirely if no backend is configured. Flip off to disable both checks.
     dedupe_enabled: bool = True
 
     log_level: str = "INFO"
