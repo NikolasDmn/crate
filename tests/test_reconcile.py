@@ -166,3 +166,55 @@ class TestReconcileIsNeverAutomatic:
             source = (root / module).read_text()
             assert "import reconcile" not in source, f"{module} must not import reconcile"
             assert "from .reconcile" not in source, f"{module} must not import reconcile"
+
+
+class TestVerificationIsNamespaceIndependent:
+    """crate and the media server see the same files at different paths
+    (/data/music-misc vs /media/music-misc). Verification once compared
+    them directly, which never matched, so every apply polled until it
+    timed out and rolled back -- with the playlist already repointed."""
+
+    def test_playlist_is_found_by_filename_not_full_path(self, music_root, monkeypatch):
+        import httpx
+
+        from crate.config import settings
+
+        monkeypatch.setattr(settings, "jellyfin_url", "http://jf.example")
+        monkeypatch.setattr(settings, "jellyfin_api_key", "k")
+        monkeypatch.setattr(settings, "jellyfin_user_id", "u")
+
+        # The server reports its OWN namespace, which differs from crate's.
+        def handler(request):
+            return httpx.Response(
+                200,
+                json={"Items": [
+                    {"Id": "pl-1", "Path": "/media/music-misc/playlists/roadtrip.m3u"},
+                    {"Id": "pl-2", "Path": "/media/music-misc/playlists/other.m3u"},
+                ]},
+            )
+
+        transport = httpx.MockTransport(handler)
+        real = httpx.Client
+        monkeypatch.setattr(
+            httpx, "Client", lambda *a, **kw: real(*a, **{**kw, "transport": transport})
+        )
+
+        assert str(settings.m3u_path("roadtrip")).startswith(str(music_root))
+        assert jellyfin.find_playlist_for_slug("roadtrip") == "pl-1"
+        assert jellyfin.find_playlist_for_slug("other") == "pl-2"
+        assert jellyfin.find_playlist_for_slug("missing") is None
+
+    def test_rollback_tells_the_server_too(self, scenario, monkeypatch):
+        """Restoring the m3u on disk isn't enough -- Jellyfin keeps serving
+        what it last indexed."""
+        scans = []
+        monkeypatch.setattr(jellyfin, "trigger_scan", lambda: scans.append(1))
+
+        plan = reconcile.preview()
+        with mock.patch.object(
+            reconcile, "_verify_playlists_resolve", return_value=(False, "timed out")
+        ):
+            reconcile.apply(plan["plan_token"], ["v1"])
+
+        assert scans, "rollback left the server showing the backed-out replacement"
+        assert scenario["path"].exists()

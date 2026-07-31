@@ -46,7 +46,7 @@ DELETE_TOLERANCE_MS = 2000
 
 # How long to wait for Jellyfin to reflect a rewritten playlist.
 VERIFY_TIMEOUT_S = 90
-VERIFY_POLL_S = 5
+VERIFY_POLL_S = 3
 
 
 @dataclass
@@ -194,9 +194,8 @@ def _verify_playlists_resolve(slugs: list[str], server_item_id: str) -> tuple[bo
         time.sleep(VERIFY_POLL_S)
         still = []
         for slug in outstanding:
-            server_m3u = str(settings.m3u_path(slug))
             try:
-                playlist_id = jellyfin.find_playlist_by_path(server_m3u)
+                playlist_id = jellyfin.find_playlist_for_slug(slug)
                 if playlist_id is None:
                     last = f"{slug}: playlist not indexed yet"
                     still.append(slug)
@@ -316,4 +315,13 @@ def _rollback(video_id: str, external_id: int, slugs: list[str]) -> None:
             m3u.regenerate(slug)
         except Exception:  # noqa: BLE001
             log.exception("reconcile: rollback failed to regenerate m3u for %s", slug)
+
+    # Tell the server too. Restoring the m3u on disk isn't enough: Jellyfin
+    # keeps serving whatever it last indexed, so without this the playlist
+    # still shows the replacement crate just backed out of.
+    try:
+        jellyfin.trigger_scan()
+    except Exception:  # noqa: BLE001 -- rollback must not raise
+        log.exception("reconcile: rollback could not trigger a rescan")
+
     log.warning("reconcile: rolled %s back to the pool copy; nothing deleted", video_id)

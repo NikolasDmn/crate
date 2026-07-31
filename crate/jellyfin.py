@@ -175,9 +175,15 @@ def playlist_item_ids(playlist_item_id: str) -> list[str]:
         raise LookupFailed(f"Jellyfin returned unparseable JSON: {exc}") from exc
 
 
-def find_playlist_by_path(m3u_server_path: str) -> str | None:
-    """The Jellyfin playlist item whose Path is this m3u, if it has indexed
-    it yet."""
+def find_playlist_for_slug(slug: str) -> str | None:
+    """The Jellyfin playlist item backed by <slug>.m3u, if it's indexed yet.
+
+    Matched on the FILENAME, not the full path. Jellyfin reports its own
+    namespace (/media/music-misc/...) while crate lives in another
+    (/data/music-misc/...), and comparing those directly never matches --
+    which silently made every verification time out. The basename is the
+    one part both sides agree on.
+    """
     if not is_configured():
         raise LookupFailed("Jellyfin not configured")
     base = settings.jellyfin_url.rstrip("/")
@@ -195,8 +201,10 @@ def find_playlist_by_path(m3u_server_path: str) -> str | None:
                 },
             )
         resp.raise_for_status()
+        suffix = f"/{slug}.m3u"
         for item in resp.json().get("Items", []):
-            if item.get("Path") == m3u_server_path:
+            path = item.get("Path") or ""
+            if path.endswith(suffix):
                 return item["Id"]
         return None
     except httpx.HTTPError as exc:

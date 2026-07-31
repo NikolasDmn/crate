@@ -4,6 +4,21 @@ All notable changes to this project are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). This project uses
 [semantic versioning](https://semver.org/).
 
+## [0.3.5] - 2026-07-31
+
+### Fixed
+
+- `reconcile` repointed the playlist correctly and then hung on "verifying
+  against Jellyfin" until it timed out and rolled back, so nothing was ever
+  reclaimed. Verification looked up the playlist by comparing Jellyfin's
+  reported path against crate's own -- `/media/music-misc/playlists/x.m3u`
+  against `/data/music-misc/playlists/x.m3u` -- which can never match.
+  It now matches on the filename, which is the one part both namespaces
+  agree on.
+- Rolling back a failed reconcile restored the `.m3u` on disk but never
+  told Jellyfin, so the playlist kept showing the replacement crate had
+  just backed out of. Rollback now triggers a rescan.
+
 ## [0.3.4] - 2026-07-31
 
 ### Fixed
