@@ -2,6 +2,7 @@ __pycache__/
 *.pyc
 .venv/
 .venv-preview/
+.venv-v3/
 *.egg-info/
 .env
 

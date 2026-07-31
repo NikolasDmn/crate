@@ -1,0 +1,29 @@
+name: Tests
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install
+        run: pip install -e '.[dev]'
+
+      - name: Run tests
+        # MUSIC_ROOT must point somewhere writable: settings is read at
+        # import time, before any fixture can repoint it.
+        env:
+          MUSIC_ROOT: ${{ runner.temp }}/crate-ci
+        run: pytest -q

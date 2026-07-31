@@ -17,6 +17,9 @@ dependencies = [
     "pydantic-settings>=2.3",
 ]
 
+[project.optional-dependencies]
+dev = ["pytest>=8.0"]
+
 [project.scripts]
 crate = "crate.cli:app"
 
@@ -29,3 +32,7 @@ include = ["crate*"]
 
 [tool.setuptools.package-data]
 crate = ["web/templates/*.html", "web/static/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+filterwarnings = ["ignore::DeprecationWarning"]

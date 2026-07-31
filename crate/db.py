@@ -264,9 +264,15 @@ def record_pool_track(
     artist: Optional[str] = None,
     duration_ms: Optional[int] = None,
 ) -> None:
+    # Upsert, not INSERT OR REPLACE: REPLACE deletes the existing row first,
+    # which trips the ON DELETE RESTRICT foreign key the moment any playlist
+    # references this track. Updating in place keeps those references valid.
     conn.execute(
-        "INSERT OR REPLACE INTO pool_tracks "
-        "(video_id, path, title, artist, duration_ms, added_at) VALUES (?, ?, ?, ?, ?, ?)",
+        "INSERT INTO pool_tracks (video_id, path, title, artist, duration_ms, added_at) "
+        "VALUES (?, ?, ?, ?, ?, ?) "
+        "ON CONFLICT(video_id) DO UPDATE SET "
+        "  path = excluded.path, title = excluded.title, "
+        "  artist = excluded.artist, duration_ms = excluded.duration_ms",
         (video_id, path, title, artist, duration_ms, _now()),
     )
 
