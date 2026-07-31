@@ -7,7 +7,6 @@ verification step leaves the playlist and the file exactly as they were.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
 from unittest import mock
 
 import pytest
@@ -18,8 +17,8 @@ from crate.config import settings
 
 @pytest.fixture
 def scenario(playlist, pool_track, candidate, monkeypatch):
-    """One pool track that the user also owns, wired up and aged past the
-    two-phase confirmation window unless a test says otherwise."""
+    """One pool track the user also owns, wired up and immediately
+    actionable."""
     path = pool_track(video_id="v1", title="Song", artist="Artist", duration_ms=180000)
     with db.get_conn() as conn:
         db.replace_playlist_items(conn, playlist, [{"source": "pool", "video_id": "v1"}])
@@ -28,43 +27,33 @@ def scenario(playlist, pool_track, candidate, monkeypatch):
     cand = candidate(item_id="jf1", title="Song", artist="Artist", duration_ms=180100)
     monkeypatch.setattr(jellyfin, "search_external", lambda *a, **k: [cand])
 
-    def age_in():
-        with db.get_conn() as conn:
-            conn.execute(
-                "UPDATE pending_deletes SET first_seen = ? WHERE video_id = 'v1'",
-                ((datetime.now(timezone.utc) - timedelta(hours=30)).isoformat(),),
-            )
-
-    return {"path": path, "slug": playlist, "candidate": cand, "age_in": age_in}
+    return {"path": path, "slug": playlist, "candidate": cand}
 
 
-class TestTwoPhaseGate:
-    def test_first_sighting_is_held(self, scenario):
-        plan = reconcile.preview()
-        assert plan["ready_count"] == 0
-        assert "awaiting confirmation" in plan["proposals"][0]["blocked_reason"]
+class TestReadiness:
+    """No confirmation delay and no per-run cap: reconcile is an explicit,
+    reviewed action, so what gates a delete is ownership and the Jellyfin
+    round-trip, not the passage of time."""
 
-    def test_ready_after_the_window_with_the_same_item(self, scenario):
-        reconcile.preview()
-        scenario["age_in"]()
+    def test_a_match_is_immediately_actionable(self, scenario):
         plan = reconcile.preview()
         assert plan["ready_count"] == 1
+        assert plan["proposals"][0]["blocked_reason"] is None
 
-    def test_a_different_server_item_restarts_the_clock(self, scenario, candidate, monkeypatch):
-        reconcile.preview()
-        scenario["age_in"]()
+    def test_no_cap_on_how_many_may_be_applied(self, scenario, pool_track, candidate, monkeypatch):
+        for i in range(2, 7):
+            pool_track(video_id=f"v{i}", title=f"Song{i}", artist="Artist", duration_ms=180000)
         monkeypatch.setattr(
             jellyfin, "search_external",
-            lambda *a, **k: [candidate(item_id="jf-DIFFERENT", title="Song",
-                                       artist="Artist", duration_ms=180100)],
+            lambda title, limit=25: [candidate(item_id=f"jf-{title}", title=title,
+                                               artist="Artist", duration_ms=180000)],
         )
         plan = reconcile.preview()
-        assert plan["ready_count"] == 0, "a new server item must re-arm the confirmation delay"
-
-    def test_apply_refuses_a_held_item(self, scenario):
-        plan = reconcile.preview()
-        with pytest.raises(ValueError, match="not ready"):
-            reconcile.apply(plan["plan_token"], ["v1"])
+        assert plan["ready_count"] == 6
+        with mock.patch.object(reconcile, "_verify_playlists_resolve",
+                               return_value=(True, "confirmed")):
+            result = reconcile.apply(plan["plan_token"], [p["video_id"] for p in plan["proposals"]])
+        assert len(result["applied"]) == 6
 
 
 class TestOwnershipProof:
@@ -76,8 +65,6 @@ class TestOwnershipProof:
         id3.save(scenario["path"])
         assert not tagging.is_crate_managed(scenario["path"])
 
-        reconcile.preview()
-        scenario["age_in"]()
         plan = reconcile.preview()
         assert plan["ready_count"] == 0
         assert "CRATE_MANAGED" in plan["proposals"][0]["blocked_reason"]
@@ -89,8 +76,6 @@ class TestOwnershipProof:
         with db.get_conn() as conn:
             db.record_pool_track(conn, "v1", str(outside), title="Song",
                                  artist="Artist", duration_ms=180000)
-        reconcile.preview()
-        scenario["age_in"]()
         plan = reconcile.preview()
         assert plan["ready_count"] == 0
         assert "pool_dir" in plan["proposals"][0]["blocked_reason"]
@@ -98,8 +83,6 @@ class TestOwnershipProof:
 
 class TestPlanToken:
     def test_stale_token_is_refused(self, scenario):
-        reconcile.preview()
-        scenario["age_in"]()
         reconcile.preview()
         with pytest.raises(ValueError, match="changed since"):
             reconcile.apply("0000000000000000", ["v1"])
@@ -114,23 +97,11 @@ class TestPlanToken:
         assert reconcile.preview()["plan_token"] != first
 
 
-class TestCap:
-    def test_refuses_more_than_the_cap(self, scenario):
-        reconcile.preview()
-        scenario["age_in"]()
-        plan = reconcile.preview()
-        too_many = ["v1"] * (reconcile.MAX_PER_APPLY + 1)
-        with pytest.raises(ValueError, match="cap"):
-            reconcile.apply(plan["plan_token"], too_many)
-
-
 class TestVerifyBeforeDelete:
     """The ordering guarantee: nothing is unlinked until Jellyfin has been
     observed serving the replacement."""
 
     def _ready_plan(self, scenario):
-        reconcile.preview()
-        scenario["age_in"]()
         return reconcile.preview()
 
     def test_rollback_leaves_everything_untouched(self, scenario):
@@ -170,7 +141,6 @@ class TestVerifyBeforeDelete:
             rows = db.playlist_items_for(conn, scenario["slug"])
             assert [r["source"] for r in rows] == ["external"]
             assert db.get_pool_track(conn, "v1") is None
-            assert db.get_pending_delete(conn, "v1") is None
         assert m3u.read_entries(scenario["slug"]) == [scenario["candidate"].server_path]
 
     def test_m3u_rewrite_failure_rolls_back_before_touching_jellyfin(self, scenario, monkeypatch):

@@ -76,7 +76,15 @@ def index(request: Request):
     with db.get_conn() as conn:
         playlists = db.list_playlists(conn)
     return templates.TemplateResponse(
-        request, "index.html", {"playlists": [views.playlist_view(p) for p in playlists]}
+        request,
+        "index.html",
+        {
+            "playlists": [views.playlist_view(p) for p in playlists],
+            # Cache-bust CSS/JS per release, so an upgrade doesn't leave
+            # browsers running the previous version's assets against the
+            # new markup.
+            "version": __version__,
+        },
     )
 
 

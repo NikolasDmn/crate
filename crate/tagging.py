@@ -147,6 +147,20 @@ def mark_pool_track(path: Path, video_id: str) -> None:
     id3.save(path)
 
 
+def read_audio_quality(path: Path) -> tuple[str | None, int | None]:
+    """(container, bitrate_kbps) for a local file, for display only.
+
+    Never used to decide anything -- v0.2 gated deletions on a bitrate
+    comparison and a 320k VBR MP3 reports 321-330 kbps, i.e. better than
+    itself. This exists so the UI can show what you are trading up from.
+    """
+    try:
+        info = MP3(path).info
+        return path.suffix.lstrip(".").lower(), int(info.bitrate / 1000) if info.bitrate else None
+    except Exception:  # noqa: BLE001
+        return path.suffix.lstrip(".").lower() or None, None
+
+
 def read_file_metadata(path: Path) -> tuple[str | None, str | None, int | None]:
     """(title, artist, duration_ms) read back off a file on disk.
 

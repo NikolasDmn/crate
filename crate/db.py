@@ -102,16 +102,6 @@ CREATE INDEX IF NOT EXISTS idx_playlist_items_video    ON playlist_items(video_i
 CREATE INDEX IF NOT EXISTS idx_playlist_items_external ON playlist_items(external_id);
 CREATE INDEX IF NOT EXISTS idx_pool_tracks_path        ON pool_tracks(path);
 
--- Two-phase delete gate. A reconcile candidate is recorded here on first
--- sighting and may only be applied once the identical server item has been
--- seen again on a later run, so transient or half-indexed server state can
--- never produce a deletion.
-CREATE TABLE IF NOT EXISTS pending_deletes (
-    video_id       TEXT PRIMARY KEY,
-    server_item_id TEXT NOT NULL,
-    first_seen     TEXT NOT NULL
-);
-
 -- Small persistent key/value store for crate's own bookkeeping (schema
 -- version, migration state).
 CREATE TABLE IF NOT EXISTS meta (
@@ -429,29 +419,6 @@ def repoint_external_to_video(conn: sqlite3.Connection, external_id: int, video_
         (video_id, external_id),
     )
     return cur.rowcount
-
-
-# --- pending deletes (two-phase gate) -----------------------------------------
-
-
-def record_pending_delete(conn: sqlite3.Connection, video_id: str, server_item_id: str) -> None:
-    conn.execute(
-        "INSERT INTO pending_deletes (video_id, server_item_id, first_seen) VALUES (?, ?, ?) "
-        "ON CONFLICT(video_id) DO UPDATE SET "
-        "  server_item_id = excluded.server_item_id, "
-        "  first_seen = CASE WHEN pending_deletes.server_item_id = excluded.server_item_id "
-        "                    THEN pending_deletes.first_seen ELSE excluded.first_seen END",
-        (video_id, server_item_id, _now()),
-    )
-
-
-def get_pending_delete(conn: sqlite3.Connection, video_id: str) -> Optional[dict]:
-    row = conn.execute("SELECT * FROM pending_deletes WHERE video_id = ?", (video_id,)).fetchone()
-    return dict(row) if row else None
-
-
-def clear_pending_delete(conn: sqlite3.Connection, video_id: str) -> None:
-    conn.execute("DELETE FROM pending_deletes WHERE video_id = ?", (video_id,))
 
 
 def touch_last_checked(conn: sqlite3.Connection, slug: str) -> None:

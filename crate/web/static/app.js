@@ -406,6 +406,17 @@ function fmtMiB(bytes) {
   return `${(bytes / 1048576).toFixed(1)} MiB`;
 }
 
+// What you're actually trading up to. The reclaimed bytes are the least
+// interesting part of reconciling -- the point is that the playlist stops
+// pointing at a YouTube rip and starts pointing at the copy you own.
+function describeSwap(prop) {
+  const from = [prop.pool_container, prop.pool_bitrate_kbps && `${prop.pool_bitrate_kbps}k`]
+    .filter(Boolean)
+    .join(" ");
+  const to = prop.server_container || "your copy";
+  return from ? `${from} → ${to}` : `→ ${to}`;
+}
+
 function renderReconcile(plan) {
   recPlan = plan;
   recBody.innerHTML = "";
@@ -427,6 +438,27 @@ function renderReconcile(plan) {
     recSummary.textContent = "";
     recApplyBtn.disabled = true;
     return;
+  }
+
+  const ready = plan.proposals.filter((p) => p.ready);
+  if (ready.length) {
+    const bar = document.createElement("div");
+    bar.className = "rec-toolbar";
+    const all = document.createElement("button");
+    all.className = "btn-ghost";
+    all.id = "rec-select-all";
+    all.textContent = "select all";
+    const none = document.createElement("button");
+    none.className = "btn-ghost";
+    none.id = "rec-select-none";
+    none.textContent = "clear";
+    const spacer = document.createElement("span");
+    spacer.className = "spacer";
+    const hint = document.createElement("span");
+    hint.className = "rec-line";
+    hint.textContent = `${ready.length} selectable`;
+    bar.append(all, none, spacer, hint);
+    recBody.appendChild(bar);
   }
 
   plan.proposals.forEach((prop) => {
@@ -460,7 +492,9 @@ function renderReconcile(plan) {
 
     const where = document.createElement("div");
     where.className = "rec-line";
-    where.textContent = `in: ${prop.playlists.join(", ") || "(no playlist)"} · ${fmtMiB(prop.bytes_reclaimed)}`;
+    where.textContent =
+      `in: ${prop.playlists.join(", ") || "(no playlist)"}` +
+      ` · ${describeSwap(prop)} · ${fmtMiB(prop.bytes_reclaimed)}`;
     main.appendChild(where);
 
     if (prop.blocked_reason) {
@@ -470,9 +504,27 @@ function renderReconcile(plan) {
       main.appendChild(held);
     }
 
+    if (prop.ready) {
+      main.addEventListener("click", () => {
+        cb.checked = !cb.checked;
+        updateReconcileSelection();
+      });
+    }
+
     row.appendChild(cb);
     row.appendChild(main);
     recBody.appendChild(row);
+  });
+
+  document.getElementById("rec-select-all")?.addEventListener("click", () => {
+    recBody.querySelectorAll(".rec-check").forEach((c) => {
+      if (!c.disabled) c.checked = true;
+    });
+    updateReconcileSelection();
+  });
+  document.getElementById("rec-select-none")?.addEventListener("click", () => {
+    recBody.querySelectorAll(".rec-check").forEach((c) => (c.checked = false));
+    updateReconcileSelection();
   });
 
   updateReconcileSelection();
@@ -484,15 +536,12 @@ function selectedReconcileIds() {
 
 function updateReconcileSelection() {
   const chosen = selectedReconcileIds();
-  const cap = recPlan?.max_per_apply ?? 0;
-  const over = chosen.length > cap;
-  recApplyBtn.disabled = chosen.length === 0 || over;
+  recApplyBtn.disabled = chosen.length === 0;
   const bytes = (recPlan?.proposals || [])
     .filter((p) => chosen.includes(p.video_id))
     .reduce((n, p) => n + p.bytes_reclaimed, 0);
-  recSummary.textContent = over
-    ? `${chosen.length} selected — cap is ${cap} per run`
-    : `${recPlan?.ready_count ?? 0} ready · ${chosen.length} selected · ${fmtMiB(bytes)}`;
+  recSummary.textContent =
+    `${recPlan?.ready_count ?? 0} ready · ${chosen.length} selected · ${fmtMiB(bytes)}`;
 }
 
 async function openReconcile() {

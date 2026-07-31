@@ -11,8 +11,6 @@ deliberately different:
   refuses to run if it no longer matches the token the user was shown.
 * **Stricter evidence than skip-download.** A tighter duration bound, plus
   positive ownership proof of the file being removed.
-* **Two-phase.** A candidate must be seen twice, hours apart, with the same
-  server item, before it can be applied.
 * **The replacement is proven to work before the original is deleted.** The
   m3u is rewritten, Jellyfin is rescanned, and the playlist is re-read from
   the server to confirm it now resolves the user's file. Only then is
@@ -26,7 +24,6 @@ import json
 import logging
 import time
 from dataclasses import asdict, dataclass, field
-from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
 
@@ -41,13 +38,11 @@ log = logging.getLogger(__name__)
 # file.
 DELETE_TOLERANCE_MS = 2000
 
-# A candidate must have been seen at least this long ago, with the same
-# server item, before it may be applied. Kills transient/half-indexed state.
-CONFIRM_AFTER = timedelta(hours=24)
-
-# Absolute cap per apply. A percentage is useless at this scale (10% of 115
-# is 11 files) and permits a slow bleed across runs.
-MAX_PER_APPLY = 3
+# No confirmation delay and no per-run cap. Both existed to bound an
+# UNATTENDED delete, and reconcile is not unattended: you are shown the
+# exact diff and click Apply. What actually prevents a wrong deletion is
+# unchanged -- library-scoped candidates, ownership proof, and per-item
+# verification against Jellyfin before any file is removed.
 
 # How long to wait for Jellyfin to reflect a rewritten playlist.
 VERIFY_TIMEOUT_S = 90
@@ -64,6 +59,8 @@ class Proposal:
     server_item_id: str
     server_path: str
     server_container: Optional[str]
+    pool_container: Optional[str] = None
+    pool_bitrate_kbps: Optional[int] = None
     playlists: list[str] = field(default_factory=list)
     bytes_reclaimed: int = 0
     ready: bool = False
@@ -141,21 +138,12 @@ def preview() -> dict:
         if match is None:
             continue
 
+        pool_quality = tagging.read_audio_quality(pool_path)
         owned, why = _owns(pool_path, row["video_id"])
         with db.get_conn() as conn:
             playlists = db.playlists_referencing_video(conn, row["video_id"])
-            db.record_pending_delete(conn, row["video_id"], match.item_id)
-            pending = db.get_pending_delete(conn, row["video_id"])
 
-        first_seen = datetime.fromisoformat(pending["first_seen"])
-        aged_in = datetime.now(timezone.utc) - first_seen >= CONFIRM_AFTER
-
-        blocked = None
-        if not owned:
-            blocked = f"not crate's to delete: {why}"
-        elif not aged_in:
-            due = first_seen + CONFIRM_AFTER
-            blocked = f"awaiting confirmation until {due:%Y-%m-%d %H:%M}Z"
+        blocked = None if owned else f"not crate's to delete: {why}"
 
         proposals.append(
             Proposal(
@@ -167,6 +155,8 @@ def preview() -> dict:
                 server_item_id=match.item_id,
                 server_path=match.server_path,
                 server_container=match.container,
+                pool_container=pool_quality[0],
+                pool_bitrate_kbps=pool_quality[1],
                 playlists=playlists,
                 bytes_reclaimed=pool_path.stat().st_size if pool_path.exists() else 0,
                 ready=blocked is None,
@@ -182,7 +172,7 @@ def preview() -> dict:
         "blocked_count": len(proposals) - len(ready),
         "bytes_reclaimable": sum(p.bytes_reclaimed for p in ready),
         "lookup_failures": failures,
-        "max_per_apply": MAX_PER_APPLY,
+        "max_per_apply": None,  # unlimited; kept so the UI can stay generic
         "plan_token": _token(proposals),
     }
 
@@ -246,9 +236,6 @@ def apply(plan_token: str, video_ids: list[str]) -> dict:
             raise ValueError(f"{vid} is not ready: {p['blocked_reason']}")
         selected.append(p)
 
-    if len(selected) > MAX_PER_APPLY:
-        raise ValueError(f"refusing to apply {len(selected)} at once (cap is {MAX_PER_APPLY})")
-
     applied, failed = [], []
     for p in selected:
         try:
@@ -307,7 +294,6 @@ def _apply_one(p: dict) -> None:
         remove_from_archive(video_id)
         with db.get_conn() as conn:
             db.delete_pool_track(conn, video_id)
-            db.clear_pending_delete(conn, video_id)
 
     log.warning(
         "reconcile: deleted pool file %s (%s); playlists %s now use %s [item %s] -- %s",

@@ -4,6 +4,37 @@ All notable changes to this project are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). This project uses
 [semantic versioning](https://semver.org/).
 
+## [0.3.3] - 2026-07-31
+
+### Changed
+
+- **Dropped the 24h confirmation delay and the 3-per-run cap on
+  `reconcile`.** Both existed to bound an *unattended* delete, and
+  reconcile is not unattended: you are shown the exact diff and click
+  Apply. What actually prevents a wrong deletion is unchanged --
+  library-scoped candidates, ownership proof, and per-item verification
+  against Jellyfin with rollback. In practice the delay meant a fresh
+  install offered nothing actionable for a day, with every row disabled.
+- Reconcile rows now show the quality swap (`mp3 320k -> flac`) alongside
+  the reclaimed size. Space was the weakest reason to reconcile -- roughly
+  100 MB across a typical duplicate set -- while the real benefit is the
+  playlist pointing at the copy you already own. A same-format swap now
+  shows as `mp3 -> mp3` rather than implying an upgrade.
+
+### Fixed
+
+- Reconcile checkboxes could not be clicked. As flex children they
+  defaulted to `align-self: stretch` and rendered 13x54px, and every row
+  was additionally `disabled` by the confirmation delay above. Now a fixed
+  15x15 box, with the whole row as a click target.
+- Added `[ SELECT ALL ]` / `[ CLEAR ]` to the reconcile modal.
+- Static assets are served with a `?v=<version>` query string, so an
+  upgrade cannot leave a browser running the previous release's CSS/JS
+  against new markup.
+- Added HTTP smoke tests. The suite had no coverage of any route, so a
+  refactor that removed a `db` helper left the index page returning 500
+  with every test still green.
+
 ## [0.3.2] - 2026-07-31
 
 ### Fixed

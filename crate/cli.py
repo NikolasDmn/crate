@@ -199,7 +199,7 @@ def reconcile(
     mb = plan["bytes_reclaimable"] / (1024 * 1024)
     typer.echo(
         f"\n{plan['ready_count']} ready, {plan['blocked_count']} held, "
-        f"{mb:.1f} MiB reclaimable (cap {plan['max_per_apply']} per run)"
+        f"{mb:.1f} MiB reclaimable"
     )
     if plan["lookup_failures"]:
         typer.secho(
@@ -211,7 +211,7 @@ def reconcile(
         typer.echo("\nReport only. Re-run with --apply to reclaim.")
         return
 
-    ready = [p["video_id"] for p in proposals if p["ready"]][: plan["max_per_apply"]]
+    ready = [p["video_id"] for p in proposals if p["ready"]]
     if not ready:
         typer.echo("\nNothing is ready to reclaim yet.")
         return

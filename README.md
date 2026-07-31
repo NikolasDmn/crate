@@ -427,10 +427,6 @@ Before anything is deleted, all of the following must hold:
 - **A tighter match** than skip-download uses (2s duration bound).
 - **Ownership proof**: the file carries crate's `CRATE_MANAGED` marker,
   has a pool row, and sits under the pool directory. All three.
-- **Two sightings**, at least 24 hours apart, resolving to the identical
-  Jellyfin item — so transient or half-indexed server state can't trigger
-  a delete.
-- **A cap of 3 per run.**
 - **The replacement is proven to work first.** crate repoints the
   playlist, rewrites the `.m3u`, triggers a scan, then polls Jellyfin
   until it confirms the playlist actually resolves your file. Only then is
@@ -440,6 +436,10 @@ Before anything is deleted, all of the following must hold:
 That last point matters because a locally valid `.m3u` proves nothing
 about what the server will do with a cross-library path, and this runs
 immediately before an irreversible step.
+
+There is deliberately no confirmation delay and no per-run cap: those
+bound an *unattended* delete, and this one isn't. You are looking at the
+diff when you press the button.
 
 Set `DEDUPE_ENABLED=false` to turn off library matching. With
 `EXTERNAL_LIBRARY_IDS` blank, both library-facing mechanisms are inert and
@@ -482,7 +482,6 @@ titles collide constantly across playlists, ids don't.
   same song may legitimately appear twice in one playlist. Both foreign
   keys are `ON DELETE RESTRICT`, so SQLite itself refuses to drop a pool
   row a playlist still points at.
-- **`pending_deletes`**: the two-phase gate for `reconcile`.
 - **`jobs`** / **`runs`**: live progress for the UI, and completed-run
   history per playlist.
 - **`meta`**: key/value bookkeeping (schema/migration state).
