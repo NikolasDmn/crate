@@ -38,6 +38,7 @@ def _init(
     try:
         migration.run()
         core.backfill_pool_metadata()
+        core.backfill_pool_markers()
     except Exception as exc:  # noqa: BLE001
         core.set_migration_error(str(exc))
         typer.secho(f"Storage migration failed: {exc}", fg=typer.colors.RED, err=True)

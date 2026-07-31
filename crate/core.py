@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import threading
 from collections import defaultdict
 from dataclasses import dataclass
@@ -22,11 +23,16 @@ from .downloader import (
 from .tagging import (
     apply_basic_tags,
     enrich_with_musicbrainz,
+    is_crate_managed,
     mark_pool_track,
     read_file_metadata,
     split_title,
     write_playlist_cover,
 )
+
+# The "[video_id]" suffix pool filenames carry, used to cross-check a file
+# against its DB row before claiming ownership of it.
+_POOL_ID_RE = re.compile(r"\[([^\[\]]+)\]$")
 
 log = logging.getLogger(__name__)
 
@@ -216,6 +222,47 @@ def backfill_pool_metadata() -> int:
     if fixed:
         log.info("backfilled artist/duration for %d pool track(s) from their tags", fixed)
     return fixed
+
+
+def backfill_pool_markers() -> int:
+    """Stamp CRATE_MANAGED onto pool files that predate it.
+
+    Files copied in by the 0.2 -> 0.3 migration never got the marker, so
+    reconcile could not prove they were crate's and refused to touch any of
+    them -- i.e. the entire pre-0.3 library.
+
+    Claiming ownership of a file is not something to do loosely, so this
+    only stamps a file when three things already agree: it sits under
+    pool_dir, a pool_tracks row points at it, and the video id embedded in
+    its filename matches that row. Anything else is left alone, marker
+    absent, and reconcile keeps refusing it.
+    """
+    with db.get_conn() as conn:
+        rows = db.list_pool_tracks(conn)
+
+    stamped = 0
+    for row in rows:
+        path = Path(row["path"])
+        if not path.exists() or is_crate_managed(path):
+            continue
+        try:
+            path.relative_to(settings.pool_dir)
+        except ValueError:
+            log.warning("not claiming %s: outside the pool directory", path)
+            continue
+        match = _POOL_ID_RE.search(path.stem)
+        if not match or match.group(1) != row["video_id"]:
+            log.warning("not claiming %s: filename id doesn't match its pool row", path.name)
+            continue
+        try:
+            mark_pool_track(path, row["video_id"])
+            stamped += 1
+        except Exception:  # noqa: BLE001
+            log.warning("could not mark %s as crate-managed", path.name)
+
+    if stamped:
+        log.info("stamped %d pre-existing pool file(s) as crate-managed", stamped)
+    return stamped
 
 
 def _sync_membership(slug: str, entries: list, external: dict[str, int] | None = None) -> int:

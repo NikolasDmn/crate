@@ -4,6 +4,23 @@ All notable changes to this project are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). This project uses
 [semantic versioning](https://semver.org/).
 
+## [0.3.4] - 2026-07-31
+
+### Fixed
+
+- `reconcile` found genuine duplicates but held every one with "no
+  CRATE_MANAGED marker". The 0.2 -> 0.3 migration copied files into the
+  pool without stamping ownership -- only fresh downloads were marked --
+  so reconcile could not prove any pre-0.3 file was crate's, which is the
+  whole migrated library.
+
+  The migration now stamps each file as it lands, and a startup backfill
+  claims files that came through 0.3.0-0.3.3 unstamped. Claiming ownership
+  is not done loosely: the backfill only stamps a file when it sits under
+  the pool directory, a pool row points at it, and the video id in its
+  filename matches that row. Anything else is left unmarked and reconcile
+  keeps refusing it.
+
 ## [0.3.3] - 2026-07-31
 
 ### Changed

@@ -179,7 +179,12 @@ class TestUnattendedSafety:
 
         migration.run()
 
-        assert corrupt.read_bytes() == b"INTRO-A" * 50, "corrupt partial copy was not repaired"
+        # Not byte-equality: the file legitimately gains an ID3 ownership
+        # stamp after the copy is verified. What matters is that the
+        # truncated payload was replaced with the real one.
+        data = corrupt.read_bytes()
+        assert b"INTRO-A" * 50 in data, "corrupt partial copy was not repaired"
+        assert data != b"TRUNCATED"
 
     def test_adopts_pool_files_when_sources_are_gone(self, legacy):
         """The state a rollback leaves behind. Without adoption this
@@ -313,3 +318,88 @@ class TestMigratedTracksAreMatchable:
             assert db.pool_tracks_missing_metadata(conn) == []
 
         assert core.backfill_pool_metadata() == 0  # idempotent
+
+
+class TestMigratedTracksAreOwned:
+    """Reported from a real deploy: reconcile found 8 genuine duplicates but
+    held every one with "no CRATE_MANAGED marker".
+
+    The migration copied files into the pool without stamping ownership --
+    only fresh downloads were marked -- so reconcile could not prove any
+    pre-0.3 file was crate's, which is the entire migrated library.
+    """
+
+    def test_migration_stamps_ownership(self, music_root):
+        from crate import core, tagging
+
+        with db.get_conn() as conn:
+            conn.executescript(LEGACY_SCHEMA)
+            conn.execute(
+                "INSERT INTO playlists (yt_id, slug, title, url, synced, created_at)"
+                " VALUES ('y', 'mix', 'Mix', 'u', 0, 't')"
+            )
+        from conftest import write_mp3
+
+        legacy = write_mp3(music_root / "mix" / "001 - Song.mp3")
+        with db.get_conn() as conn:
+            conn.execute(
+                "INSERT INTO tracks (slug, video_id, path, added_at, kind, seq)"
+                " VALUES ('mix', 'vABC', ?, 't', 'local', 1)",
+                (str(legacy),),
+            )
+
+        migration.run()
+
+        pooled = next(settings.pool_dir.glob("*.mp3"))
+        assert tagging.is_crate_managed(pooled), "migrated file has no ownership marker"
+        assert tagging.crate_video_id(pooled) == "vABC"
+        assert core.backfill_pool_markers() == 0  # nothing left to do
+
+    def test_backfill_stamps_files_migrated_without_a_marker(self, music_root, pool_track):
+        """The state 0.3.0-0.3.3 installs are already in."""
+        from crate import core, tagging
+        from mutagen.id3 import ID3
+
+        path = pool_track(video_id="vABC", title="Song")
+        id3 = ID3(path)
+        id3.delall("TXXX:CRATE_MANAGED")
+        id3.save(path)
+        assert not tagging.is_crate_managed(path)
+
+        assert core.backfill_pool_markers() == 1
+        assert tagging.is_crate_managed(path)
+        assert core.backfill_pool_markers() == 0  # idempotent
+
+    def test_backfill_refuses_a_file_outside_the_pool(self, music_root, pool_track):
+        """Claiming ownership is not done loosely."""
+        from crate import core, tagging
+
+        pool_track(video_id="vABC", title="Song")
+        outside = music_root / "elsewhere.mp3"
+        outside.write_bytes((settings.pool_dir / "Song [vABC].mp3").read_bytes())
+        from mutagen.id3 import ID3
+
+        id3 = ID3(outside)
+        id3.delall("TXXX:CRATE_MANAGED")
+        id3.save(outside)
+        with db.get_conn() as conn:
+            db.record_pool_track(conn, "vABC", str(outside), title="Song",
+                                 artist="Artist", duration_ms=1000)
+
+        assert core.backfill_pool_markers() == 0
+        assert not tagging.is_crate_managed(outside)
+
+    def test_backfill_refuses_when_the_filename_id_disagrees(self, music_root, pool_track):
+        from crate import core, tagging
+        from mutagen.id3 import ID3
+
+        path = pool_track(video_id="vABC", title="Song")
+        id3 = ID3(path)
+        id3.delall("TXXX:CRATE_MANAGED")
+        id3.save(path)
+        # Row now claims a different video than the filename encodes.
+        with db.get_conn() as conn:
+            conn.execute("UPDATE pool_tracks SET video_id = 'vOTHER' WHERE video_id = 'vABC'")
+
+        assert core.backfill_pool_markers() == 0
+        assert not tagging.is_crate_managed(path)

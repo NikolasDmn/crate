@@ -270,6 +270,14 @@ def run(*, dry_run: bool = False) -> dict:
             # artist and duration, and a filename carries neither -- a row
             # missing them can never match anything, which silently makes
             # every migrated track invisible to reconcile.
+            # Stamp ownership, exactly as a fresh download would. Without
+            # this a migrated file has no CRATE_MANAGED marker, so reconcile
+            # can never prove it is crate's and refuses to touch it -- which
+            # is the whole pre-0.3 library.
+            try:
+                tagging.mark_pool_track(dest, video_id)
+            except Exception:  # noqa: BLE001 -- tagging must not abort a migration
+                log.warning("migration: could not mark %s as crate-managed", dest.name)
             title, artist, duration_ms = tagging.read_file_metadata(dest)
             db.record_pool_track(
                 conn,
