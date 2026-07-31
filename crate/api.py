@@ -12,7 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 
-from . import __version__, core, db, events, jellyfin, jobs, scheduler, views
+from . import __version__, core, db, events, jellyfin, jobs, migration, scheduler, views
 from .config import settings
 
 logging.basicConfig(level=settings.log_level)
@@ -25,6 +25,23 @@ WEB_DIR = Path(__file__).parent / "web"
 async def lifespan(app: FastAPI):
     settings.ensure_dirs()
     db.init_db()
+    # Storage migration runs before anything can sync. On failure crate
+    # stays up (so the UI can explain itself) but refuses to sync, rather
+    # than serving empty playlists off an unmigrated pool and letting the
+    # scheduler re-download the whole library.
+    try:
+        result = migration.run()
+        if result["status"] == "migrated":
+            log.warning(
+                "storage migrated to the v3 pool: %d file(s), ledger at %s. "
+                "Jellyfin will re-index these as new items, so play counts and "
+                "favourites for them are reset.",
+                result["pool_files_written"],
+                result["ledger"],
+            )
+    except Exception as exc:  # noqa: BLE001 -- must not take the service down silently
+        log.exception("storage migration failed")
+        core.set_migration_error(str(exc))
     events.bind_loop(asyncio.get_running_loop())
     scheduler.start()
     yield

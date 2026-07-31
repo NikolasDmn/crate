@@ -27,6 +27,29 @@ from .tagging import (
 
 log = logging.getLogger(__name__)
 
+# Set when the startup migration fails. While this is set, crate refuses to
+# sync: an unmigrated install has an empty pool_tracks, so syncing would
+# serve empty playlists and then re-download the entire library into the
+# pool while the old folders sit orphaned. Failing loudly beats that.
+_migration_error: str | None = None
+
+
+def set_migration_error(message: str | None) -> None:
+    global _migration_error
+    _migration_error = message
+
+
+def migration_error() -> str | None:
+    return _migration_error
+
+
+def _require_migrated() -> None:
+    if _migration_error:
+        raise RuntimeError(
+            f"refusing to sync: storage migration did not complete ({_migration_error}). "
+            "Fix the underlying problem and restart, or run 'crate migrate --rollback'."
+        )
+
 # Guards against two overlapping pulls for the same playlist (e.g. a manual
 # "check now" landing while the scheduler is mid-sync on it) racing on the
 # same yt-dlp download-archive file / playlist directory. The second caller
@@ -147,6 +170,7 @@ def pull_playlist(
     exists (an ad-hoc pull from a pasted url) use this to attach the job to
     its playlist right away, so a page reload mid-download can find it.
     """
+    _require_migrated()
     info = probe_playlist(url)
 
     with db.get_conn() as conn:
