@@ -29,10 +29,12 @@ class Settings(BaseSettings):
     audio_quality: str = "320k"  # passed to yt-dlp --audio-quality
     rsgain_mode: str = "track"  # "track" or "album"
 
-    # Fake albumartist stamped onto every track in a playlist folder, so
-    # Jellyfin groups the whole folder as one cohesive "album" named after
-    # the playlist instead of fragmenting on whatever real album each track
-    # happens to claim.
+    # Albumartist stamped onto every pool file. Walls the pool off from the
+    # user's own library in Jellyfin's Artists/Albums views, and doubles as a
+    # coarse ownership hint. Note v3 no longer stamps `album` per playlist:
+    # a pooled file can belong to N playlists, so a playlist-derived album
+    # tag would flip-flop on every sync as each playlist restamped it.
+    # Browsing is via the Playlists tab; album stays whatever the source said.
     playlist_albumartist: str = "crate"
 
     musicbrainz_lookup: bool = True
@@ -55,6 +57,14 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
 
     @property
+    def pool_dir(self) -> Path:
+        """Every audio file crate owns, flat. A song lives here exactly once
+        no matter how many playlists reference it -- that's what makes
+        cross-playlist duplicates impossible by construction rather than by
+        detection."""
+        return self.music_root / "pool"
+
+    @property
     def playlists_dir(self) -> Path:
         return self.music_root / "playlists"
 
@@ -67,20 +77,30 @@ class Settings(BaseSettings):
         return self.state_dir / "state.db"
 
     @property
-    def archives_dir(self) -> Path:
-        return self.state_dir / "archives"
+    def archive_path(self) -> Path:
+        """One yt-dlp download archive for the whole pool, replacing v2's
+        per-playlist archives. This is the mechanism that stops the same
+        video being downloaded twice for two different playlists."""
+        return self.state_dir / "archive.txt"
 
-    def playlist_dir(self, slug: str) -> Path:
-        return self.music_root / slug
+    @property
+    def covers_dir(self) -> Path:
+        """Playlist cover art. Deliberately under .crate/ (outside the media
+        library) so Jellyfin doesn't index these as album art for the pool."""
+        return self.state_dir / "covers"
 
-    def archive_path(self, slug: str) -> Path:
-        return self.archives_dir / f"{slug}.txt"
+    def cover_path(self, slug: str) -> Path:
+        return self.covers_dir / f"{slug}.jpg"
+
+    def m3u_path(self, slug: str) -> Path:
+        return self.playlists_dir / f"{slug}.m3u"
 
     def ensure_dirs(self) -> None:
         self.music_root.mkdir(parents=True, exist_ok=True)
+        self.pool_dir.mkdir(parents=True, exist_ok=True)
         self.playlists_dir.mkdir(parents=True, exist_ok=True)
         self.state_dir.mkdir(parents=True, exist_ok=True)
-        self.archives_dir.mkdir(parents=True, exist_ok=True)
+        self.covers_dir.mkdir(parents=True, exist_ok=True)
 
 
 settings = Settings()

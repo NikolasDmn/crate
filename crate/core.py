@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import logging
-import shutil
 import threading
 from collections import defaultdict
 from dataclasses import dataclass
@@ -12,8 +11,9 @@ from . import db, jellyfin, m3u, replaygain
 from .config import settings
 from .downloader import (
     ProgressCallback,
-    _flat_entry_ids,
     download_new_tracks,
+    list_playlist_entries,
+    pool_lock,
     probe_playlist,
     remove_from_archive,
     slugify,
@@ -21,8 +21,8 @@ from .downloader import (
 from .tagging import (
     apply_basic_tags,
     enrich_with_musicbrainz,
-    finalize_playlist_tags,
-    write_folder_cover,
+    mark_pool_track,
+    write_playlist_cover,
 )
 
 log = logging.getLogger(__name__)
@@ -51,38 +51,67 @@ class RunResult:
     error: str | None = None
 
 
-def _record_new_tracks(slug: str, tracks: list) -> None:
+def _record_pool_tracks(tracks: list) -> None:
     with db.get_conn() as conn:
         for track in tracks:
-            if track.video_id:
-                db.record_track(conn, slug, track.video_id, str(track.path), seq=track.track_number)
+            if not track.video_id:
+                continue
+            db.record_pool_track(
+                conn,
+                track.video_id,
+                str(track.path),
+                title=track.title,
+                artist=track.artist,
+                duration_ms=track.duration_ms,
+            )
 
 
-def _prune_removed_tracks(slug: str, url: str) -> int:
-    """If PRUNE_REMOVED is on, delete local tracks whose video id is no
-    longer present in the live source playlist. Off by default -- resolves
-    the design doc's open retention question in favor of add-only unless
-    explicitly opted in."""
-    live_ids = set(_flat_entry_ids(url))
+def _sync_membership(slug: str, entries: list) -> int:
+    """Rebuild a playlist's membership from the live source playlist order.
+
+    Membership is derived from the source playlist, not from what happened
+    to download this run -- that's what lets a song already sitting in the
+    pool (fetched for some other playlist) join this one with no download
+    at all.
+
+    Entries crate can't resolve to anything are dropped from the playlist
+    but leave the pool untouched.
+    """
     with db.get_conn() as conn:
-        stored = db.tracks_for_playlist(conn, slug)
+        items = []
+        for entry in entries:
+            if not entry.video_id:
+                continue
+            if db.get_pool_track(conn, entry.video_id) is not None:
+                items.append({"source": "pool", "video_id": entry.video_id})
+        db.replace_playlist_items(conn, slug, items)
+    return len(items)
 
+
+def _gc_orphan_pool_tracks() -> int:
+    """Delete pool files that no playlist references any more.
+
+    This is deliberately the ONLY automatic deletion in crate, and it turns
+    on a fact crate owns outright -- "nothing points at this row" -- rather
+    than on any judgement about whether two songs are the same. That makes
+    it categorically safer than v0.2's reconcile, which deleted based on a
+    fuzzy title match. Still gated behind PRUNE_REMOVED, default off.
+    """
     removed = 0
-    for row in stored:
-        if row["video_id"] in live_ids:
-            continue
-        # kind == "external" rows point at a file crate never downloaded
-        # (a dedupe match living in the user's own library) -- crate must
-        # never delete a file it doesn't own, even under PRUNE_REMOVED.
-        if row["kind"] == "local":
-            Path(row["path"]).unlink(missing_ok=True)
-        remove_from_archive(settings.archive_path(slug), row["video_id"])
+    with pool_lock():
         with db.get_conn() as conn:
-            db.delete_track(conn, slug, row["video_id"])
-        removed += 1
-
-    if removed:
-        log.info("pruned %d track(s) no longer in source playlist %s", removed, slug)
+            orphans = [
+                row
+                for row in db.list_pool_tracks(conn)
+                if not db.playlists_referencing_video(conn, row["video_id"])
+            ]
+        for row in orphans:
+            Path(row["path"]).unlink(missing_ok=True)
+            remove_from_archive(row["video_id"])
+            with db.get_conn() as conn:
+                db.delete_pool_track(conn, row["video_id"])
+            removed += 1
+            log.info("pruned orphaned pool track %s (%s)", row["video_id"], row["path"])
     return removed
 
 
@@ -105,11 +134,13 @@ def pull_playlist(
     on_progress: Optional[ProgressCallback] = None,
     on_slug_resolved: Optional[Callable[[str], None]] = None,
 ) -> RunResult:
-    """Run the full workflow: download -> tag -> enrich -> ReplayGain ->
-    finalize album/cover -> m3u -> Jellyfin scan. Shared by the CLI, the
-    API, and the scheduler. Idempotent -- safe to call repeatedly on the
-    same playlist, since yt-dlp's download archive means already-pulled
-    tracks are skipped.
+    """Run the full workflow: resolve source order -> download anything not
+    already pooled -> tag -> enrich -> ReplayGain -> rebuild membership ->
+    m3u -> Jellyfin scan. Shared by the CLI, the API, and the scheduler.
+
+    Idempotent, and cheap on repeat: the global download archive means a
+    video already in the pool is never fetched again, whether it was pulled
+    for this playlist or a different one.
 
     on_slug_resolved, if given, fires as soon as the slug is known -- before
     any downloading starts. Callers that create a job before the slug
@@ -132,16 +163,36 @@ def pull_playlist(
             run_id = db.start_run(conn, slug)
 
         try:
-            batch = download_new_tracks(url, slug, on_progress=on_progress)
-            for track in batch.tracks:
-                apply_basic_tags(track)
-                enrich_with_musicbrainz(track)
-            replaygain.apply_replaygain([t.path for t in batch.tracks])
-            _record_new_tracks(slug, batch.tracks)
+            entries = list_playlist_entries(url)
+
+            # Membership is rebuilt wholesale from this listing, so an empty
+            # or truncated response would silently empty the playlist. A
+            # transient YouTube failure must never look like "the user
+            # deleted everything".
+            with db.get_conn() as conn:
+                existing_count = len(db.playlist_items_for(conn, slug))
+            if not entries and existing_count:
+                raise ValueError(
+                    f"source playlist listed 0 entries but {slug!r} currently has "
+                    f"{existing_count} -- refusing to empty it on a possibly transient failure"
+                )
+
+            with pool_lock():
+                batch = download_new_tracks(url, on_progress=on_progress)
+                for track in batch.tracks:
+                    apply_basic_tags(track)
+                    enrich_with_musicbrainz(track)
+                    mark_pool_track(track.path, track.video_id)
+                replaygain.apply_replaygain([t.path for t in batch.tracks])
+                _record_pool_tracks(batch.tracks)
+
+            _sync_membership(slug, entries)
             if settings.prune_removed:
-                _prune_removed_tracks(slug, url)
-            finalize_playlist_tags(slug, info.title)
-            write_folder_cover(slug)
+                _gc_orphan_pool_tracks()
+
+            with db.get_conn() as conn:
+                paths = [Path(r["path"]) for r in db.playlist_items_for(conn, slug) if r["path"]]
+            write_playlist_cover(slug, paths)
             m3u.regenerate(slug)
             jellyfin.trigger_scan()
         except Exception as exc:  # noqa: BLE001 -- surfaced via run log / job status
@@ -189,12 +240,17 @@ def rescan_all() -> None:
     jellyfin.trigger_scan()
 
 
-def remove_playlist(slug: str, *, purge: bool = False) -> None:
-    """Stop tracking a playlist. By default this only drops it from the DB
-    (and future sync checks) -- the downloaded tracks are left alone, since
-    deleting media is exactly the kind of thing that shouldn't happen by
-    accident. Pass purge=True to also delete the on-disk folder, m3u, and
-    download archive.
+def remove_playlist(slug: str, *, purge: bool = False) -> int:
+    """Stop tracking a playlist. Returns how many pool files were deleted.
+
+    Dropping the playlist removes its membership rows, which is all that is
+    needed -- with a shared pool there is no per-playlist folder to delete,
+    and the old rmtree would have destroyed files other playlists still
+    reference.
+
+    purge=True additionally garbage-collects pool files that nothing points
+    at any more. A track shared with another playlist therefore survives,
+    which is the behaviour the pool exists to provide.
     """
     with db.get_conn() as conn:
         playlist = db.get_playlist_by_slug(conn, slug)
@@ -202,8 +258,9 @@ def remove_playlist(slug: str, *, purge: bool = False) -> None:
             raise ValueError(f"No such playlist: {slug}")
         db.delete_playlist(conn, slug)
 
-    if purge:
-        shutil.rmtree(settings.playlist_dir(slug), ignore_errors=True)
-        (settings.playlists_dir / f"{slug}.m3u").unlink(missing_ok=True)
-        settings.archive_path(slug).unlink(missing_ok=True)
-        jellyfin.trigger_scan()
+    settings.m3u_path(slug).unlink(missing_ok=True)
+    settings.cover_path(slug).unlink(missing_ok=True)
+
+    removed = _gc_orphan_pool_tracks() if purge else 0
+    jellyfin.trigger_scan()
+    return removed

@@ -125,19 +125,19 @@ def sync_list() -> None:
 def rm(
     playlist_name: str,
     purge: bool = typer.Option(
-        False, "--purge", help="Also delete the downloaded tracks, m3u, and archive on disk"
+        False, "--purge", help="Also delete pool files no other playlist still uses"
     ),
 ) -> None:
     """Stop tracking a playlist. Keeps downloaded files unless --purge is given."""
     try:
-        core.remove_playlist(playlist_name, purge=purge)
+        removed = core.remove_playlist(playlist_name, purge=purge)
     except ValueError as exc:
         typer.secho(str(exc), fg=typer.colors.RED)
         raise typer.Exit(1)
     if purge:
-        typer.echo(f"Removed {playlist_name} and deleted its files.")
+        typer.echo(f"Removed {playlist_name}; deleted {removed} now-unused pool file(s).")
     else:
-        typer.echo(f"Removed {playlist_name} (files kept on disk).")
+        typer.echo(f"Removed {playlist_name} (pool files kept).")
 
 
 @app.command()
@@ -160,7 +160,7 @@ def status() -> None:
         return
     for p in playlists:
         with db.get_conn() as conn:
-            track_count = len(db.tracks_for_playlist(conn, p.slug))
+            track_count = len(db.playlist_items_for(conn, p.slug))
             run = db.last_run(conn, p.slug)
         run_summary = "no runs yet"
         if run:

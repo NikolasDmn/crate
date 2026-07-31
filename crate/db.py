@@ -1,17 +1,13 @@
 from __future__ import annotations
 
-import re
 import sqlite3
 import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 from typing import Iterator, Optional
 
 from .config import settings
-
-_TRACK_NUM_RE = re.compile(r"^(\d+)\s*-\s*")
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS playlists (
@@ -48,15 +44,72 @@ CREATE TABLE IF NOT EXISTS runs (
     error       TEXT
 );
 
--- Maps each downloaded file back to its source video id, per playlist.
--- Exists so PRUNE_REMOVED can know which local file to delete when a video
--- disappears from the source playlist -- filenames alone don't encode this.
-CREATE TABLE IF NOT EXISTS tracks (
-    slug        TEXT NOT NULL,
-    video_id    TEXT NOT NULL,
+-- The pool: one row per audio file crate owns, keyed by source video.
+-- A song appears here exactly once regardless of how many playlists use
+-- it, which is what makes cross-playlist duplicates structurally
+-- impossible rather than something to detect and clean up afterwards.
+CREATE TABLE IF NOT EXISTS pool_tracks (
+    video_id    TEXT PRIMARY KEY,
     path        TEXT NOT NULL,
+    title       TEXT,
+    artist      TEXT,
+    duration_ms INTEGER,
+    added_at    TEXT NOT NULL
+);
+
+-- Files in the user's OWN library that crate references but does not own
+-- and must never modify or delete. server_path is stored exactly as the
+-- media server reported it, because that is the namespace the m3u is
+-- resolved in -- crate itself usually cannot even see these paths.
+CREATE TABLE IF NOT EXISTS external_tracks (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    server_item_id TEXT UNIQUE NOT NULL,
+    server_path    TEXT NOT NULL,
+    title          TEXT,
+    artist         TEXT,
+    duration_ms    INTEGER,
+    first_seen     TEXT NOT NULL,
+    -- Set when the item stops resolving on the server. Never acted on
+    -- immediately: a single 404 is usually a mid-scan blip, and treating
+    -- one as authoritative is how v0.2's _heal_missing_external turned
+    -- into a mass-deleter.
+    missing_since  TEXT
+);
+
+-- Playlist membership and ordering. Surrogate PK (not (slug, position))
+-- so reordering can't collide mid-update, and so the same song may
+-- legitimately appear twice in one playlist -- v2's tracks PK
+-- (slug, video_id) silently collapsed that case.
+-- ON DELETE RESTRICT makes the DB itself refuse to drop a pool row that a
+-- playlist still points at, rather than trusting call-order to get it right.
+CREATE TABLE IF NOT EXISTS playlist_items (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    slug        TEXT NOT NULL,
+    position    INTEGER NOT NULL,
+    source      TEXT NOT NULL,
+    video_id    TEXT REFERENCES pool_tracks(video_id) ON DELETE RESTRICT,
+    external_id INTEGER REFERENCES external_tracks(id) ON DELETE RESTRICT,
     added_at    TEXT NOT NULL,
-    PRIMARY KEY (slug, video_id)
+    UNIQUE (slug, position),
+    CHECK (
+        (source = 'pool'     AND video_id IS NOT NULL AND external_id IS NULL) OR
+        (source = 'external' AND external_id IS NOT NULL AND video_id IS NULL)
+    )
+);
+
+CREATE INDEX IF NOT EXISTS idx_playlist_items_slug     ON playlist_items(slug);
+CREATE INDEX IF NOT EXISTS idx_playlist_items_video    ON playlist_items(video_id);
+CREATE INDEX IF NOT EXISTS idx_playlist_items_external ON playlist_items(external_id);
+CREATE INDEX IF NOT EXISTS idx_pool_tracks_path        ON pool_tracks(path);
+
+-- Two-phase delete gate. A reconcile candidate is recorded here on first
+-- sighting and may only be applied once the identical server item has been
+-- seen again on a later run, so transient or half-indexed server state can
+-- never produce a deletion.
+CREATE TABLE IF NOT EXISTS pending_deletes (
+    video_id       TEXT PRIMARY KEY,
+    server_item_id TEXT NOT NULL,
+    first_seen     TEXT NOT NULL
 );
 
 -- Small persistent key/value store for crate's own bookkeeping (schema
@@ -95,26 +148,17 @@ def init_db() -> None:
             if col not in existing_cols:
                 conn.execute(f"ALTER TABLE jobs ADD COLUMN {col} INTEGER")
 
-        # Defensive migration for pre-existing dbs from before dedupe:
-        # `kind` distinguishes a crate-owned local file from a dedupe match
-        # living elsewhere; `seq` is an explicit ordering column, replacing
-        # filename-prefix sniffing (needed once a playlist can mix local and
-        # external rows, which won't share a filename convention).
-        track_cols = {row["name"] for row in conn.execute("PRAGMA table_info(tracks)")}
-        if "kind" not in track_cols:
-            conn.execute("ALTER TABLE tracks ADD COLUMN kind TEXT NOT NULL DEFAULT 'local'")
-        if "seq" not in track_cols:
-            conn.execute("ALTER TABLE tracks ADD COLUMN seq INTEGER")
-            # Backfill from today's filename-prefix convention ("001 - Title.mp3")
-            # so the first post-upgrade m3u rebuild doesn't silently reorder
-            # already-downloaded playlists.
-            for row in conn.execute("SELECT slug, video_id, path FROM tracks"):
-                m = _TRACK_NUM_RE.match(Path(row["path"]).name)
-                if m:
-                    conn.execute(
-                        "UPDATE tracks SET seq = ? WHERE slug = ? AND video_id = ?",
-                        (int(m.group(1)), row["slug"], row["video_id"]),
-                    )
+
+def legacy_tracks_present(conn: sqlite3.Connection) -> bool:
+    """Whether this DB still carries the pre-pool `tracks` table with rows in
+    it. v3's SCHEMA no longer creates it; migrate_to_pool reads it, then
+    drops it."""
+    row = conn.execute(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'tracks'"
+    ).fetchone()
+    if row is None:
+        return False
+    return conn.execute("SELECT COUNT(*) AS n FROM tracks").fetchone()["n"] > 0
 
 
 @dataclass
@@ -193,47 +237,205 @@ def set_interval(conn: sqlite3.Connection, slug: str, hours: Optional[float]) ->
 
 
 def delete_playlist(conn: sqlite3.Connection, slug: str) -> None:
-    """Drop a playlist's DB rows (playlist + its jobs/runs/tracks history).
-    Does not touch anything on disk -- see core.remove_playlist for that."""
+    """Drop a playlist's DB rows (playlist + its jobs/runs/membership).
+    Pool files themselves are untouched and stay available to any other
+    playlist referencing them -- see core.remove_playlist for on-disk
+    handling."""
     conn.execute("DELETE FROM jobs WHERE slug = ?", (slug,))
     conn.execute("DELETE FROM runs WHERE slug = ?", (slug,))
-    conn.execute("DELETE FROM tracks WHERE slug = ?", (slug,))
+    conn.execute("DELETE FROM playlist_items WHERE slug = ?", (slug,))
     conn.execute("DELETE FROM playlists WHERE slug = ?", (slug,))
 
 
-def record_track(
+# --- pool -------------------------------------------------------------------
+
+
+def get_pool_track(conn: sqlite3.Connection, video_id: str) -> Optional[dict]:
+    row = conn.execute("SELECT * FROM pool_tracks WHERE video_id = ?", (video_id,)).fetchone()
+    return dict(row) if row else None
+
+
+def record_pool_track(
     conn: sqlite3.Connection,
-    slug: str,
     video_id: str,
     path: str,
     *,
-    kind: str = "local",
-    seq: Optional[int] = None,
+    title: Optional[str] = None,
+    artist: Optional[str] = None,
+    duration_ms: Optional[int] = None,
 ) -> None:
     conn.execute(
-        "INSERT OR REPLACE INTO tracks (slug, video_id, path, added_at, kind, seq) "
-        "VALUES (?, ?, ?, ?, ?, ?)",
-        (slug, video_id, path, _now(), kind, seq),
+        "INSERT OR REPLACE INTO pool_tracks "
+        "(video_id, path, title, artist, duration_ms, added_at) VALUES (?, ?, ?, ?, ?, ?)",
+        (video_id, path, title, artist, duration_ms, _now()),
     )
 
 
-def tracks_for_playlist(conn: sqlite3.Connection, slug: str) -> list[dict]:
-    rows = conn.execute("SELECT * FROM tracks WHERE slug = ?", (slug,)).fetchall()
+def list_pool_tracks(conn: sqlite3.Connection) -> list[dict]:
+    rows = conn.execute("SELECT * FROM pool_tracks ORDER BY added_at").fetchall()
     return [dict(r) for r in rows]
 
 
-def ordered_tracks_for_playlist(conn: sqlite3.Connection, slug: str) -> list[dict]:
-    """Like tracks_for_playlist, but in m3u display order. NULL seq sorts
-    last, then by insertion order."""
+def delete_pool_track(conn: sqlite3.Connection, video_id: str) -> None:
+    """Drop a pool row. Raises sqlite3.IntegrityError if any playlist still
+    references it -- that FK is the last line of defence against deleting a
+    file a playlist still needs, and callers are expected to let it fire
+    rather than pre-checking and racing."""
+    conn.execute("DELETE FROM pool_tracks WHERE video_id = ?", (video_id,))
+
+
+# --- external (user's own library) -------------------------------------------
+
+
+def upsert_external_track(
+    conn: sqlite3.Connection,
+    *,
+    server_item_id: str,
+    server_path: str,
+    title: Optional[str] = None,
+    artist: Optional[str] = None,
+    duration_ms: Optional[int] = None,
+) -> int:
+    conn.execute(
+        "INSERT INTO external_tracks "
+        "(server_item_id, server_path, title, artist, duration_ms, first_seen) "
+        "VALUES (?, ?, ?, ?, ?, ?) "
+        "ON CONFLICT(server_item_id) DO UPDATE SET "
+        "server_path = excluded.server_path, title = excluded.title, "
+        "artist = excluded.artist, duration_ms = excluded.duration_ms, missing_since = NULL",
+        (server_item_id, server_path, title, artist, duration_ms, _now()),
+    )
+    row = conn.execute(
+        "SELECT id FROM external_tracks WHERE server_item_id = ?", (server_item_id,)
+    ).fetchone()
+    return int(row["id"])
+
+
+def get_external_track(conn: sqlite3.Connection, external_id: int) -> Optional[dict]:
+    row = conn.execute("SELECT * FROM external_tracks WHERE id = ?", (external_id,)).fetchone()
+    return dict(row) if row else None
+
+
+def mark_external_missing(conn: sqlite3.Connection, external_id: int) -> None:
+    """Record that the server stopped resolving this item. Only stamps the
+    first sighting, so the caller can tell how long it's been gone."""
+    conn.execute(
+        "UPDATE external_tracks SET missing_since = COALESCE(missing_since, ?) WHERE id = ?",
+        (_now(), external_id),
+    )
+
+
+def clear_external_missing(conn: sqlite3.Connection, external_id: int) -> None:
+    conn.execute("UPDATE external_tracks SET missing_since = NULL WHERE id = ?", (external_id,))
+
+
+# --- playlist membership ------------------------------------------------------
+
+
+def replace_playlist_items(conn: sqlite3.Connection, slug: str, items: list[dict]) -> None:
+    """Rewrite a playlist's membership wholesale, in one transaction.
+
+    Positions are never UPDATEd in place: a partial reorder would collide
+    with UNIQUE(slug, position) or leave gaps. Each item is
+    {"source": "pool"|"external", "video_id": ...} or {"external_id": ...}.
+    """
+    now = _now()
+    conn.execute("DELETE FROM playlist_items WHERE slug = ?", (slug,))
+    for position, item in enumerate(items):
+        conn.execute(
+            "INSERT INTO playlist_items "
+            "(slug, position, source, video_id, external_id, added_at) VALUES (?, ?, ?, ?, ?, ?)",
+            (
+                slug,
+                position,
+                item["source"],
+                item.get("video_id"),
+                item.get("external_id"),
+                item.get("added_at") or now,
+            ),
+        )
+
+
+def playlist_items_for(conn: sqlite3.Connection, slug: str) -> list[dict]:
+    """A playlist's entries in order, each resolved to the thing it points
+    at. `path` is crate-local for pool rows and a media-server path for
+    external rows -- callers must not assume the latter is stattable."""
     rows = conn.execute(
-        "SELECT * FROM tracks WHERE slug = ? ORDER BY COALESCE(seq, 2147483647), added_at",
+        """
+        SELECT pi.id, pi.slug, pi.position, pi.source, pi.video_id, pi.external_id,
+               COALESCE(p.path, e.server_path) AS path,
+               COALESCE(p.title, e.title)      AS title,
+               COALESCE(p.artist, e.artist)    AS artist,
+               e.server_item_id                AS server_item_id
+          FROM playlist_items pi
+          LEFT JOIN pool_tracks     p ON p.video_id = pi.video_id
+          LEFT JOIN external_tracks e ON e.id       = pi.external_id
+         WHERE pi.slug = ?
+         ORDER BY pi.position
+        """,
         (slug,),
     ).fetchall()
     return [dict(r) for r in rows]
 
 
-def delete_track(conn: sqlite3.Connection, slug: str, video_id: str) -> None:
-    conn.execute("DELETE FROM tracks WHERE slug = ? AND video_id = ?", (slug, video_id))
+def video_ids_in_playlist(conn: sqlite3.Connection, slug: str) -> set[str]:
+    rows = conn.execute(
+        "SELECT video_id FROM playlist_items WHERE slug = ? AND video_id IS NOT NULL", (slug,)
+    ).fetchall()
+    return {r["video_id"] for r in rows}
+
+
+def playlists_referencing_video(conn: sqlite3.Connection, video_id: str) -> list[str]:
+    rows = conn.execute(
+        "SELECT DISTINCT slug FROM playlist_items WHERE video_id = ?", (video_id,)
+    ).fetchall()
+    return [r["slug"] for r in rows]
+
+
+def repoint_video_to_external(conn: sqlite3.Connection, video_id: str, external_id: int) -> int:
+    """Point every playlist entry currently using this pool track at an
+    external file instead, preserving each entry's position. Returns how
+    many entries moved."""
+    cur = conn.execute(
+        "UPDATE playlist_items SET source = 'external', external_id = ?, video_id = NULL "
+        "WHERE video_id = ?",
+        (external_id, video_id),
+    )
+    return cur.rowcount
+
+
+def repoint_external_to_video(conn: sqlite3.Connection, external_id: int, video_id: str) -> int:
+    """Inverse of repoint_video_to_external, for rolling back a reconcile
+    step whose end-to-end verification failed."""
+    cur = conn.execute(
+        "UPDATE playlist_items SET source = 'pool', video_id = ?, external_id = NULL "
+        "WHERE external_id = ?",
+        (video_id, external_id),
+    )
+    return cur.rowcount
+
+
+# --- pending deletes (two-phase gate) -----------------------------------------
+
+
+def record_pending_delete(conn: sqlite3.Connection, video_id: str, server_item_id: str) -> None:
+    conn.execute(
+        "INSERT INTO pending_deletes (video_id, server_item_id, first_seen) VALUES (?, ?, ?) "
+        "ON CONFLICT(video_id) DO UPDATE SET "
+        "  server_item_id = excluded.server_item_id, "
+        "  first_seen = CASE WHEN pending_deletes.server_item_id = excluded.server_item_id "
+        "                    THEN pending_deletes.first_seen ELSE excluded.first_seen END",
+        (video_id, server_item_id, _now()),
+    )
+
+
+def get_pending_delete(conn: sqlite3.Connection, video_id: str) -> Optional[dict]:
+    row = conn.execute("SELECT * FROM pending_deletes WHERE video_id = ?", (video_id,)).fetchone()
+    return dict(row) if row else None
+
+
+def clear_pending_delete(conn: sqlite3.Connection, video_id: str) -> None:
+    conn.execute("DELETE FROM pending_deletes WHERE video_id = ?", (video_id,))
 
 
 def touch_last_checked(conn: sqlite3.Connection, slug: str) -> None:

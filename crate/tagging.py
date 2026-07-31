@@ -7,7 +7,7 @@ from pathlib import Path
 
 import musicbrainzngs
 from mutagen.easyid3 import EasyID3
-from mutagen.id3 import ID3NoHeaderError
+from mutagen.id3 import ID3, TXXX, ID3NoHeaderError
 
 from .config import settings
 from .downloader import DownloadedTrack
@@ -111,45 +111,82 @@ def enrich_with_musicbrainz(track: DownloadedTrack) -> None:
         log.debug("failed writing MB-enriched tags for %r: %s", track.path, exc)
 
 
-def finalize_playlist_tags(slug: str, playlist_title: str) -> None:
-    """Force a single, consistent album/albumartist across every track in a
-    playlist folder.
+def mark_pool_track(path: Path, video_id: str) -> None:
+    """Stamp a pool file as crate-owned.
 
-    This runs last (after per-track MusicBrainz enrichment, which can only
-    ever speak to one recording at a time) so Jellyfin's tag-based grouping
-    sees one cohesive "album" named after the playlist, rather than a folder
-    of tracks each claiming a different real album from a different match.
-    It's a deliberately fake album -- the playlist itself is the real unit,
-    this just gives Jellyfin's music view something coherent to group on.
+    Two separate jobs here. `albumartist` walls the pool off from the user's
+    own library in Jellyfin's Artists/Albums views. The TXXX frames are the
+    real ownership proof: Jellyfin ignores TXXX entirely (verified -- 0 of
+    6205 items expose a non-empty Tags field), so they are a private channel
+    that survives the DB being lost or rebuilt, and they let crate prove a
+    file is its own before ever considering deleting it.
+
+    Note what is NOT written: no `album`. A pooled file can belong to many
+    playlists, so a playlist-derived album tag would be rewritten by each
+    playlist in turn and flip-flop on every sync. Album stays whatever the
+    source claimed; playlists are expressed as .m3u files, not fake albums.
+
+    No MusicBrainz UFID either: enrichment picks recording-list[0] on a >=85
+    score, which is demonstrably wrong at recording granularity, and a bogus
+    id surfaced by Jellyfin as authoritative ProviderIds would manufacture
+    false match confirmations later.
     """
-    playlist_dir = settings.playlist_dir(slug)
-    for path in playlist_dir.glob("*.mp3"):
-        try:
-            tags = EasyID3(path)
-        except ID3NoHeaderError:
-            tags = EasyID3()
-            tags.save(path)
-            tags = EasyID3(path)
-        tags["album"] = playlist_title
-        tags["albumartist"] = settings.playlist_albumartist
+    try:
+        tags = EasyID3(path)
+    except ID3NoHeaderError:
+        tags = EasyID3()
         tags.save(path)
+        tags = EasyID3(path)
+    tags["albumartist"] = settings.playlist_albumartist
+    tags.save(path)
+
+    id3 = ID3(path)
+    id3.setall("TXXX:CRATE_MANAGED", [TXXX(encoding=3, desc="CRATE_MANAGED", text="1")])
+    id3.setall("TXXX:CRATE_VIDEO_ID", [TXXX(encoding=3, desc="CRATE_VIDEO_ID", text=video_id)])
+    id3.save(path)
 
 
-def write_folder_cover(slug: str) -> None:
-    """Drop a cover.jpg into the playlist folder from the first track's
-    embedded thumbnail, so Jellyfin has real local art for the fake album
-    instead of guessing via an online metadata provider.
+def is_crate_managed(path: Path) -> bool:
+    """Whether this exact file carries crate's ownership marker. One of the
+    three independent conditions reconcile requires before deleting
+    anything (the others being a pool_tracks row and residing under
+    pool_dir). Any error reading it means "not proven", never "yes"."""
+    try:
+        id3 = ID3(path)
+    except Exception:  # noqa: BLE001 -- unreadable is not ownership
+        return False
+    for frame in id3.getall("TXXX"):
+        if frame.desc == "CRATE_MANAGED" and frame.text and frame.text[0] == "1":
+            return True
+    return False
 
-    Never overwrites an existing cover -- if you drop your own art in the
-    folder, it sticks.
+
+def crate_video_id(path: Path) -> str | None:
+    """The source video id crate recorded in the file itself, if any."""
+    try:
+        id3 = ID3(path)
+    except Exception:  # noqa: BLE001
+        return None
+    for frame in id3.getall("TXXX"):
+        if frame.desc == "CRATE_VIDEO_ID" and frame.text:
+            return frame.text[0]
+    return None
+
+
+def write_playlist_cover(slug: str, track_paths: list[Path]) -> None:
+    """Write a playlist's cover from the first track that has embedded art.
+
+    Lives in .crate/covers/, deliberately outside the media library: with a
+    flat pool there is no per-playlist folder to hold a cover.jpg, and a
+    cover dropped into the pool would be read by Jellyfin as album art for
+    everything in it. Never overwrites an existing cover.
     """
-    from mutagen.id3 import ID3  # local import: only needed for raw APIC access
-
-    playlist_dir = settings.playlist_dir(slug)
-    if any(playlist_dir.glob("cover.*")):
+    dest = settings.cover_path(slug)
+    if dest.exists():
         return
+    dest.parent.mkdir(parents=True, exist_ok=True)
 
-    for path in sorted(playlist_dir.glob("*.mp3")):
+    for path in track_paths:
         try:
             id3 = ID3(path)
         except Exception:  # noqa: BLE001
@@ -157,6 +194,5 @@ def write_folder_cover(slug: str) -> None:
         apics = id3.getall("APIC")
         if not apics:
             continue
-        ext = "png" if "png" in apics[0].mime else "jpg"
-        (playlist_dir / f"cover.{ext}").write_bytes(apics[0].data)
+        dest.write_bytes(apics[0].data)
         return

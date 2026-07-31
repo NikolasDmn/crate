@@ -25,16 +25,13 @@ def humanize(iso_ts: str | None) -> str:
 
 
 def cover_path(slug: str) -> Path | None:
-    for ext in ("jpg", "jpeg", "png"):
-        path = settings.playlist_dir(slug) / f"cover.{ext}"
-        if path.exists():
-            return path
-    return None
+    path = settings.cover_path(slug)
+    return path if path.exists() else None
 
 
 def playlist_view(p: db.Playlist) -> dict:
     with db.get_conn() as conn:
-        track_count = len(db.tracks_for_playlist(conn, p.slug))
+        track_count = len(db.playlist_items_for(conn, p.slug))
         run = db.last_run(conn, p.slug)
         active_job = db.latest_active_job(conn, p.slug)
     return {

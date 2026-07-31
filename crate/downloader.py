@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import re
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Optional
@@ -36,6 +37,10 @@ class DownloadedTrack:
     artist: str | None
     track_number: int | None
     video_id: str
+    # Duration is the single strongest disambiguator crate has when asking
+    # "is this the same song?" -- title+artist alone matches four unrelated
+    # tracks called "So What" in a real 6k-track library.
+    duration_ms: int | None = None
 
 
 @dataclass
@@ -52,6 +57,18 @@ class PlaylistEntry:
     index: int
 
 
+# One lock for every mutation of the shared pool: the download archive is a
+# read-all/rewrite-all file and the pool is global, so two playlists syncing
+# concurrently would otherwise interleave an append with a rewrite and
+# truncate it -- which reads as "nothing downloaded yet" and re-downloads
+# the entire library.
+_pool_lock = threading.Lock()
+
+
+def pool_lock() -> threading.Lock:
+    return _pool_lock
+
+
 def _read_archive_ids(archive_path: Path) -> set[str]:
     if not archive_path.exists():
         return set()
@@ -63,11 +80,13 @@ def _read_archive_ids(archive_path: Path) -> set[str]:
     return ids
 
 
-def add_to_archive(archive_path: Path, video_id: str, extractor: str = "youtube") -> None:
+def add_to_archive(video_id: str, extractor: str = "youtube") -> None:
     """Mark a video id as already-downloaded without downloading it, so a
-    later download_new_tracks call skips it via yt-dlp's own archive
-    mechanism. Used by the pre-download dedupe pass to skip tracks that
-    already exist elsewhere in the library. Idempotent."""
+    later download_new_tracks call skips it. Used when a track is satisfied
+    from the user's own library instead of downloaded. Idempotent.
+
+    Caller must hold pool_lock()."""
+    archive_path = settings.archive_path
     if video_id in _read_archive_ids(archive_path):
         return
     archive_path.parent.mkdir(parents=True, exist_ok=True)
@@ -75,10 +94,12 @@ def add_to_archive(archive_path: Path, video_id: str, extractor: str = "youtube"
         f.write(f"{extractor} {video_id}\n")
 
 
-def remove_from_archive(archive_path: Path, video_id: str) -> None:
-    """Drop one id from the download-archive file, so that if it later
-    reappears in the source playlist, it gets re-downloaded rather than
-    being treated as already-pulled forever. Used by PRUNE_REMOVED."""
+def remove_from_archive(video_id: str) -> None:
+    """Drop one id from the download archive, so that if it reappears it
+    gets re-downloaded rather than being treated as already-pulled forever.
+
+    Caller must hold pool_lock()."""
+    archive_path = settings.archive_path
     if not archive_path.exists():
         return
     lines = archive_path.read_text().splitlines()
@@ -135,22 +156,23 @@ def probe_playlist(url: str) -> PlaylistInfo:
     return PlaylistInfo(yt_id=yt_id, title=title, url=url)
 
 
-def download_new_tracks(
-    url: str, slug: str, on_progress: Optional[ProgressCallback] = None
-) -> BatchResult:
-    """Download any tracks not already in this playlist's archive file.
+def download_new_tracks(url: str, on_progress: Optional[ProgressCallback] = None) -> BatchResult:
+    """Download every track from `url` that isn't already in the pool.
 
-    Idempotent: yt-dlp's --download-archive means already-pulled tracks are
-    skipped entirely, so this is safe to call repeatedly (sync checks reuse
-    this exact function).
+    Downloads land in the flat pool, not a per-playlist folder, and are
+    gated by ONE global download archive. That is what makes a song shared
+    across N playlists get fetched exactly once -- it is a structural
+    property of the layout, not a duplicate check that can mis-fire.
 
-    If given, on_progress(current, total, title) fires once per track as its
-    raw download completes (ahead of audio-extraction/tagging), so callers
-    can surface real "N of M" progress instead of a generic spinner.
+    Idempotent, so sync checks reuse this exact function. If given,
+    on_progress(current, total, title) fires once per track as its raw
+    download completes (ahead of audio-extraction/tagging).
+
+    Caller must hold pool_lock().
     """
-    playlist_dir = settings.playlist_dir(slug)
-    playlist_dir.mkdir(parents=True, exist_ok=True)
-    archive_path = settings.archive_path(slug)
+    pool_dir = settings.pool_dir
+    pool_dir.mkdir(parents=True, exist_ok=True)
+    archive_path = settings.archive_path
     previously_archived = _read_archive_ids(archive_path)
 
     quality = settings.audio_quality.lower().rstrip("k")
@@ -168,7 +190,10 @@ def download_new_tracks(
         "no_warnings": True,
         "ignoreerrors": True,
         "format": "bestaudio/best",
-        "outtmpl": str(playlist_dir / "%(playlist_index|1)03d - %(title)s.%(ext)s"),
+        # The video id in the filename is what makes a FLAT pool safe: titles
+        # collide constantly across playlists (and every playlist has a
+        # "001 - "), but the id is unique per source video.
+        "outtmpl": str(pool_dir / "%(title)s [%(id)s].%(ext)s"),
         "download_archive": str(archive_path),
         "writethumbnail": True,
         "progress_hooks": [_hook],
@@ -221,8 +246,10 @@ def download_new_tracks(
             failed += 1
             continue
         path = Path(filepath)
+        duration = entry.get("duration")
         tracks.append(
             DownloadedTrack(
+                duration_ms=int(duration * 1000) if duration else None,
                 path=path,
                 title=entry.get("track") or entry.get("title") or path.stem,
                 artist=entry.get("artist") or entry.get("uploader"),
