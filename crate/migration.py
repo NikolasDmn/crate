@@ -48,6 +48,23 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _copy(src: Path, dest: Path) -> None:
+    """Copy file contents, treating metadata as optional.
+
+    Deliberately not shutil.copy2. copy2 copies the bytes and then calls
+    chmod/utime on the destination, which raises EPERM wherever the process
+    can create a file but not own it -- NFS, and TrueNAS/ZFS datasets whose
+    ACLs or owning UID differ from the container's. The bytes are the whole
+    point here; mode and mtime are cosmetic and nothing reads them, so
+    losing them must never abort a migration.
+    """
+    shutil.copyfile(src, dest)
+    try:
+        shutil.copystat(src, dest)
+    except OSError as exc:  # EPERM, EACCES, unsupported xattrs
+        log.debug("could not copy metadata to %s (harmless): %s", dest, exc)
+
+
 def _sha256(path: Path) -> str:
     h = hashlib.sha256()
     with path.open("rb") as f:
@@ -196,7 +213,7 @@ def run(*, dry_run: bool = False) -> dict:
 
     ledger_dir = _ledger_dir()
     ledger_dir.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(settings.db_path, ledger_dir / "state.db.bak")
+    _copy(settings.db_path, ledger_dir / "state.db.bak")
 
     settings.pool_dir.mkdir(parents=True, exist_ok=True)
 
@@ -230,7 +247,7 @@ def run(*, dry_run: bool = False) -> dict:
 
         if not (dest.exists() and dest.stat().st_size == src.stat().st_size
                 and _sha256(dest) == _sha256(src)):
-            shutil.copy2(src, dest)
+            _copy(src, dest)
             if dest.stat().st_size != src.stat().st_size or _sha256(dest) != _sha256(src):
                 raise RuntimeError(f"migration: copy verification failed for {src} -> {dest}")
 
@@ -342,6 +359,6 @@ def rollback(ledger: Optional[str] = None) -> dict:
     if not backup.exists():
         raise ValueError(f"ledger has no state.db.bak: {ledger_dir}")
 
-    shutil.copy2(settings.db_path, settings.db_path.with_suffix(".db.pre-rollback"))
-    shutil.copy2(backup, settings.db_path)
+    _copy(settings.db_path, settings.db_path.with_suffix(".db.pre-rollback"))
+    _copy(backup, settings.db_path)
     return {"status": "rolled-back", "ledger": str(ledger_dir)}

@@ -198,6 +198,27 @@ class TestUnattendedSafety:
             assert len(db.playlist_items_for(conn, "roadtrip")) == 3
             assert len(db.playlist_items_for(conn, "party")) == 3
 
+    def test_survives_a_filesystem_that_forbids_setting_metadata(self, legacy, monkeypatch):
+        """Reported on a real TrueNAS deploy: PermissionError on state.db.bak.
+
+        The container could create files but not chmod/utime them, because
+        its UID doesn't own the dataset. shutil.copy2 copies the bytes and
+        then sets metadata, so the whole migration died on its first write.
+        Mode and mtime are cosmetic here and must never abort a migration.
+        """
+        import shutil as _shutil
+
+        def deny(*args, **kwargs):
+            raise PermissionError(1, "Operation not permitted")
+
+        monkeypatch.setattr(_shutil, "copystat", deny)
+        monkeypatch.setattr(migration.shutil, "copystat", deny)
+
+        assert migration.run()["status"] == "migrated"
+        assert len(_pool_names()) == 5
+        ledger = next(settings.state_dir.glob("migration-*"))
+        assert (ledger / "state.db.bak").exists()
+
     def test_fresh_install_is_stamped_and_skipped(self, music_root):
         assert migration.run()["status"] == "nothing-to-migrate"
         assert migration.run()["status"] == "already-complete"

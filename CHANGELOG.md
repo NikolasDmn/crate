@@ -4,6 +4,22 @@ All notable changes to this project are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). This project uses
 [semantic versioning](https://semver.org/).
 
+## [0.3.1] - 2026-07-31
+
+### Fixed
+
+- The storage migration aborted with `PermissionError: [Errno 1] Operation
+  not permitted` on filesystems where the process can create a file but not
+  own it -- NFS, and TrueNAS/ZFS datasets whose owning UID or ACLs differ
+  from the container's. `shutil.copy2` copies the bytes and then sets
+  mode/mtime, and that second step raised. Mode and mtime on a copied media
+  file are cosmetic and nothing reads them, so they are now best-effort.
+  Reported on a real deploy, where it failed on the very first write.
+
+  The failure was safe -- the ledger backup precedes any file being touched,
+  so nothing had moved and syncing was blocked rather than presenting an
+  empty library -- but the migration could not proceed at all.
+
 ## [0.3.0] - 2026-07-31
 
 Rearchitected around a shared pool. **Upgrading migrates your storage
