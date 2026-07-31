@@ -23,6 +23,7 @@ from .tagging import (
     apply_basic_tags,
     enrich_with_musicbrainz,
     mark_pool_track,
+    read_file_metadata,
     split_title,
     write_playlist_cover,
 )
@@ -172,6 +173,49 @@ def _resolve_from_library(entries: list) -> dict[str, int]:
             len(entries),
         )
     return resolved
+
+
+def backfill_pool_metadata() -> int:
+    """Fill in artist/duration for pool rows that lack them, from the files.
+
+    Matching requires title, artist AND duration, and refuses when any is
+    missing -- correctly, since title+artist alone is the rule that deleted
+    a playlist in v0.2. But that means a row missing artist or duration can
+    never match anything, so reconcile reports nothing and looks broken
+    rather than saying why.
+
+    Rows written by the 0.2 -> 0.3 migration were exactly this: it only had
+    a filename to work from. The values are sitting in each file's tags, so
+    read them. Cheap and idempotent -- only touches rows still missing
+    something, so it no-ops on every run after the first.
+    """
+    with db.get_conn() as conn:
+        rows = db.pool_tracks_missing_metadata(conn)
+    if not rows:
+        return 0
+
+    fixed = 0
+    for row in rows:
+        path = Path(row["path"])
+        if not path.exists():
+            continue
+        title, artist, duration_ms = read_file_metadata(path)
+        if artist is None and duration_ms is None:
+            continue
+        with db.get_conn() as conn:
+            db.record_pool_track(
+                conn,
+                row["video_id"],
+                row["path"],
+                title=row["title"] or title,
+                artist=row["artist"] or artist,
+                duration_ms=row["duration_ms"] or duration_ms,
+            )
+        fixed += 1
+
+    if fixed:
+        log.info("backfilled artist/duration for %d pool track(s) from their tags", fixed)
+    return fixed
 
 
 def _sync_membership(slug: str, entries: list, external: dict[str, int] | None = None) -> int:

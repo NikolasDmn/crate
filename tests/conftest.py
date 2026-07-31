@@ -43,16 +43,37 @@ def playlist(music_root):
     return "mix"
 
 
+# One MPEG-1 Layer III frame: 128 kbps, 44.1 kHz, 417 bytes, 1152 samples
+# (~26.12 ms). Repeat it and mutagen can actually decode a duration, which
+# matters because matching refuses without one.
+_MP3_FRAME = b"\xff\xfb\x90\x00" + b"\x00" * 413
+_FRAME_MS = 1152 / 44100 * 1000
+
+
+def write_mp3(path, frames=100):
+    """A synthetic but structurally valid MP3, so MP3().info.length works."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(_MP3_FRAME * frames)
+    return path
+
+
 @pytest.fixture
 def pool_track(music_root):
-    """Factory: a real on-disk pool file, marked as crate-owned, with a row."""
+    """Factory: a real on-disk pool file, marked as crate-owned, with a row.
+
+    The file carries genuine title/artist tags and a decodable duration, so
+    tests exercise the same read path production does.
+    """
+    from mutagen.easyid3 import EasyID3
+
     from crate import db, tagging
 
     def make(video_id="v1", title="Song", artist="Artist", duration_ms=180000, owned=True):
-        path = music_root / "pool" / f"{title} [{video_id}].mp3"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        # A minimal but real MP3 frame header, so mutagen will write tags.
-        path.write_bytes(b"\xff\xfb\x90\x00" + b"\x00" * 4096)
+        path = write_mp3(music_root / "pool" / f"{title} [{video_id}].mp3")
+        tags = EasyID3()
+        tags["title"] = title
+        tags["artist"] = artist
+        tags.save(path)
         if owned:
             tagging.mark_pool_track(path, video_id)
         with db.get_conn() as conn:

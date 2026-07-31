@@ -32,7 +32,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
-from . import db
+from . import db, tagging
 from .config import settings
 
 log = logging.getLogger(__name__)
@@ -266,11 +266,18 @@ def run(*, dry_run: bool = False) -> dict:
     with db.get_conn() as conn:
         for video_id, dest in pool_paths.items():
             first = by_video[video_id][0]
+            # Read title/artist/duration back off the file. Matching needs
+            # artist and duration, and a filename carries neither -- a row
+            # missing them can never match anything, which silently makes
+            # every migrated track invisible to reconcile.
+            title, artist, duration_ms = tagging.read_file_metadata(dest)
             db.record_pool_track(
                 conn,
                 video_id,
                 str(dest),
-                title=_TRACK_NUM_RE.sub("", Path(first["path"]).stem),
+                title=title or _TRACK_NUM_RE.sub("", Path(first["path"]).stem),
+                artist=artist,
+                duration_ms=duration_ms,
             )
 
         for slug in sorted({r["slug"] for r in rows}):

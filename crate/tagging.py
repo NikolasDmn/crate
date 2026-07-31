@@ -8,6 +8,7 @@ from pathlib import Path
 import musicbrainzngs
 from mutagen.easyid3 import EasyID3
 from mutagen.id3 import ID3, TXXX, ID3NoHeaderError
+from mutagen.mp3 import MP3
 
 from .config import settings
 from .downloader import DownloadedTrack
@@ -144,6 +145,32 @@ def mark_pool_track(path: Path, video_id: str) -> None:
     id3.setall("TXXX:CRATE_MANAGED", [TXXX(encoding=3, desc="CRATE_MANAGED", text="1")])
     id3.setall("TXXX:CRATE_VIDEO_ID", [TXXX(encoding=3, desc="CRATE_VIDEO_ID", text=video_id)])
     id3.save(path)
+
+
+def read_file_metadata(path: Path) -> tuple[str | None, str | None, int | None]:
+    """(title, artist, duration_ms) read back off a file on disk.
+
+    Needed because matching requires artist and duration, and those are not
+    always known from the context that created the pool row -- the storage
+    migration, for one, only has a filename to go on. The tags and the MP3
+    header have the real values, so read them from the file rather than
+    leaving the row unmatchable forever.
+    """
+    title = artist = None
+    duration_ms = None
+    try:
+        tags = EasyID3(path)
+        title = (tags.get("title") or [None])[0]
+        artist = (tags.get("artist") or [None])[0]
+    except Exception:  # noqa: BLE001 -- missing/broken tags are not fatal
+        pass
+    try:
+        duration = MP3(path).info.length
+        if duration:
+            duration_ms = int(duration * 1000)
+    except Exception:  # noqa: BLE001
+        pass
+    return title, artist, duration_ms
 
 
 def is_crate_managed(path: Path) -> bool:

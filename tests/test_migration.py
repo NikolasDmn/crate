@@ -245,3 +245,71 @@ class TestMigrationFailureBlocksSync:
                 core.pull_playlist("http://example/pl")
         finally:
             core.set_migration_error(None)
+
+
+class TestMigratedTracksAreMatchable:
+    """Reported from a real deploy: after migrating, reconcile found nothing
+    at all, even for tracks the user demonstrably owned.
+
+    The migration only had filenames to work from, so it wrote pool rows
+    with artist and duration NULL. Matching requires both and refuses when
+    either is missing -- correctly -- so every migrated track was invisible
+    to reconcile forever, and it looked like "no duplicates" rather than
+    "cannot tell".
+    """
+
+    def test_migration_reads_artist_and_duration_off_the_files(self, music_root):
+        from crate import core, tagging
+        from crate.downloader import DownloadedTrack
+
+        with db.get_conn() as conn:
+            conn.executescript(LEGACY_SCHEMA)
+            conn.execute(
+                "INSERT INTO playlists (yt_id, slug, title, url, synced, created_at)"
+                " VALUES ('y', 'mix', 'Mix', 'u', 0, 't')"
+            )
+
+        # A legacy file that carries real tags, as crate's own downloads do.
+        from conftest import write_mp3
+
+        legacy = write_mp3(music_root / "mix" / "047 - Espresso.mp3")
+        tagging.apply_basic_tags(
+            DownloadedTrack(path=legacy, title="Espresso", artist="Sabrina Carpenter",
+                            track_number=47, video_id="vESP")
+        )
+        with db.get_conn() as conn:
+            conn.execute(
+                "INSERT INTO tracks (slug, video_id, path, added_at, kind, seq)"
+                " VALUES ('mix', 'vESP', ?, 't', 'local', 47)",
+                (str(legacy),),
+            )
+
+        migration.run()
+
+        with db.get_conn() as conn:
+            row = db.get_pool_track(conn, "vESP")
+        assert row["artist"] == "Sabrina Carpenter", "artist not read off the file"
+        assert row["duration_ms"], "duration not read off the file"
+        # Nothing left for the backfill to do.
+        assert core.backfill_pool_metadata() == 0
+
+    def test_backfill_repairs_rows_already_written_without_metadata(self, music_root, pool_track):
+        """The state an install migrated by 0.3.0/0.3.1 is already in."""
+        from crate import core
+
+        path = pool_track(video_id="vESP", title="Espresso", artist="Sabrina Carpenter")
+        with db.get_conn() as conn:
+            conn.execute(
+                "UPDATE pool_tracks SET artist = NULL, duration_ms = NULL WHERE video_id = 'vESP'"
+            )
+            assert len(db.pool_tracks_missing_metadata(conn)) == 1
+
+        assert core.backfill_pool_metadata() == 1
+
+        with db.get_conn() as conn:
+            row = db.get_pool_track(conn, "vESP")
+            assert row["artist"] == "Sabrina Carpenter"
+            assert row["duration_ms"]
+            assert db.pool_tracks_missing_metadata(conn) == []
+
+        assert core.backfill_pool_metadata() == 0  # idempotent

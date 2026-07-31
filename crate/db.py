@@ -277,6 +277,16 @@ def record_pool_track(
     )
 
 
+def pool_tracks_missing_metadata(conn: sqlite3.Connection) -> list[dict]:
+    """Pool rows that can never match anything, because matching needs both
+    artist and duration. Rows written before those were read off the file
+    land here."""
+    rows = conn.execute(
+        "SELECT * FROM pool_tracks WHERE artist IS NULL OR duration_ms IS NULL"
+    ).fetchall()
+    return [dict(r) for r in rows]
+
+
 def list_pool_tracks(conn: sqlite3.Connection) -> list[dict]:
     rows = conn.execute("SELECT * FROM pool_tracks ORDER BY added_at").fetchall()
     return [dict(r) for r in rows]

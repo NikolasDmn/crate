@@ -39,6 +39,7 @@ async def lifespan(app: FastAPI):
                 result["pool_files_written"],
                 result["ledger"],
             )
+        core.backfill_pool_metadata()
     except Exception as exc:  # noqa: BLE001 -- must not take the service down silently
         log.exception("storage migration failed")
         core.set_migration_error(str(exc))

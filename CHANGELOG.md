@@ -4,6 +4,24 @@ All notable changes to this project are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). This project uses
 [semantic versioning](https://semver.org/).
 
+## [0.3.2] - 2026-07-31
+
+### Fixed
+
+- `reconcile` reported nothing on a migrated install, even for tracks the
+  user demonstrably owned. The 0.2 -> 0.3 migration only had filenames to
+  work from, so it wrote pool rows with `artist` and `duration_ms` NULL.
+  Matching requires both and refuses when either is missing -- correctly,
+  since title+artist alone is the rule that deleted a playlist in 0.2 --
+  which left every migrated track permanently unmatchable. It looked like
+  "no duplicates" when the truth was "cannot tell".
+
+  The migration now reads title/artist/duration back off each file's tags,
+  and a startup backfill repairs rows already written without them, so
+  installs migrated by 0.3.0/0.3.1 fix themselves on the next restart. The
+  backfill only touches rows still missing something, so it no-ops
+  thereafter.
+
 ## [0.3.1] - 2026-07-31
 
 ### Fixed
