@@ -55,6 +55,7 @@ class PlaylistEntry:
     video_id: str
     title: str
     index: int
+    duration_ms: int | None = None
 
 
 # One lock for every mutation of the shared pool: the download archive is a
@@ -122,11 +123,13 @@ def list_playlist_entries(url: str) -> list[PlaylistEntry]:
     for i, e in enumerate(entries or [], start=1):
         if not e or not e.get("id"):
             continue
+        duration = e.get("duration")
         result.append(
             PlaylistEntry(
                 video_id=e["id"],
                 title=e.get("title") or "",
                 index=e.get("playlist_index") or i,
+                duration_ms=int(duration * 1000) if duration else None,
             )
         )
     return result

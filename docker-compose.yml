@@ -16,6 +16,9 @@ services:
       - RSGAIN_MODE=${RSGAIN_MODE:-track}
       - MUSICBRAINZ_LOOKUP=${MUSICBRAINZ_LOOKUP:-true}
       - PRUNE_REMOVED=${PRUNE_REMOVED:-false}
+      - DEDUPE_ENABLED=${DEDUPE_ENABLED:-true}
+      - EXTERNAL_LIBRARY_IDS=${EXTERNAL_LIBRARY_IDS:-}
+      - MATCH_DURATION_TOLERANCE_MS=${MATCH_DURATION_TOLERANCE_MS:-3000}
     restart: unless-stopped
     labels:
       - traefik.enable=true

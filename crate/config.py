@@ -54,6 +54,29 @@ class Settings(BaseSettings):
     # automated and is not governed by this flag.
     dedupe_enabled: bool = True
 
+    # Comma-separated Jellyfin library ids holding the user's OWN music --
+    # the ones crate may defer to but must never modify. Every candidate
+    # lookup is scoped server-side to these ids, so crate's own library is
+    # not merely filtered out of the results, it is never in them.
+    #
+    # This is the load-bearing safety mechanism. Both v0.2 data-loss bugs
+    # were failures to recognise crate's own files by path arithmetic;
+    # scoping by library id removes paths from that decision entirely.
+    # Leave blank to disable matching against the user's library outright
+    # (pool dedupe still works -- it needs no server at all).
+    external_library_ids: str = ""
+
+    # How far two durations may differ and still be considered the same
+    # recording. yt-dlp durations include outros and run a second or two
+    # long against a CD rip, so some tolerance is required; too much and
+    # radio edits, remasters and karaoke versions start matching.
+    # Deletion uses a tighter bound -- see reconcile.
+    match_duration_tolerance_ms: int = 3000
+
+    @property
+    def external_library_id_list(self) -> list[str]:
+        return [s.strip() for s in self.external_library_ids.split(",") if s.strip()]
+
     log_level: str = "INFO"
 
     @property

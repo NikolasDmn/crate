@@ -1,11 +1,116 @@
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 
 _STRIP_RE = re.compile(r"[^a-z0-9]+")
+# Parenthetical/bracketed suffixes and feature credits carry the difference
+# between versions ("(Live)", "(Radio Edit)") but also plenty of noise
+# ("(Official Video)"). They are stripped for the loose comparison only --
+# never for deciding two things are different.
+_PAREN_RE = re.compile(r"\((?!.*\bremix\b).*?\)|\[(?!.*\bremix\b).*?\]", re.I)
+_FEAT_RE = re.compile(r"\b(feat|ft|featuring|with)\b.*", re.I)
+
+# Version markers that make two same-titled recordings genuinely different.
+# Their presence on one side but not the other blocks a match outright.
+_VERSION_MARKERS = (
+    "live",
+    "remix",
+    "acoustic",
+    "instrumental",
+    "karaoke",
+    "cover",
+    "demo",
+    "reprise",
+    "edit",
+    "extended",
+    "sped up",
+    "slowed",
+)
 
 
 def normalize(s: str | None) -> str:
     """Lowercase + strip all punctuation/whitespace, for equality comparison
     only (e.g. "The Weeknd" -> "theweeknd"). Not for display."""
     return _STRIP_RE.sub("", (s or "").lower())
+
+
+def normalize_title(s: str | None) -> str:
+    """Like normalize, but also drops parentheticals and feature credits so
+    "Espresso (Official Audio)" and "Espresso" compare equal. Remixes are
+    deliberately preserved -- a remix is a different recording."""
+    text = _PAREN_RE.sub(" ", s or "")
+    text = _FEAT_RE.sub(" ", text)
+    return normalize(text)
+
+
+def version_markers(s: str | None) -> set[str]:
+    lowered = (s or "").lower()
+    return {m for m in _VERSION_MARKERS if m in lowered}
+
+
+def artists_overlap(a: str | None, b: str | None) -> bool:
+    """Whether two artist credits refer to the same act.
+
+    Substring containment in either direction, so "Calvin Harris" matches
+    "Calvin Harris & Dua Lipa" -- crate's own tag comes from MusicBrainz's
+    first credit only, while the library side usually lists everyone.
+
+    Not symmetric-safe for very short names, hence the length floor: "AJR"
+    should not match "AJR Tribute Band" purely on containment.
+    """
+    na, nb = normalize(a), normalize(b)
+    if not na or not nb:
+        return False
+    if na == nb:
+        return True
+    if min(len(na), len(nb)) < 5:
+        return False
+    return na in nb or nb in na
+
+
+@dataclass
+class MatchResult:
+    matched: bool
+    reason: str
+
+
+def compare(
+    *,
+    title_a: str | None,
+    artist_a: str | None,
+    duration_a: int | None,
+    title_b: str | None,
+    artist_b: str | None,
+    duration_b: int | None,
+    tolerance_ms: int,
+) -> MatchResult:
+    """Decide whether two tracks are the same recording.
+
+    Every condition must hold. Title alone is nowhere near enough: on a real
+    6000-track library "So What" matches four unrelated songs, and "Lights",
+    "Happy" and "Wannabe" likewise. Duration is what disambiguates them.
+
+    Missing duration on either side is a REFUSAL, not a pass. Matching on
+    title+artist alone is exactly the v0.2 rule that deleted a playlist.
+    """
+    if not normalize_title(title_a) or not normalize_title(title_b):
+        return MatchResult(False, "missing title")
+    if normalize_title(title_a) != normalize_title(title_b):
+        return MatchResult(False, "title differs")
+
+    if not artists_overlap(artist_a, artist_b):
+        return MatchResult(False, f"artist differs ({artist_a!r} vs {artist_b!r})")
+
+    # "Song" vs "Song (Live)" share a normalized title but are not the same
+    # recording.
+    if version_markers(title_a) != version_markers(title_b):
+        return MatchResult(False, "version markers differ")
+
+    if duration_a is None or duration_b is None:
+        return MatchResult(False, "duration unknown on one side")
+    delta = abs(duration_a - duration_b)
+    if delta > tolerance_ms:
+        return MatchResult(False, f"duration differs by {delta}ms")
+
+    return MatchResult(True, f"title+artist match, duration within {delta}ms")

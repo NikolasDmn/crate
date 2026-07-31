@@ -7,10 +7,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Optional
 
-from . import db, jellyfin, m3u, replaygain
+from . import db, jellyfin, m3u, matching, replaygain
 from .config import settings
 from .downloader import (
     ProgressCallback,
+    add_to_archive,
     download_new_tracks,
     list_playlist_entries,
     pool_lock,
@@ -22,6 +23,7 @@ from .tagging import (
     apply_basic_tags,
     enrich_with_musicbrainz,
     mark_pool_track,
+    split_title,
     write_playlist_cover,
 )
 
@@ -49,6 +51,7 @@ def _require_migrated() -> None:
             f"refusing to sync: storage migration did not complete ({_migration_error}). "
             "Fix the underlying problem and restart, or run 'crate migrate --rollback'."
         )
+
 
 # Guards against two overlapping pulls for the same playlist (e.g. a manual
 # "check now" landing while the scheduler is mid-sync on it) racing on the
@@ -89,7 +92,89 @@ def _record_pool_tracks(tracks: list) -> None:
             )
 
 
-def _sync_membership(slug: str, entries: list) -> int:
+def find_external_match(
+    title: str, artist: str | None, duration_ms: int | None
+) -> jellyfin.Candidate | None:
+    """The user's own copy of this track, if they have one.
+
+    Raises jellyfin.LookupFailed if the server couldn't be asked -- callers
+    must not read that as "no match". Returns None only when the search
+    genuinely came back with nothing usable.
+    """
+    candidates = jellyfin.search_external(title)
+    for cand in candidates:
+        result = matching.compare(
+            title_a=title,
+            artist_a=artist,
+            duration_a=duration_ms,
+            title_b=cand.title,
+            artist_b=cand.artist,
+            duration_b=cand.duration_ms,
+            tolerance_ms=settings.match_duration_tolerance_ms,
+        )
+        if result.matched:
+            log.info(
+                "match: %r/%r -> %s (%s)", title, artist, cand.server_path, result.reason
+            )
+            return cand
+    return None
+
+
+def _resolve_from_library(entries: list) -> dict[str, int]:
+    """For entries not already pooled, look for the user's own copy.
+
+    Returns {video_id: external_tracks.id}. Purely additive: the only thing
+    a match does is avoid a download and point the playlist at a file crate
+    does not own. A false positive costs one wrong track in a playlist,
+    which is recoverable; nothing is deleted here, ever.
+    """
+    if not settings.dedupe_enabled or not settings.external_library_id_list:
+        return {}
+
+    resolved: dict[str, int] = {}
+    failures = 0
+    for entry in entries:
+        if not entry.video_id:
+            continue
+        with db.get_conn() as conn:
+            if db.get_pool_track(conn, entry.video_id) is not None:
+                continue
+        artist, title = split_title(entry.title)
+        try:
+            cand = find_external_match(title, artist, entry.duration_ms)
+        except jellyfin.LookupFailed as exc:
+            # Unknown, not absent. Fall through to downloading, which is the
+            # safe direction: worst case is a file we didn't strictly need.
+            failures += 1
+            log.warning("library lookup failed for %r: %s", entry.title, exc)
+            continue
+        if cand is None:
+            continue
+        with db.get_conn() as conn:
+            external_id = db.upsert_external_track(
+                conn,
+                server_item_id=cand.item_id,
+                server_path=cand.server_path,
+                title=cand.title,
+                artist=cand.artist,
+                duration_ms=cand.duration_ms,
+            )
+        resolved[entry.video_id] = external_id
+
+    if failures:
+        # Loud on purpose. A blanket lookup failure looks exactly like
+        # "found no duplicates" from the outside -- that ambiguity is what
+        # made v0.2.2's silent no-op so hard to notice.
+        log.warning(
+            "%d/%d library lookups failed this run; those tracks will be downloaded "
+            "rather than matched",
+            failures,
+            len(entries),
+        )
+    return resolved
+
+
+def _sync_membership(slug: str, entries: list, external: dict[str, int] | None = None) -> int:
     """Rebuild a playlist's membership from the live source playlist order.
 
     Membership is derived from the source playlist, not from what happened
@@ -100,6 +185,7 @@ def _sync_membership(slug: str, entries: list) -> int:
     Entries crate can't resolve to anything are dropped from the playlist
     but leave the pool untouched.
     """
+    external = external or {}
     with db.get_conn() as conn:
         items = []
         for entry in entries:
@@ -107,6 +193,8 @@ def _sync_membership(slug: str, entries: list) -> int:
                 continue
             if db.get_pool_track(conn, entry.video_id) is not None:
                 items.append({"source": "pool", "video_id": entry.video_id})
+            elif entry.video_id in external:
+                items.append({"source": "external", "external_id": external[entry.video_id]})
         db.replace_playlist_items(conn, slug, items)
     return len(items)
 
@@ -201,7 +289,14 @@ def pull_playlist(
                     f"{existing_count} -- refusing to empty it on a possibly transient failure"
                 )
 
+            # Ask the user's own library first. Anything it already has is
+            # marked in the download archive so yt-dlp skips it entirely --
+            # the playlist then points at their copy instead.
+            external = _resolve_from_library(entries)
+
             with pool_lock():
+                for video_id in external:
+                    add_to_archive(video_id)
                 batch = download_new_tracks(url, on_progress=on_progress)
                 for track in batch.tracks:
                     apply_basic_tags(track)
@@ -210,7 +305,7 @@ def pull_playlist(
                 replaygain.apply_replaygain([t.path for t in batch.tracks])
                 _record_pool_tracks(batch.tracks)
 
-            _sync_membership(slug, entries)
+            _sync_membership(slug, entries, external)
             if settings.prune_removed:
                 _gc_orphan_pool_tracks()
 

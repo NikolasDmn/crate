@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass
 from pathlib import Path
 
 import httpx
@@ -35,6 +36,173 @@ def translate_path(raw: str) -> Path:
     if settings.jellyfin_path_from and raw.startswith(settings.jellyfin_path_from):
         raw = settings.jellyfin_path_to + raw[len(settings.jellyfin_path_from):]
     return Path(raw)
+
+
+class LookupFailed(Exception):
+    """A candidate lookup could not be completed.
+
+    Deliberately distinct from "no candidates". Conflating the two is how
+    v0.2.2 silently disabled itself: every lookup was failing, which read
+    identically to "found no duplicates". Callers must treat this as
+    "unknown" and never as "confirmed absent".
+    """
+
+
+@dataclass
+class Candidate:
+    """One audio item from an allowlisted external library.
+
+    Construction is only possible from an allowlisted-library query, so a
+    Candidate is by definition not one of crate's own files.
+    """
+
+    item_id: str
+    server_path: str
+    title: str
+    artist: str | None
+    duration_ms: int | None
+    container: str | None
+
+
+def _parse_candidate(item: dict) -> Candidate | None:
+    path = item.get("Path")
+    if not path or not item.get("Id"):
+        return None
+    artists = [a.get("Name") for a in item.get("ArtistItems", []) if a.get("Name")]
+    ticks = item.get("RunTimeTicks")
+    sources = item.get("MediaSources") or []
+    return Candidate(
+        item_id=item["Id"],
+        server_path=path,
+        title=item.get("Name") or "",
+        # Full credit list, not just the first: the manual side commonly
+        # lists several artists where crate's own tag has one.
+        artist=", ".join(artists) if artists else item.get("AlbumArtist"),
+        duration_ms=int(ticks // 10_000) if ticks else None,
+        container=(sources[0].get("Container") if sources else None),
+    )
+
+
+def search_external(title: str, limit: int = 25) -> list[Candidate]:
+    """Find audio items matching `title` in the user's OWN libraries.
+
+    Scoped server-side to EXTERNAL_LIBRARY_IDS. crate's own library is
+    never queried, so a self-match is not filtered out after the fact --
+    it cannot occur. That is the whole point: v0.2 tried to recognise its
+    own files from the paths in a global search result and got it wrong
+    twice, in opposite directions.
+
+    Raises LookupFailed on any transport or decode problem. An empty list
+    means "searched successfully, found nothing"; it never means "couldn't
+    ask".
+    """
+    library_ids = settings.external_library_id_list
+    if not is_configured() or not library_ids:
+        raise LookupFailed("no external libraries configured")
+
+    base = settings.jellyfin_url.rstrip("/")
+    url = f"{base}/Items"
+    headers = {"X-Emby-Token": settings.jellyfin_api_key}
+
+    results: list[Candidate] = []
+    for library_id in library_ids:
+        params = {
+            "userId": settings.jellyfin_user_id,
+            "ParentId": library_id,
+            "IncludeItemTypes": "Audio",
+            "Recursive": "true",
+            "searchTerm": title,
+            "Fields": "Path,ArtistItems,MediaSources,RunTimeTicks",
+            "Limit": limit,
+        }
+        try:
+            with httpx.Client(timeout=15.0) as client:
+                resp = client.get(url, headers=headers, params=params)
+            resp.raise_for_status()
+            items = resp.json().get("Items", [])
+        except httpx.HTTPError as exc:
+            raise LookupFailed(f"Jellyfin lookup failed: {exc}") from exc
+        except ValueError as exc:  # malformed JSON
+            raise LookupFailed(f"Jellyfin returned unparseable JSON: {exc}") from exc
+
+        for item in items:
+            cand = _parse_candidate(item)
+            if cand is not None:
+                results.append(cand)
+    return results
+
+
+def get_item(item_id: str) -> dict | None:
+    """Fetch one item by id. None means the server answered and does not
+    have it; LookupFailed means we couldn't ask."""
+    if not is_configured():
+        raise LookupFailed("Jellyfin not configured")
+    base = settings.jellyfin_url.rstrip("/")
+    try:
+        with httpx.Client(timeout=15.0) as client:
+            resp = client.get(
+                f"{base}/Users/{settings.jellyfin_user_id}/Items/{item_id}",
+                headers={"X-Emby-Token": settings.jellyfin_api_key},
+            )
+        if resp.status_code == 404:
+            return None
+        resp.raise_for_status()
+        return resp.json()
+    except httpx.HTTPError as exc:
+        raise LookupFailed(f"Jellyfin item fetch failed: {exc}") from exc
+    except ValueError as exc:
+        raise LookupFailed(f"Jellyfin returned unparseable JSON: {exc}") from exc
+
+
+def playlist_item_ids(playlist_item_id: str) -> list[str]:
+    """Ids of the tracks Jellyfin currently resolves for a playlist. Used to
+    prove an m3u rewrite actually took effect before anything is deleted."""
+    if not is_configured():
+        raise LookupFailed("Jellyfin not configured")
+    base = settings.jellyfin_url.rstrip("/")
+    try:
+        with httpx.Client(timeout=20.0) as client:
+            resp = client.get(
+                f"{base}/Playlists/{playlist_item_id}/Items",
+                headers={"X-Emby-Token": settings.jellyfin_api_key},
+                params={"userId": settings.jellyfin_user_id, "Limit": 2000},
+            )
+        resp.raise_for_status()
+        return [i["Id"] for i in resp.json().get("Items", []) if i.get("Id")]
+    except httpx.HTTPError as exc:
+        raise LookupFailed(f"Jellyfin playlist fetch failed: {exc}") from exc
+    except ValueError as exc:
+        raise LookupFailed(f"Jellyfin returned unparseable JSON: {exc}") from exc
+
+
+def find_playlist_by_path(m3u_server_path: str) -> str | None:
+    """The Jellyfin playlist item whose Path is this m3u, if it has indexed
+    it yet."""
+    if not is_configured():
+        raise LookupFailed("Jellyfin not configured")
+    base = settings.jellyfin_url.rstrip("/")
+    try:
+        with httpx.Client(timeout=20.0) as client:
+            resp = client.get(
+                f"{base}/Items",
+                headers={"X-Emby-Token": settings.jellyfin_api_key},
+                params={
+                    "userId": settings.jellyfin_user_id,
+                    "IncludeItemTypes": "Playlist",
+                    "Recursive": "true",
+                    "Fields": "Path",
+                    "Limit": 500,
+                },
+            )
+        resp.raise_for_status()
+        for item in resp.json().get("Items", []):
+            if item.get("Path") == m3u_server_path:
+                return item["Id"]
+        return None
+    except httpx.HTTPError as exc:
+        raise LookupFailed(f"Jellyfin playlist lookup failed: {exc}") from exc
+    except ValueError as exc:
+        raise LookupFailed(f"Jellyfin returned unparseable JSON: {exc}") from exc
 
 
 def trigger_scan() -> None:
