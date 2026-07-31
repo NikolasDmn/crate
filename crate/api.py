@@ -12,7 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 
-from . import __version__, core, db, events, jellyfin, jobs, migration, scheduler, views
+from . import __version__, core, db, events, jellyfin, jobs, migration, reconcile, scheduler, views
 from .config import settings
 
 logging.basicConfig(level=settings.log_level)
@@ -63,6 +63,11 @@ class SyncToggle(BaseModel):
 
 class IntervalUpdate(BaseModel):
     hours: float | None = None
+
+
+class ReconcileApply(BaseModel):
+    plan_token: str
+    video_ids: list[str]
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -175,6 +180,22 @@ def check_now(slug: str, background_tasks: BackgroundTasks):
         job_id = db.create_job(conn, slug=slug)
     background_tasks.add_task(jobs.run_check_job, job_id, slug)
     return {"id": job_id}
+
+
+@app.get("/reconcile/preview")
+def reconcile_preview():
+    """What could be reclaimed. Mutates nothing the user can see."""
+    return reconcile.preview()
+
+
+@app.post("/reconcile/apply")
+def reconcile_apply(payload: ReconcileApply):
+    """Apply selected proposals. Deliberately reachable only from an
+    explicit user action -- never the scheduler, never a sync."""
+    try:
+        return reconcile.apply(payload.plan_token, payload.video_ids)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc))
 
 
 @app.post("/jellyfin/scan")

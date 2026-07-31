@@ -161,6 +161,71 @@ def rescan(playlist_name: str = typer.Argument(None)) -> None:
     typer.echo("Rescan complete.")
 
 
+@app.command()
+def reconcile(
+    apply: bool = typer.Option(False, "--apply", help="Actually reclaim (asks for confirmation)"),
+) -> None:
+    """Report pool files your own library already covers, and optionally
+    reclaim them.
+
+    Without --apply this only reports. With it, you are shown exactly what
+    will happen and must type 'yes'. Deleting is never automatic: this is
+    the operation that wiped a playlist in v0.2.
+    """
+    from . import reconcile as rec
+
+    plan = rec.preview()
+    proposals = plan["proposals"]
+    if not proposals:
+        typer.echo("Nothing in the pool is duplicated in your own library.")
+        if plan["lookup_failures"]:
+            typer.secho(
+                f"({plan['lookup_failures']} lookup(s) failed -- results are incomplete)",
+                fg=typer.colors.YELLOW,
+            )
+        return
+
+    for p in proposals:
+        mark = "reclaim" if p["ready"] else "hold   "
+        colour = typer.colors.GREEN if p["ready"] else typer.colors.YELLOW
+        typer.secho(f"[{mark}] {p['title']} -- {p['artist'] or 'unknown artist'}", fg=colour)
+        typer.echo(f"           pool: {p['pool_path']}")
+        typer.echo(f"           yours: {p['server_path']}")
+        typer.echo(f"           playlists: {', '.join(p['playlists']) or '(none)'}")
+        if p["blocked_reason"]:
+            typer.echo(f"           held: {p['blocked_reason']}")
+
+    mb = plan["bytes_reclaimable"] / (1024 * 1024)
+    typer.echo(
+        f"\n{plan['ready_count']} ready, {plan['blocked_count']} held, "
+        f"{mb:.1f} MiB reclaimable (cap {plan['max_per_apply']} per run)"
+    )
+    if plan["lookup_failures"]:
+        typer.secho(
+            f"{plan['lookup_failures']} lookup(s) failed -- this report is incomplete",
+            fg=typer.colors.YELLOW,
+        )
+
+    if not apply:
+        typer.echo("\nReport only. Re-run with --apply to reclaim.")
+        return
+
+    ready = [p["video_id"] for p in proposals if p["ready"]][: plan["max_per_apply"]]
+    if not ready:
+        typer.echo("\nNothing is ready to reclaim yet.")
+        return
+
+    typer.secho(f"\nThis DELETES {len(ready)} pool file(s). There is no undo.", fg=typer.colors.RED)
+    if typer.prompt("Type 'yes' to proceed", default="no") != "yes":
+        typer.echo("Aborted.")
+        return
+
+    result = rec.apply(plan["plan_token"], ready)
+    typer.secho(f"Reclaimed {len(result['applied'])} file(s).", fg=typer.colors.GREEN)
+    for f in result["failed"]:
+        typer.secho(f"  failed {f['video_id']}: {f['error']}", fg=typer.colors.RED)
+
+
 @app.command("migrate")
 def migrate_cmd(
     dry_run: bool = typer.Option(False, "--dry-run", help="Report what would happen, change nothing"),

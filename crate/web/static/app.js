@@ -389,3 +389,164 @@ function applyShelfView() {
 shelfSearch?.addEventListener("input", applyShelfView);
 shelfSort?.addEventListener("change", applyShelfView);
 applyShelfView();
+
+// --- reconcile: reclaim pool files the user's own library already has ---
+//
+// Preview and apply are separate calls, and apply carries the plan_token it
+// was shown. If the library shifts in between, the server refuses rather
+// than deleting something the user never saw.
+
+const recModal = document.getElementById("reconcile-modal");
+const recBody = document.getElementById("reconcile-body");
+const recSummary = document.getElementById("reconcile-summary");
+const recApplyBtn = document.getElementById("reconcile-apply");
+let recPlan = null;
+
+function fmtMiB(bytes) {
+  return `${(bytes / 1048576).toFixed(1)} MiB`;
+}
+
+function renderReconcile(plan) {
+  recPlan = plan;
+  recBody.innerHTML = "";
+
+  if (plan.lookup_failures) {
+    const warn = document.createElement("p");
+    warn.className = "rec-warn";
+    warn.textContent =
+      `${plan.lookup_failures} library lookup(s) failed — this list is incomplete. ` +
+      `Nothing is hidden on purpose, but crate could not check everything.`;
+    recBody.appendChild(warn);
+  }
+
+  if (!plan.proposals.length) {
+    const p = document.createElement("p");
+    p.className = "deck-message";
+    p.textContent = "Nothing in the pool is duplicated in your own library.";
+    recBody.appendChild(p);
+    recSummary.textContent = "";
+    recApplyBtn.disabled = true;
+    return;
+  }
+
+  plan.proposals.forEach((prop) => {
+    const row = document.createElement("div");
+    row.className = `rec-item${prop.ready ? "" : " held"}`;
+
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.className = "rec-check";
+    cb.dataset.videoId = prop.video_id;
+    cb.disabled = !prop.ready;
+    cb.checked = false;
+    cb.addEventListener("change", updateReconcileSelection);
+
+    const main = document.createElement("div");
+    main.className = "rec-main";
+    const title = document.createElement("div");
+    title.className = "rec-title";
+    title.textContent = `${prop.title} — ${prop.artist || "unknown artist"}`;
+    main.appendChild(title);
+
+    const drop = document.createElement("div");
+    drop.className = "rec-line drop";
+    drop.innerHTML = `<span class="tag">delete</span> ${prop.pool_path}`;
+    main.appendChild(drop);
+
+    const keep = document.createElement("div");
+    keep.className = "rec-line";
+    keep.innerHTML = `<span class="tag">use</span> ${prop.server_path}`;
+    main.appendChild(keep);
+
+    const where = document.createElement("div");
+    where.className = "rec-line";
+    where.textContent = `in: ${prop.playlists.join(", ") || "(no playlist)"} · ${fmtMiB(prop.bytes_reclaimed)}`;
+    main.appendChild(where);
+
+    if (prop.blocked_reason) {
+      const held = document.createElement("div");
+      held.className = "rec-held";
+      held.textContent = prop.blocked_reason;
+      main.appendChild(held);
+    }
+
+    row.appendChild(cb);
+    row.appendChild(main);
+    recBody.appendChild(row);
+  });
+
+  updateReconcileSelection();
+}
+
+function selectedReconcileIds() {
+  return [...recBody.querySelectorAll(".rec-check:checked")].map((c) => c.dataset.videoId);
+}
+
+function updateReconcileSelection() {
+  const chosen = selectedReconcileIds();
+  const cap = recPlan?.max_per_apply ?? 0;
+  const over = chosen.length > cap;
+  recApplyBtn.disabled = chosen.length === 0 || over;
+  const bytes = (recPlan?.proposals || [])
+    .filter((p) => chosen.includes(p.video_id))
+    .reduce((n, p) => n + p.bytes_reclaimed, 0);
+  recSummary.textContent = over
+    ? `${chosen.length} selected — cap is ${cap} per run`
+    : `${recPlan?.ready_count ?? 0} ready · ${chosen.length} selected · ${fmtMiB(bytes)}`;
+}
+
+async function openReconcile() {
+  recModal.hidden = false;
+  recBody.innerHTML = '<p class="deck-message">scanning your library…</p>';
+  recSummary.textContent = "";
+  recApplyBtn.disabled = true;
+  try {
+    const resp = await fetch("/reconcile/preview");
+    if (!resp.ok) throw new Error(`preview failed (${resp.status})`);
+    renderReconcile(await resp.json());
+  } catch (err) {
+    recBody.innerHTML = `<p class="deck-message error">${err.message}</p>`;
+  }
+}
+
+document.getElementById("reconcile-open")?.addEventListener("click", openReconcile);
+document.getElementById("reconcile-close")?.addEventListener("click", () => {
+  recModal.hidden = true;
+});
+recModal?.addEventListener("click", (e) => {
+  if (e.target === recModal) recModal.hidden = true;
+});
+
+recApplyBtn?.addEventListener("click", async () => {
+  const ids = selectedReconcileIds();
+  if (!ids.length) return;
+  if (!confirm(`Delete ${ids.length} pool file(s)? This cannot be undone.`)) return;
+
+  recApplyBtn.disabled = true;
+  recSummary.textContent = "verifying against Jellyfin…";
+  try {
+    const resp = await fetch("/reconcile/apply", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ plan_token: recPlan.plan_token, video_ids: ids }),
+    });
+    const body = await resp.json();
+    if (!resp.ok) throw new Error(body.detail || `apply failed (${resp.status})`);
+    const failed = body.failed || [];
+    recSummary.textContent = `reclaimed ${body.applied.length}${failed.length ? `, ${failed.length} failed` : ""}`;
+    if (failed.length) {
+      const warn = document.createElement("p");
+      warn.className = "rec-warn";
+      warn.textContent = failed.map((f) => `${f.video_id}: ${f.error}`).join(" · ");
+      recBody.prepend(warn);
+    }
+    setTimeout(() => location.reload(), 1400);
+  } catch (err) {
+    recSummary.textContent = "";
+    const warn = document.createElement("p");
+    warn.className = "rec-warn";
+    warn.textContent = err.message;
+    recBody.prepend(warn);
+    recApplyBtn.disabled = false;
+  }
+});
