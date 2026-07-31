@@ -4,6 +4,77 @@ All notable changes to this project are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). This project uses
 [semantic versioning](https://semver.org/).
 
+## [0.3.0] - 2026-07-31
+
+Rearchitected around a shared pool. **Upgrading migrates your storage
+automatically on first start** — read the note at the end before deploying.
+
+### Changed
+
+- **All audio now lives in one flat `MUSIC_ROOT/pool/`**, stored once per
+  source video, with playlists expressed as `.m3u` files over it. A song
+  used by several playlists is downloaded and stored exactly once. One
+  global yt-dlp archive replaces the per-playlist ones, so cross-playlist
+  duplicates stop being something to detect and become impossible to
+  create.
+- Pool files no longer carry a per-playlist `album` tag. A pooled file can
+  belong to many playlists, so a playlist-derived album would flip-flop on
+  every sync as each playlist restamped it. `albumartist` still walls the
+  pool off from your own library; browse playlists under Jellyfin's
+  Playlists tab.
+- Deleting a playlist no longer removes a folder wholesale (which would
+  have destroyed files other playlists reference). `--purge` now collects
+  only pool files nothing points at.
+- Jellyfin only. The Navidrome backend and the media-server abstraction
+  are gone, so there is one path-translation surface to get right instead
+  of two.
+
+### Added
+
+- Optional matching against your own music library before downloading: if
+  you already own a track, the playlist points at your copy and nothing is
+  downloaded. Requires `EXTERNAL_LIBRARY_IDS`. Strictly additive — it can
+  only avoid a download.
+- `crate reconcile` and a reconcile button in the web UI, to reclaim pool
+  files your own library already covers. Never automatic, capped, two-phase,
+  and it proves the replacement works via Jellyfin before deleting anything.
+- Ownership markers (`CRATE_MANAGED`, `CRATE_VIDEO_ID`) written into every
+  pool file, so crate can prove a file is its own even if the database is
+  lost.
+- A test suite (60 tests) covering the paths that previously lost data, run
+  in CI.
+
+### Fixed
+
+- **Removed the 0.2 duplicate-detection logic entirely.** It decided two
+  songs were the same from an exact title+artist string match — no
+  duration, no ownership check — and then deleted a file. That caused both
+  0.2.1 (deleted an entire playlist) and 0.2.2 (silently disabled itself).
+  Three further holes were still live: the quality gate could be bypassed
+  by two candidates, `AUDIO_QUALITY="0"` made every candidate look better,
+  and a 320k VBR MP3 reports 321-330 kbps, i.e. better than itself.
+- Matching now requires title, artist *and* duration to agree; a missing
+  duration is a refusal. Candidate lookups are scoped server-side to your
+  libraries, so crate cannot match its own files at all.
+- A failed lookup raises instead of returning "nothing found", so
+  "couldn't ask" is never read as "no duplicate".
+- `record_pool_track` used `INSERT OR REPLACE`, which deletes before
+  inserting and tripped the new `ON DELETE RESTRICT` foreign key whenever a
+  playlist referenced the track.
+
+### Upgrade note
+
+The first 0.3.0 start copies every file into the pool (verifying by
+sha256), rebuilds the database, rewrites the playlists, then removes the
+old folders. It is idempotent and resumable, writes a rollback ledger to
+`.crate/migration-<timestamp>/`, and refuses to sync if it fails rather
+than presenting an empty library.
+
+**Every file's path changes, so Jellyfin re-indexes them as new items:
+play counts, favourites and date-added reset for every track crate
+manages.** This is unavoidable with a flat pool. Your own library is
+untouched.
+
 ## [0.2.2] - 2026-07-24
 
 ### Fixed

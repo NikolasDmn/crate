@@ -17,7 +17,7 @@ $ crate pull "https://youtube.com/playlist?list=..."
 ## Who this is for
 
 **People moving to self-hosted music who are stuck on the migration step.**
-Standing up Jellyfin/Navidrome/whatever is the easy part. What actually
+Standing up Jellyfin or Navidrome is the easy part. What actually
 stalls people is getting years of playlists into it without manually
 re-downloading and re-tagging every track by hand. Crate is that migration
 path: point it at a playlist, it becomes a real library entry.
@@ -39,9 +39,10 @@ YouTube-playlist workflow specifically.
 | | |
 |---|---|
 | **Input** | Any YouTube playlist (or single video) URL |
-| **Output** | Tagged, cover-arted, loudness-normalized MP3s + an `.m3u`, ready for Jellyfin |
+| **Output** | Tagged, loudness-normalized MP3s in one shared pool, with `.m3u` playlists over it |
+| **Duplicates** | Impossible within crate by construction; optional matching against your own library |
 | **Interfaces** | Web UI, CLI, and a JSON/SSE API, all three onto one shared core |
-| **Staying in sync** | Optional per-playlist scheduled re-checks, add-only by default |
+| **Staying in sync** | Optional per-playlist scheduled re-checks. No sync ever deletes anything |
 | **Deployment** | One Docker container, prebuilt image on GHCR |
 
 ---
@@ -57,9 +58,10 @@ YouTube-playlist workflow specifically.
 - [Web UI](#web-ui)
 - [CLI reference](#cli-reference)
 - [HTTP API reference](#http-api-reference)
-- [Media server integration](#media-server-integration)
+- [Jellyfin integration](#jellyfin-integration)
 - [Duplicate detection](#duplicate-detection)
 - [Data model / on-disk layout](#data-model--on-disk-layout)
+- [Upgrading from 0.2.x](#upgrading-from-02x)
 - [Running from source](#running-from-source)
 - [Building the image yourself](#building-the-image-yourself)
 - [Design notes / FAQ](#design-notes--faq)
@@ -71,27 +73,23 @@ YouTube-playlist workflow specifically.
 
 1. You give crate a YouTube playlist URL (via the web UI, the CLI, or the
    API).
-2. If a media server backend is configured (Jellyfin or Navidrome), each
-   track is first checked against that library — see [Duplicate
-   detection](#duplicate-detection) — and skipped (no download) if it's
-   already there. Everything else downloads
-   as an MP3 (`yt-dlp`) and gets tagged (`mutagen`). It stamps a
-   fake-but-consistent album/albumartist across the whole folder so
-   Jellyfin treats the playlist as one cohesive album instead of scattering
-   tracks across whatever real album metadata each video happens to claim,
-   extracts embedded cover art to `cover.jpg`/`.png`, and loudness-normalizes
-   the folder (`rsgain`).
-3. It writes an `.m3u` for the playlist — including, for any skipped
-   duplicate, the existing file's real path rather than a local one — and
-   (optionally) pokes your media server to rescan.
+2. For each track, crate asks three questions in order. Is it already in
+   the pool? Then reuse it, no download. Do *you* already own it in your
+   own music library? Then point the playlist at your copy, no download.
+   Otherwise download it as an MP3 (`yt-dlp`), tag it (`mutagen`),
+   loudness-normalize it (`rsgain`), and add it to the pool.
+3. The playlist itself is written as an `.m3u` over the pool, and your
+   media server is nudged to rescan.
 4. If you mark the playlist "synced," a background scheduler periodically
-   re-checks the source YouTube playlist and pulls down anything new. Every
-   sync also re-runs [duplicate detection](#duplicate-detection) against
-   already-downloaded tracks, so a song you later add to your library
-   yourself still gets deduplicated after the fact. Already-downloaded tracks are
-   never re-fetched (`yt-dlp`'s download archive), and by default nothing
-   is ever deleted for other reasons even if it disappears
-   upstream (see [`PRUNE_REMOVED`](#configuration-reference)).
+   re-checks the source and pulls anything new. Nothing is ever deleted by
+   a sync.
+
+The pool is the important part. Every track crate downloads lives in one
+flat folder, exactly once, no matter how many playlists use it. Playlists
+are just `.m3u` files over that pool. So "the same song is in three of my
+playlists" stops being a duplicate problem to detect and clean up, and
+becomes impossible to create: a single global download archive means a
+video already in the pool is never fetched again.
 
 Everything above runs through one shared core (`crate/core.py`). The web UI,
 the CLI, and the API are three different front doors onto that same logic,
@@ -105,7 +103,7 @@ not three separate implementations.
                      │  (orchestr- │──▶ yt-dlp (download + archive)
                      │  ation)     │──▶ tagging.py (mutagen + cover art)
                      └──────┬──────┘──▶ rsgain (loudness normalization)
-                            │        ──▶ mediaserver.py (dedupe + scan trigger)
+                            │        ──▶ jellyfin.py (library search + scan)
                  ┌──────────┼──────────┐
                  ▼          ▼          ▼
              CLI (cli.py) API (api.py) scheduler.py
@@ -114,7 +112,7 @@ not three separate implementations.
                        jobs.py ◀── shared job runner ──▶ events.py (SSE)
                             │
                             ▼
-                        db.py (SQLite: playlists, jobs, runs, tracks, meta)
+         db.py (pool_tracks, external_tracks, playlist_items, ...)
 ```
 
 A few implementation details worth knowing if you're reading the code:
@@ -137,12 +135,19 @@ just sitting there. Reloading mid-download doesn't lose the progress bar
 either: the server stamps in-flight job state onto the page on render, and
 the client repaints immediately, before the SSE connection even opens.
 
-The "album" Jellyfin sees is fake on purpose. Jellyfin wants to match music
-to a canonical album and artist, and a YouTube playlist usually isn't one.
-Rather than fight that matching, crate stamps every track in a playlist's
-folder with the same album (the playlist title) and the same albumartist
-(`crate` by default, configurable), so Jellyfin has no choice but to group
-the whole folder as one release.
+Pool files are stamped with a shared `albumartist` (`crate` by default), so
+the pool stays visually walled off from your own library in Jellyfin's
+Artists and Albums views. They deliberately do **not** get a per-playlist
+`album` tag: a pooled file can belong to many playlists, so a
+playlist-derived album would be rewritten by each playlist in turn and
+flip-flop on every sync. Playlists are expressed as `.m3u` files, and you
+browse them under Jellyfin's Playlists tab.
+
+Pool files also carry two private `TXXX` frames, `CRATE_MANAGED` and
+`CRATE_VIDEO_ID`. Jellyfin ignores `TXXX` entirely, so this is a channel
+only crate reads. It is how crate proves a file is its own before ever
+considering deleting it, and it survives the database being lost or
+rebuilt.
 
 ## Quick start (Docker)
 
@@ -186,18 +191,14 @@ point):
 DATA_PATH=/mnt/whatever/docker
 TZ=Europe/Athens
 
-# Pick ONE of Jellyfin or Navidrome -- crate refuses to start if both are
-# configured. Leave the other section's vars blank/unset.
-
 JELLYFIN_URL=https://jellyfin.example.com
 JELLYFIN_API_KEY=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 JELLYFIN_USER_ID=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+# crate's own library, for scoping rescans
 JELLYFIN_LIBRARY_ID=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
-
-# NAVIDROME_URL=https://navidrome.example.com
-# NAVIDROME_USERNAME=you
-# NAVIDROME_PASSWORD=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
-# NAVIDROME_MUSIC_ROOT=/data/music-misc
+# YOUR library, the one crate may defer to but never modifies.
+# Leave blank to disable library matching entirely.
+EXTERNAL_LIBRARY_IDS=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 
 SYNC_INTERVAL_HOURS=12
 AUDIO_QUALITY=320k
@@ -205,6 +206,7 @@ RSGAIN_MODE=track
 MUSICBRAINZ_LOOKUP=true
 PRUNE_REMOVED=false
 DEDUPE_ENABLED=true
+MATCH_DURATION_TOLERANCE_MS=3000
 ```
 
 Then:
@@ -225,33 +227,29 @@ GitHub password won't work.
 ## Configuration reference
 
 Every setting is an environment variable, backed by `crate/config.py`
-(`pydantic-settings`). Nothing is required to boot; media server
-integration is just silently skipped if neither Jellyfin nor Navidrome is
-configured. **crate supports one media server backend at a time** — if
-both Jellyfin's and Navidrome's env vars are set together, crate refuses
-to start (see [Duplicate detection](#duplicate-detection)).
+(`pydantic-settings`). Nothing is required to boot; Jellyfin integration is
+silently skipped if unconfigured.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `MUSIC_ROOT` | `/data/music-misc` | Root directory. Playlists live at `MUSIC_ROOT/<slug>`; app state (SQLite DB, yt-dlp download archives) lives under `MUSIC_ROOT/.crate/`. |
+| `MUSIC_ROOT` | `/data/music-misc` | Root directory. Audio lives in `MUSIC_ROOT/pool/`, playlists in `MUSIC_ROOT/playlists/`, app state under `MUSIC_ROOT/.crate/`. |
 | `JELLYFIN_URL` | `""` | Base URL of your Jellyfin server. Leave unset to disable Jellyfin integration entirely. |
 | `JELLYFIN_API_KEY` | `""` | Jellyfin API key (Dashboard → API Keys). |
-| `JELLYFIN_USER_ID` | `""` | A Jellyfin user id. Required (alongside `JELLYFIN_URL`/`JELLYFIN_API_KEY`) for [duplicate detection](#duplicate-detection) — the library search endpoint is scoped to a user. Scanning works without it; dedupe does not. |
-| `JELLYFIN_LIBRARY_ID` | `""` | Library (or item) id to scope rescans to. If unset, a full library refresh is triggered instead: slower, but works with zero extra setup. |
-| `JELLYFIN_PATH_FROM` / `JELLYFIN_PATH_TO` | `""` | Remote-path-mapping pair (same idea as Sonarr/Radarr) for setups where Jellyfin mounts the same storage at a different in-container path than crate's own `MUSIC_ROOT`. See [Duplicate detection](#duplicate-detection). Leave both blank if the paths already match. |
-| `NAVIDROME_URL` | `""` | Base URL of your Navidrome server. Leave unset to disable Navidrome integration entirely. Mutually exclusive with the `JELLYFIN_*` vars above. |
-| `NAVIDROME_USERNAME` / `NAVIDROME_PASSWORD` | `""` | Credentials used for Subsonic token auth against Navidrome. |
-| `NAVIDROME_MUSIC_ROOT` | `""` | Absolute path, from crate's own filesystem view, matching Navidrome's configured music root. Required for [duplicate detection](#duplicate-detection) — Navidrome's search API reports song paths relative to that root, not absolute. Scanning works without it; dedupe does not. |
-| `SYNC_INTERVAL_HOURS` | `12.0` | Default interval between sync checks for playlists marked "synced." Override per playlist with `crate sync interval` / `POST /playlists/{slug}/interval`. |
-| `SCHEDULER_POLL_MINUTES` | `15.0` | How often the in-process scheduler wakes up to check which synced playlists are due. This is polling granularity, not the sync interval itself. |
+| `JELLYFIN_USER_ID` | `""` | A Jellyfin user id. Required for library matching (the search endpoint is user-scoped). Scanning works without it. |
+| `JELLYFIN_LIBRARY_ID` | `""` | Library id to scope rescans to. Unset triggers a full refresh: slower, zero setup. |
+| `EXTERNAL_LIBRARY_IDS` | `""` | Comma-separated ids of the libraries holding **your own** music. Every candidate lookup is scoped to these server-side, which is what makes it impossible for crate to match its own files. Blank disables library matching entirely. |
+| `MATCH_DURATION_TOLERANCE_MS` | `3000` | How far two durations may differ and still count as the same recording. `reconcile` uses a tighter 2s bound internally. |
+| `DEDUPE_ENABLED` | `true` | Whether to check your library before downloading. Purely additive — it can only avoid a download. Does not govern `reconcile`. |
+| `JELLYFIN_PATH_FROM` / `JELLYFIN_PATH_TO` | `""` | Remote-path-mapping pair. **Diagnostics only** as of 0.3.0: both 0.2.x data-loss bugs were prefix-math failures here, so nothing safety-critical depends on it any more. |
+| `SYNC_INTERVAL_HOURS` | `12.0` | Default interval between sync checks for playlists marked "synced." Override per playlist with `crate sync interval`. |
+| `SCHEDULER_POLL_MINUTES` | `15.0` | How often the scheduler wakes to check which playlists are due. Polling granularity, not the interval itself. |
 | `AUDIO_QUALITY` | `320k` | Passed straight to yt-dlp's `--audio-quality`. |
-| `RSGAIN_MODE` | `track` | `track` or `album`: whether loudness normalization treats each file independently or normalizes the whole playlist folder to one consistent level. |
-| `PLAYLIST_ALBUMARTIST` | `crate` | The fake albumartist stamped onto every track (see [How it works](#how-it-works)). |
-| `MUSICBRAINZ_LOOKUP` | `true` | Best-effort MusicBrainz metadata enrichment per track. Rate-limited, never blocks a download on failure. |
-| `MUSICBRAINZ_CONTACT` | `crate-app (no-contact-configured)` | Sent as the MusicBrainz API contact/user-agent string; MusicBrainz asks for this on any automated client. |
+| `RSGAIN_MODE` | `track` | `track` or `album` loudness normalization. |
+| `PLAYLIST_ALBUMARTIST` | `crate` | Albumartist stamped on every pool file, walling the pool off from your own library in Jellyfin's views. |
+| `MUSICBRAINZ_LOOKUP` | `true` | Best-effort metadata enrichment. Rate-limited, never blocks a download. |
+| `MUSICBRAINZ_CONTACT` | `crate-app (no-contact-configured)` | Contact string MusicBrainz asks automated clients for. |
 | `MUSICBRAINZ_TIMEOUT_SECONDS` | `5.0` | Per-lookup timeout. |
-| `PRUNE_REMOVED` | `false` | If `true`, a track that disappears from the source YouTube playlist is deleted locally on the next sync. Off by default: crate only ever adds, never removes, unless you opt in. |
-| `DEDUPE_ENABLED` | `true` | See [Duplicate detection](#duplicate-detection). No-ops entirely if no dedupe-capable backend is configured (Jellyfin needs `JELLYFIN_USER_ID` too; Navidrome needs `NAVIDROME_MUSIC_ROOT` too); set to `false` to disable even when one is fully set up. |
+| `PRUNE_REMOVED` | `false` | If `true`, a pool file that no playlist references any more is deleted on the next sync. Turns on crate's own bookkeeping, not on any match. |
 | `LOG_LEVEL` | `INFO` | Standard Python logging level. |
 
 ## Web UI
@@ -274,7 +272,10 @@ directly.
   30 seconds without a reload, and refreshing mid-download picks the
   in-flight progress bar right back up.
 - Per-playlist controls: toggle sync on or off, force a check now, or
-  remove the playlist (files stay on disk unless you ask to purge them).
+  remove the playlist (pool files stay unless you ask to purge them).
+- A `reconcile` button opens a diff of pool files your own library already
+  has, showing exactly which file would be deleted and which of yours
+  would replace it, with per-row checkboxes and an Apply button.
 - Installable as a PWA (`manifest.json` plus a maskable icon), so "Add to
   Home Screen" gives it a real icon instead of a browser bookmark.
 
@@ -317,8 +318,17 @@ crate rescan [slug]
     downloading anything. Omit the slug to rescan every playlist.
 
 crate rm <slug> [--purge]
-    Stop tracking a playlist. Files, the .m3u, and the yt-dlp download
-    archive are kept unless --purge is given.
+    Stop tracking a playlist. --purge additionally deletes pool files
+    that no other playlist still uses; shared tracks always survive.
+
+crate reconcile [--apply]
+    Report pool files your own library already covers. Without --apply
+    this only reports. With it, you are shown exactly what will happen
+    and must type 'yes'. See Duplicate detection.
+
+crate migrate [--dry-run] [--rollback]
+    Inspect or recover the 0.2.x -> 0.3.0 storage migration. The
+    migration itself runs automatically at startup.
 
 crate --version
     Print the installed version and exit.
@@ -342,141 +352,159 @@ plain JSON API: everything the UI does, you can script.
 | `GET` | `/playlists/{slug}/cover` | Streams the playlist's extracted cover art (404 if none). |
 | `POST` | `/playlists/{slug}/sync` | Body `{"enabled": true}`. Toggle scheduler sync for this playlist. |
 | `POST` | `/playlists/{slug}/check` | Force a sync check now, in the background. Returns `{"id": "<job_id>"}`. |
-| `POST` | `/jellyfin/scan` | Manually trigger a scan on whichever media server backend is configured (name kept for backward compatibility; also works for Navidrome). |
+| `POST` | `/jellyfin/scan` | Manually trigger a Jellyfin library scan. |
 | `GET` | `/health` | Liveness check (includes the running version). Also used by the Docker `HEALTHCHECK`. |
 
-## Media server integration
+## Jellyfin integration
 
-Crate supports **one** media server backend at a time — Jellyfin or
-Navidrome, never both (crate refuses to start if both are configured; see
-`crate/mediaserver.py`). Whichever one is set up is used for both
-optional library scanning and [duplicate detection](#duplicate-detection).
-Crate never touches either server's own database or file organization —
-it only downloads/tags files into a plain folder-per-playlist layout under
-`MUSIC_ROOT`, which you point that server's music library at, and
-optionally calls its API to nudge a rescan after a pull finishes.
+Crate never touches Jellyfin's own database or file organization. It writes
+files into `MUSIC_ROOT`, which you point a Jellyfin music library at, and
+optionally calls its API to nudge a rescan after a pull.
 
-**Jellyfin**: set `JELLYFIN_URL` + `JELLYFIN_API_KEY` (and `JELLYFIN_USER_ID`
-for dedupe too). To find your `JELLYFIN_LIBRARY_ID`: open the library in
-Jellyfin's web UI and check the URL: `.../web/#/music?topParentId=<this is
-it>`. Leaving it unset just means crate asks Jellyfin for a full refresh
-instead of a scoped one; everything still works, it's just a bigger
-hammer.
+Set `JELLYFIN_URL` + `JELLYFIN_API_KEY` for scanning. Matching against your
+own library additionally needs `JELLYFIN_USER_ID` and `EXTERNAL_LIBRARY_IDS`.
 
-**Switching backends** (Jellyfin → Navidrome or back): just change the env
-vars and restart — no manual migration step. Crate remembers which backend
-was active last time it ran; if it notices a change on startup, it
-automatically re-syncs every known playlist right away (in the
-background), reconciling previously-downloaded tracks against the new
-backend instead of waiting for each playlist's normal sync schedule to
-come around. First-time setup and unsetting a backend entirely don't
-trigger this (there's nothing to reconcile yet in either case) — it only
-fires on an actual switch between two configured backends.
+To find a library id: open it in Jellyfin's web UI and read the URL —
+`.../web/#/music?topParentId=<this is it>`. `JELLYFIN_LIBRARY_ID` scopes
+rescans (leave unset for a full refresh, slower but zero setup);
+`EXTERNAL_LIBRARY_IDS` lists the libraries holding *your own* music.
 
-**Navidrome**: set `NAVIDROME_URL` + `NAVIDROME_USERNAME` +
-`NAVIDROME_PASSWORD` (and `NAVIDROME_MUSIC_ROOT` for dedupe too), using
-standard Subsonic API auth. Navidrome indexes new files fast enough on its
-own that the scan trigger is a nice-to-have nudge rather than something
-you're likely to notice missing.
+Playlists appear under Jellyfin's Playlists tab, because crate writes real
+`.m3u` files that Jellyfin indexes. An `.m3u` entry may point into a
+different library than the one it lives in, which is what lets a crate
+playlist include a track from your own collection without copying it.
 
 ## Duplicate detection
 
-If a dedupe-capable backend is configured (Jellyfin with `JELLYFIN_URL` +
-`JELLYFIN_API_KEY` + `JELLYFIN_USER_ID`, or Navidrome with `NAVIDROME_URL`
-+ `NAVIDROME_USERNAME` + `NAVIDROME_PASSWORD` + `NAVIDROME_MUSIC_ROOT`),
-crate avoids downloading songs that already exist somewhere in that
-library:
+Two different mechanisms, with very different risk profiles. Worth keeping
+them straight.
 
-1. **Before downloading**, each new track is checked by title + artist
-   (normalized: lowercased, punctuation/whitespace stripped, compared for
-   exact equality — not fuzzy). If a genuine match is found (see below),
-   the track is skipped entirely (no download) and the `.m3u` line for it
-   points straight at the existing file's real path instead.
-2. **On every sync** (scheduled or manual `crate sync check`), previously
-   *downloaded* tracks are re-checked too. This catches a song you
-   manually added to your library yourself, some time after crate had
-   already downloaded its own copy. On a genuine match, **crate deletes
-   its own local copy** and repoints the `.m3u` at the other file. This is
-   destructive by design (that's the point — one copy of the song, not
-   two); disable with `DEDUPE_ENABLED=false` if you'd rather crate never
-   delete anything on your behalf.
+### Within crate: structural, always on
 
-A search hit only ever counts as a **genuine** match once it clears a
-quality gate: it has to be lossless (FLAC/WAV/ALAC/APE/WV/AIFF), strictly
-higher bitrate than `AUDIO_QUALITY`, or corroborated by more than one
-independently-found copy. A single equal-or-lower-quality match isn't
-enough on its own — crate keeps its own copy rather than replace it with
-something worse, or act on one ambiguous signal. This quality requirement
-is also what protects against a self-match (crate finding its own
-freshly-downloaded, freshly-indexed file in the search results): a file
-can never be strictly higher bitrate than itself.
+A song is stored in the pool once, keyed by its source video, and gated by
+one global download archive. Two playlists containing the same video share
+the same file. There is no matching, no heuristic, and nothing to get
+wrong — it is a property of the layout.
 
-On top of that, crate applies path/inode checks wherever it actually can
-verify them — if it can see a real file at the reported path from its own
-filesystem and confirm (by device+inode, not path string) that it's the
-exact file it already has, or another crate-managed playlist's copy, that
-candidate is ruled out immediately regardless of the quality gate. This is
-a bonus layer, not a requirement: whether it fires depends on Jellyfin and
-crate resolving to the same usable path, which isn't guaranteed. Jellyfin
-may mount the same underlying storage at a completely different
-in-container path than crate's own `MUSIC_ROOT` (common when each app gets
-its own volume mount even for the same host directory) — in that case
-crate simply can't verify the path at all, so this layer sits out and the
-quality gate above is what decides. Set `JELLYFIN_PATH_FROM` /
-`JELLYFIN_PATH_TO` (see Configuration reference) to bridge that gap so
-verification can engage — without it, dedupe decisions still work off the
-quality gate alone, but a track that gets skipped or deduped this way
-won't show up in the generated `.m3u` either, since crate still can't
-resolve a working path for it to write there.
+### Against your own library: matching, and therefore fallible
 
-If a dedupe-matched track's external file later disappears from the
-backend's library (you removed or moved it), crate notices on the next
-sync, drops the stale record, and re-evaluates it from scratch — either
-re-downloading it for real, or finding it newly duplicated somewhere else.
+If `EXTERNAL_LIBRARY_IDS` is set, crate checks whether you already own a
+track before downloading it. On a match the playlist points at *your* file
+and nothing is downloaded.
 
-Set `DEDUPE_ENABLED=false` to turn all of the above off without touching
-your Jellyfin/Navidrome config. With no dedupe-capable backend configured
-(or a scan-only Jellyfin setup missing `JELLYFIN_USER_ID`, or a Navidrome
-setup missing `NAVIDROME_MUSIC_ROOT`), dedupe is inert regardless — crate
-behaves exactly as it did before this feature existed.
+A match requires **all** of: normalized title equal, artist overlapping,
+and duration within `MATCH_DURATION_TOLERANCE_MS`. Title alone is nowhere
+near enough — on a real 6,000-track library "So What" matches four
+unrelated songs. A missing duration on either side is a refusal, not a
+pass. Version markers like `(Live)` or `(Remix)` block a match outright.
+Artist comparison allows containment, so "Calvin Harris" matches "Calvin
+Harris & Dua Lipa".
+
+Two things make this safe rather than merely careful:
+
+**crate cannot match its own files.** Lookups are scoped server-side to
+`EXTERNAL_LIBRARY_IDS`, so crate's own library is never in the result set.
+It isn't filtered out afterwards by comparing paths — it is never returned.
+
+**A failed lookup is not "no duplicate".** If Jellyfin is unreachable or
+answers with nonsense, crate says so loudly and downloads the track. It
+never silently treats "couldn't ask" as "already have it".
+
+This path is strictly additive: the worst a wrong match can do is put the
+wrong track in a playlist, which you can fix. It never deletes.
+
+### Reclaiming what you already own: `reconcile`
+
+Separately, crate can find pool files your own library already covers, and
+delete crate's redundant copy. **This is the only operation that deletes
+based on a judgement about two recordings being the same, and it is never
+automatic.** Run it from the `reconcile` button in the web UI, or
+`crate reconcile` (report) / `crate reconcile --apply` (with typed
+confirmation). Nothing in the scheduler or sync path can reach it.
+
+Before anything is deleted, all of the following must hold:
+
+- **A tighter match** than skip-download uses (2s duration bound).
+- **Ownership proof**: the file carries crate's `CRATE_MANAGED` marker,
+  has a pool row, and sits under the pool directory. All three.
+- **Two sightings**, at least 24 hours apart, resolving to the identical
+  Jellyfin item — so transient or half-indexed server state can't trigger
+  a delete.
+- **A cap of 3 per run.**
+- **The replacement is proven to work first.** crate repoints the
+  playlist, rewrites the `.m3u`, triggers a scan, then polls Jellyfin
+  until it confirms the playlist actually resolves your file. Only then is
+  anything unlinked. If that verification fails or times out, the entry is
+  rolled back to crate's copy and nothing is deleted.
+
+That last point matters because a locally valid `.m3u` proves nothing
+about what the server will do with a cross-library path, and this runs
+immediately before an irreversible step.
+
+Set `DEDUPE_ENABLED=false` to turn off library matching. With
+`EXTERNAL_LIBRARY_IDS` blank, both library-facing mechanisms are inert and
+crate downloads everything; the pool's structural dedupe still applies.
 
 ## Data model / on-disk layout
 
 ```
 MUSIC_ROOT/
-├── <slug>/                  # one folder per playlist, e.g. "lofi-beats"
-│   ├── 01 - Track Name.mp3
-│   ├── 02 - Another Track.mp3
-│   ├── cover.jpg             # extracted from embedded ID3 art, if present
-│   └── <slug>.m3u
+├── pool/                     # every track crate owns, flat, once each
+│   ├── Song Title [dQw4w9WgXcQ].mp3
+│   └── Another Track [jNQXAC9IVRw].mp3
+├── playlists/
+│   ├── lofi-beats.m3u        # ../pool/... plus, optionally, your own files
+│   └── roadtrip.m3u
 └── .crate/
-    ├── state.db              # SQLite: playlists, jobs, runs, tracks, meta
-    └── archives/
-        └── <slug>.txt        # yt-dlp download archive (video ids already pulled)
+    ├── state.db
+    ├── archive.txt           # one global yt-dlp download archive
+    ├── covers/<slug>.jpg     # outside the library, so it isn't album art
+    └── migration-<ts>/       # pre-migration db + ledger, if one ran
 ```
 
-`state.db` (`crate/db.py`) has five tables:
+The video id in each pool filename is what makes a flat namespace safe:
+titles collide constantly across playlists, ids don't.
+
+`state.db` (`crate/db.py`):
 
 - **`playlists`**: one row per tracked playlist. Slug, title, source URL,
   sync flag, per-playlist interval override, last-checked timestamp.
-- **`jobs`**: every download/check job ever run, with live `current`/
-  `total` progress columns polled by the UI (or streamed over SSE) while
-  it's in flight.
-- **`runs`**: full history of completed sync runs per playlist
-  (added/skipped/failed counts, error if any), not just the latest one.
-- **`tracks`**: every track ever added to a playlist, keyed by
-  `(slug, video_id)`. Originally existed just to support `PRUNE_REMOVED`
-  (without knowing what was added and when, there'd be no safe way to tell
-  "gone from the source playlist" apart from "never was in it"); now also
-  the source of truth for `.m3u` generation and track counts. Each row has
-  a `kind` (`local` — a real file crate downloaded and owns, under
-  `MUSIC_ROOT/<slug>/`; or `external` — a [duplicate-detection](#duplicate-detection)
-  match living elsewhere, which crate will never delete or move) and a
-  `seq` (explicit playlist ordering, since local and external files don't
-  share a common filename convention to sort by).
-- **`meta`**: tiny key/value store. Currently holds one key,
-  `active_backend`, so a [Jellyfin↔Navidrome switch](#media-server-integration)
-  can be detected across restarts and trigger an eager re-sync.
+- **`pool_tracks`**: the pool, keyed by source video id. One row per file
+  crate owns, regardless of how many playlists use it.
+- **`external_tracks`**: files in *your* library that crate references but
+  must never modify. `server_path` is stored exactly as the media server
+  reported it, since that's the namespace the `.m3u` is resolved in —
+  crate usually can't even see these paths. `missing_since` records when
+  an item stopped resolving; a single 404 is never acted on, because it's
+  usually a mid-scan blip.
+- **`playlist_items`**: membership and ordering. Surrogate primary key with
+  `UNIQUE(slug, position)`, so reordering can't collide mid-update and the
+  same song may legitimately appear twice in one playlist. Both foreign
+  keys are `ON DELETE RESTRICT`, so SQLite itself refuses to drop a pool
+  row a playlist still points at.
+- **`pending_deletes`**: the two-phase gate for `reconcile`.
+- **`jobs`** / **`runs`**: live progress for the UI, and completed-run
+  history per playlist.
+- **`meta`**: key/value bookkeeping (schema/migration state).
+
+## Upgrading from 0.2.x
+
+The first 0.3.0 startup migrates automatically. It copies each file into
+the pool, verifies it by size and sha256, rebuilds the database, rewrites
+every `.m3u`, and only then removes the old per-playlist folders. It is
+idempotent and resumable, so a container that dies mid-migration can
+simply be restarted. A ledger with the pre-migration database is written
+to `.crate/migration-<timestamp>/`, and `crate migrate --dry-run` /
+`--rollback` are available for inspection and recovery.
+
+**One unavoidable cost:** every file's path changes, so Jellyfin indexes
+them as new items. **Play counts, favourites, and date-added reset for
+every track crate manages.** There is no way around this — it is the price
+of the flat pool. Your own library is untouched.
+
+If the migration fails, crate stays up so the UI can explain itself but
+**refuses to sync**, rather than presenting an empty library and letting
+the next scheduled sync re-download everything.
 
 ## Running from source
 
@@ -516,56 +544,56 @@ reliably packaged for Debian yet), then `pip install .`.
 
 **Does crate touch how Jellyfin organizes media?**
 No. Jellyfin reads whatever's on disk and organizes its own database/UI
-around it; crate only ever writes files into `MUSIC_ROOT/<slug>/` and
-optionally asks Jellyfin to rescan. Deleting crate's SQLite state doesn't
-touch your files, and deleting your files doesn't touch Jellyfin's own
-library database. The two are only ever connected by "files exist in a
-folder Jellyfin is watching."
+around it; crate only writes into `MUSIC_ROOT` and optionally asks for a
+rescan. Deleting crate's SQLite state doesn't touch your files, and
+deleting your files doesn't touch Jellyfin's library database.
 
 **How do I reset crate's state without losing downloaded music?**
-Stop the container, delete `MUSIC_ROOT/.crate/` (the SQLite DB plus yt-dlp
-archives, none of your actual music), restart. Crate will treat every
-playlist as brand new next time you pull it; already-downloaded files stay
-right where they are, though yt-dlp will re-download anything whose archive
-record was just wiped unless you also keep the old `archives/<slug>.txt`
-files around.
+Stop the container, delete `MUSIC_ROOT/.crate/`, restart. Your pool files
+stay where they are. Note that the download archive lives there too, so
+crate will re-download anything it no longer has a record of — and, since
+the pool filenames carry video ids, you'd end up with duplicates. Keep
+`archive.txt` if you only want to reset the database.
 
-**Why a fake albumartist instead of trying to match real metadata?**
-See [How it works](#how-it-works): matching real per-track metadata means
-Jellyfin fragments one playlist across a dozen "albums" based on whatever
-each video happens to claim. Forcing a shared, deliberately artificial
-album/albumartist per playlist folder is the simplest way to get Jellyfin
-to treat "this playlist" as one browsable unit.
+**Why don't pool files get a per-playlist album tag?**
+Because a pooled file can belong to several playlists at once, and a tag
+can only hold one value. Earlier versions stamped `album = playlist title`
+onto every file in a per-playlist folder; with a shared pool, each
+playlist would restamp every file it touches and the tags would flip-flop
+on every sync. Playlists are `.m3u` files now, browsable under Jellyfin's
+Playlists tab, and `albumartist` still keeps the pool visually separate
+from your own library.
 
-**Why does `crate pull` on an already-fully-downloaded single video
-sometimes say `0 new track(s), 1 already had` instead of just silently
-doing nothing?**
-That's `downloader.py` working around a real yt-dlp quirk: for a lone
-non-playlist video that's already in the download archive, `extract_info`
-returns `None` outright instead of a dict describing a skipped entry.
-Crate falls back to a flat-extraction probe in that case specifically so
+**Why does `crate pull` on an already-downloaded single video say
+`0 new track(s), 1 already had` rather than nothing?**
+`downloader.py` works around a yt-dlp quirk: for a lone non-playlist video
+already in the archive, `extract_info` returns `None` outright instead of
+a dict describing a skipped entry. crate falls back to a flat probe so the
 skipped/failed counts stay accurate instead of silently reporting zero.
 
-**Is there retention/cleanup for tracks removed from the source playlist?**
-Opt-in via `PRUNE_REMOVED` (default `false`). Off by default because
-"YouTube playlist shrank" and "I don't want to lose local files" are both
-completely reasonable expectations, and silently deleting music because
-someone else edited a playlist you don't control felt like the wrong
-default.
+**What happens if Jellyfin is briefly unreachable during a sync?**
+The lookup raises rather than returning "nothing found", crate logs it
+loudly, and the track is downloaded. A flaky server can only ever make
+crate download something it might otherwise have skipped. It can never
+cause a wrongful skip or a wrongful delete. This distinction is load-
+bearing: conflating "couldn't ask" with "no duplicate" is what made 0.2.2
+silently do nothing for an entire release.
 
-**What happens if Jellyfin/Navidrome is briefly unreachable during a sync?**
-[Duplicate detection](#duplicate-detection) fails open: any lookup error
-(timeout, connection refused, non-2xx response) is logged and treated as
-"no match found," never as "confirmed duplicate." A flaky backend can only
-ever cause crate to download something it might otherwise have skipped —
-it can never cause a wrongful skip or a wrongful delete.
+**How do I know crate won't delete my own music?**
+Three independent reasons. Candidate lookups are scoped server-side to
+`EXTERNAL_LIBRARY_IDS`, so your library is only ever a source of matches,
+never a target. Deleting requires positive proof the file is crate's own
+(`CRATE_MANAGED` marker, a pool row, and residing under the pool
+directory). And deletion only happens from `reconcile`, which you have to
+run deliberately — the scheduler cannot reach it, enforced by a test.
 
-**Why can't I configure both Jellyfin and Navidrome?**
-Because dedupe and scanning both need one unambiguous "ground truth" for
-what's already in your library. Supporting both at once means deciding
-what happens when they disagree (one has the song, the other doesn't) —
-crate sidesteps that entirely by requiring exactly one backend. Pick
-whichever one you actually run.
+**Why is `reconcile` so cautious?**
+Because the 0.2 version of it wasn't, and deleted an entire playlist. It
+decided two songs were the same from an exact title+artist string match —
+no duration, no ownership check — and then called `unlink()`. The current
+design assumes any single signal can be wrong and requires several
+independent ones to agree, including asking Jellyfin to confirm the
+replacement actually works before removing anything.
 
 ## Troubleshooting
 
