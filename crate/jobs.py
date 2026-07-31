@@ -9,8 +9,6 @@ def _summarize(result: core.RunResult) -> str:
     parts = [f"{result.added} new track(s)"]
     if result.skipped:
         parts.append(f"{result.skipped} already had")
-    if result.deduped:
-        parts.append(f"{result.deduped} deduped")
     if result.failed:
         parts.append(f"{result.failed} failed")
     return ", ".join(parts)

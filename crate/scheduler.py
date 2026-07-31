@@ -4,7 +4,7 @@ import logging
 
 from apscheduler.schedulers.background import BackgroundScheduler
 
-from . import db, jobs, mediaserver
+from . import db, jobs
 from .config import settings
 
 log = logging.getLogger(__name__)
@@ -32,25 +32,6 @@ def _check_due_playlists() -> None:
         _run_check(playlist.slug)
 
 
-def _migrate_all_playlists() -> None:
-    """One-off, run at most once per backend switch: re-check every known
-    playlist against the newly active media server backend right away,
-    instead of waiting for each playlist's normal sync schedule to come
-    around. This is what makes swapping JELLYFIN_* env vars for NAVIDROME_*
-    (or back) "just work" -- previously-downloaded tracks get reconciled
-    against the new backend, and the new backend gets a scan trigger,
-    within moments of the service starting back up."""
-    with db.get_conn() as conn:
-        playlists = db.list_playlists(conn)
-    log.info(
-        "media server backend switched to %s -- eagerly re-syncing %d playlist(s)",
-        mediaserver.active_backend_name(),
-        len(playlists),
-    )
-    for playlist in playlists:
-        _run_check(playlist.slug)
-
-
 def start() -> BackgroundScheduler:
     global _scheduler
     if _scheduler is not None:
@@ -62,14 +43,6 @@ def start() -> BackgroundScheduler:
         minutes=settings.scheduler_poll_minutes,
         id="sync_check_poll",
     )
-
-    with db.get_conn() as conn:
-        switched = mediaserver.check_and_record_backend_switch(conn)
-    if switched:
-        # No trigger= means "run once, as soon as possible" -- on the
-        # scheduler's own worker thread, so this never blocks startup.
-        _scheduler.add_job(_migrate_all_playlists, id="backend_switch_migration")
-
     _scheduler.start()
     log.info(
         "scheduler started: polling every %.1f min for playlists due (default interval %.1fh)",

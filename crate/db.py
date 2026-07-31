@@ -59,10 +59,8 @@ CREATE TABLE IF NOT EXISTS tracks (
     PRIMARY KEY (slug, video_id)
 );
 
--- Small persistent key/value store. Currently just remembers which media
--- server backend was active last time crate ran, so a Jellyfin<->Navidrome
--- switch can be detected and reconciled automatically (see
--- mediaserver.check_and_record_backend_switch).
+-- Small persistent key/value store for crate's own bookkeeping (schema
+-- version, migration state).
 CREATE TABLE IF NOT EXISTS meta (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -219,38 +217,17 @@ def record_track(
     )
 
 
-def mark_track_external(conn: sqlite3.Connection, slug: str, video_id: str, external_path: str) -> None:
-    """Reconciliation flip: a previously-local row's file was deleted
-    elsewhere by the caller; this just repoints the DB row. Never touches
-    disk itself."""
-    conn.execute(
-        "UPDATE tracks SET path = ?, kind = 'external' WHERE slug = ? AND video_id = ?",
-        (external_path, slug, video_id),
-    )
-
-
 def tracks_for_playlist(conn: sqlite3.Connection, slug: str) -> list[dict]:
     rows = conn.execute("SELECT * FROM tracks WHERE slug = ?", (slug,)).fetchall()
     return [dict(r) for r in rows]
 
 
 def ordered_tracks_for_playlist(conn: sqlite3.Connection, slug: str) -> list[dict]:
-    """Like tracks_for_playlist, but in m3u display order. NULL seq (rows
-    from before the dedupe migration that had no filename-prefix to backfill
-    from) sorts last, then by insertion order."""
+    """Like tracks_for_playlist, but in m3u display order. NULL seq sorts
+    last, then by insertion order."""
     rows = conn.execute(
         "SELECT * FROM tracks WHERE slug = ? ORDER BY COALESCE(seq, 2147483647), added_at",
         (slug,),
-    ).fetchall()
-    return [dict(r) for r in rows]
-
-
-def tracks_with_path_prefix(conn: sqlite3.Connection, prefix: str) -> list[dict]:
-    """External rows (any playlist) whose path lives under `prefix`. Used to
-    find playlists that deduped against a file physically inside a playlist
-    folder that's about to be purged."""
-    rows = conn.execute(
-        "SELECT * FROM tracks WHERE kind = 'external' AND path LIKE ? || '%'", (prefix,)
     ).fetchall()
     return [dict(r) for r in rows]
 

@@ -5,7 +5,7 @@ import sys
 
 import typer
 
-from . import __version__, core, db, mediaserver
+from . import __version__, core, db
 from .config import settings
 
 logging.basicConfig(level=settings.log_level)
@@ -28,7 +28,6 @@ def _init(
     )
 ) -> None:
     settings.ensure_dirs()
-    mediaserver.validate_single_backend()
     db.init_db()
 
 
@@ -36,8 +35,6 @@ def _summarize(result: core.RunResult) -> str:
     parts = [f"{result.added} new track(s)"]
     if result.skipped:
         parts.append(f"{result.skipped} already had")
-    if result.deduped:
-        parts.append(f"{result.deduped} deduped")
     if result.failed:
         parts.append(f"{result.failed} failed")
     return ", ".join(parts)

@@ -14,26 +14,13 @@ class Settings(BaseSettings):
     jellyfin_user_id: str = ""
     # Library (or item) id to scope scans to; if unset, a full library refresh is triggered.
     jellyfin_library_id: str = ""
-    # Remote-path-mapping pair (same idea as Sonarr/Radarr): if Jellyfin
-    # runs in a separate container mounting the same underlying storage at
-    # a different in-container path than crate's own MUSIC_ROOT, set these
-    # so crate can rewrite a reported Jellyfin path (e.g. "/music/...")
-    # into crate's own equivalent (e.g. "/data/music-misc/..."). Leave both
-    # blank if crate and Jellyfin share identical absolute paths already.
+    # Remote-path-mapping pair (same idea as Sonarr/Radarr), for when
+    # Jellyfin mounts the same storage at a different in-container path than
+    # crate's MUSIC_ROOT. DIAGNOSTICS ONLY as of v3 -- both v0.2 data-loss
+    # bugs were prefix-math failures here, so nothing safety-critical is
+    # allowed to depend on it. See jellyfin.translate_path.
     jellyfin_path_from: str = ""
     jellyfin_path_to: str = ""
-
-    # crate only supports one media server backend at a time -- see
-    # mediaserver.validate_single_backend(). Leave all four blank to run
-    # without Navidrome integration.
-    navidrome_url: str = ""
-    navidrome_username: str = ""
-    navidrome_password: str = ""
-    # Absolute path, from crate's own filesystem view, corresponding to
-    # Navidrome's configured music root. Required for dedupe (not scanning)
-    # because Subsonic's search3 API returns song paths relative to that
-    # root, not absolute -- this is what turns them back into real paths.
-    navidrome_music_root: Path = Path("")
 
     sync_interval_hours: float = 12.0
     # How often the scheduler wakes up to check which synced playlists are due.
@@ -57,13 +44,12 @@ class Settings(BaseSettings):
     # rather crate mirror the source playlist exactly (delete-on-removal).
     prune_removed: bool = False
 
-    # On by default: before downloading a track, check whether it already
-    # exists somewhere in the configured media server library (Jellyfin or
-    # Navidrome -- see mediaserver.py) and skip it if so (pointing the m3u
-    # at the existing file instead); on every sync, also re-check
-    # previously-downloaded tracks and delete+repoint them if they turn out
-    # to duplicate something added to the library afterward. No-ops
-    # entirely if no backend is configured. Flip off to disable both checks.
+    # Skip downloading a track that already exists in the user's own
+    # Jellyfin library, pointing the playlist at that copy instead. Purely
+    # additive -- it can only avoid a download, never delete anything.
+    # Reclaiming already-downloaded pool files is a separate, explicitly
+    # user-triggered operation (see crate/reconcile.py); it is never
+    # automated and is not governed by this flag.
     dedupe_enabled: bool = True
 
     log_level: str = "INFO"

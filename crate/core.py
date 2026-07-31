@@ -8,17 +8,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Optional
 
-from mutagen.easyid3 import EasyID3
-
-from . import db, m3u, mediaserver, replaygain
+from . import db, jellyfin, m3u, replaygain
 from .config import settings
-from .matching import TrackMatch
 from .downloader import (
     ProgressCallback,
     _flat_entry_ids,
-    add_to_archive,
     download_new_tracks,
-    list_playlist_entries,
     probe_playlist,
     remove_from_archive,
     slugify,
@@ -27,7 +22,6 @@ from .tagging import (
     apply_basic_tags,
     enrich_with_musicbrainz,
     finalize_playlist_tags,
-    split_title,
     write_folder_cover,
 )
 
@@ -54,7 +48,6 @@ class RunResult:
     added: int
     skipped: int = 0
     failed: int = 0
-    deduped: int = 0
     error: str | None = None
 
 
@@ -91,188 +84,6 @@ def _prune_removed_tracks(slug: str, url: str) -> int:
     if removed:
         log.info("pruned %d track(s) no longer in source playlist %s", removed, slug)
     return removed
-
-
-def _heal_missing_external(slug: str) -> int:
-    """If a dedupe-matched external file has since vanished (the user
-    removed or moved that song in Jellyfin), clear the stale record so the
-    video reverts to "unknown". The next steps in this same run
-    (_dedupe_before_download, then download_new_tracks) naturally
-    re-resolve it -- either to a new external match, or a real download,
-    since it's no longer in the yt-dlp archive either."""
-    with db.get_conn() as conn:
-        rows = db.tracks_for_playlist(conn, slug)
-
-    healed = 0
-    for row in rows:
-        if row["kind"] != "external" or Path(row["path"]).exists():
-            continue
-        remove_from_archive(settings.archive_path(slug), row["video_id"])
-        with db.get_conn() as conn:
-            db.delete_track(conn, slug, row["video_id"])
-        healed += 1
-
-    if healed:
-        log.info("cleared %d stale external track record(s) for %s", healed, slug)
-    return healed
-
-
-def _own_audio_quality_kbps() -> int | None:
-    try:
-        return int(settings.audio_quality.lower().rstrip("k"))
-    except ValueError:
-        return None
-
-
-def _pick_genuine_duplicate(
-    candidates: list[TrackMatch], *, exclude_path: Path | None, music_root: Path
-) -> TrackMatch | None:
-    """Turn raw search results into an actual dedupe decision.
-
-    Path/inode checks are used ONLY to positively rule a candidate OUT --
-    confirmed-self (Path.samefile, device+inode, robust to the two path
-    strings looking nothing alike) or confirmed-still-crate's-own
-    (resolves under MUSIC_ROOT). They are never used to require a candidate
-    in: if crate's own container can't see a file at the reported path at
-    all (a normal, expected situation whenever the media server mounts the
-    same storage at a different in-container path than crate's own
-    MUSIC_ROOT -- see JELLYFIN_PATH_FROM/JELLYFIN_PATH_TO for fixing that),
-    the candidate is neither excluded nor blindly trusted -- it falls
-    through to the quality gate below, which is what actually has to catch
-    a self-match in that case.
-
-    Quality gate: a candidate is only "worth" skipping a download or
-    deleting a local copy for if it's actually as good or better --
-    lossless, strictly higher bitrate than what crate would download
-    itself, or corroborated by more than one independently-found copy. A
-    self-match can never be strictly higher bitrate than the exact file it
-    is, so this alone is what closed the original "wipe the whole
-    playlist" bug -- the path checks above are an extra, positive-only
-    layer on top for setups where they happen to be verifiable.
-    """
-    surviving: list[TrackMatch] = []
-    for cand in candidates:
-        if cand.path.exists():
-            if exclude_path is not None:
-                try:
-                    if exclude_path.samefile(cand.path):
-                        continue  # confirmed: same file
-                except OSError:
-                    pass
-            resolved = cand.path.resolve()
-            if resolved == music_root or music_root in resolved.parents:
-                continue  # confirmed: still crate's own (self or another managed playlist)
-        surviving.append(cand)
-
-    if not surviving:
-        return None
-
-    own_kbps = _own_audio_quality_kbps()
-    best = max(surviving, key=lambda c: (c.lossless, c.bitrate_kbps or 0))
-    quality_ok = best.lossless or (
-        own_kbps is not None and best.bitrate_kbps is not None and best.bitrate_kbps > own_kbps
-    )
-    if quality_ok or len(surviving) > 1:
-        return best
-    return None
-
-
-def _dedupe_before_download(slug: str, url: str) -> int:
-    """Before downloading, check the configured media server (Jellyfin or
-    Navidrome -- see mediaserver.py) for each not-yet-seen entry and skip
-    anything that already exists in the library at equal-or-better quality,
-    pointing the eventual m3u at the existing file instead of downloading a
-    duplicate. See _pick_genuine_duplicate for the verification + quality
-    gate that decides whether a search hit actually counts."""
-    if not settings.dedupe_enabled or not mediaserver.is_configured():
-        return 0
-
-    music_root = settings.music_root.resolve()
-    with db.get_conn() as conn:
-        known_ids = {t["video_id"] for t in db.tracks_for_playlist(conn, slug)}
-
-    archive_path = settings.archive_path(slug)
-    deduped = 0
-    for entry in list_playlist_entries(url):
-        if not entry.video_id or entry.video_id in known_ids:
-            continue
-        artist, title = split_title(entry.title)
-        candidates = mediaserver.search_tracks(title, artist)
-        match = _pick_genuine_duplicate(candidates, exclude_path=None, music_root=music_root)
-        if match is None:
-            continue
-        add_to_archive(archive_path, entry.video_id)
-        with db.get_conn() as conn:
-            db.record_track(conn, slug, entry.video_id, str(match.path), kind="external", seq=entry.index)
-        deduped += 1
-    return deduped
-
-
-def _reconcile_duplicates(slug: str) -> int:
-    """Re-check every already-downloaded (local) track against the
-    configured media server -- catches songs the user added to their own
-    library after crate already downloaded them. On a genuine, verified,
-    equal-or-better-quality match, delete crate's local copy and repoint
-    the DB row at the library's copy instead. See _pick_genuine_duplicate
-    for the safety checks that gate this."""
-    if not settings.dedupe_enabled or not mediaserver.is_configured():
-        return 0
-
-    music_root = settings.music_root.resolve()
-    with db.get_conn() as conn:
-        rows = db.tracks_for_playlist(conn, slug)
-
-    reconciled = 0
-    for row in rows:
-        if row["kind"] != "local":
-            continue
-        path = Path(row["path"])
-        if not path.exists():
-            continue
-        try:
-            tags = EasyID3(path)
-            title = (tags.get("title") or [path.stem])[0]
-            artist = (tags.get("artist") or [None])[0]
-        except Exception:  # noqa: BLE001 -- best-effort, never blocks the run
-            continue
-
-        candidates = mediaserver.search_tracks(title, artist)
-        match = _pick_genuine_duplicate(candidates, exclude_path=path, music_root=music_root)
-        if match is None:
-            continue
-
-        path.unlink(missing_ok=True)
-        remove_from_archive(settings.archive_path(slug), row["video_id"])
-        with db.get_conn() as conn:
-            db.mark_track_external(conn, slug, row["video_id"], str(match.path))
-        reconciled += 1
-
-    if reconciled:
-        log.info("reconciled %d track(s) as duplicates found elsewhere for %s", reconciled, slug)
-    return reconciled
-
-
-def _heal_external_refs_into(playlist_dir: Path, purged_slug: str) -> int:
-    """When purging a playlist, any other playlist that had deduped against
-    a file physically inside this one's folder is about to have that file
-    vanish out from under it. Clear those rows so the referencing playlist
-    self-heals (re-downloads, or re-resolves to a new location) on its own
-    next sync instead of silently losing the entry forever."""
-    with db.get_conn() as conn:
-        rows = db.tracks_with_path_prefix(conn, str(playlist_dir))
-
-    healed = 0
-    for row in rows:
-        if row["slug"] == purged_slug:
-            continue
-        remove_from_archive(settings.archive_path(row["slug"]), row["video_id"])
-        with db.get_conn() as conn:
-            db.delete_track(conn, row["slug"], row["video_id"])
-        healed += 1
-
-    if healed:
-        log.info("healed %d external reference(s) into purged playlist %s", healed, purged_slug)
-    return healed
 
 
 def _resolve_slug(conn, yt_id: str, title: str) -> str:
@@ -321,21 +132,18 @@ def pull_playlist(
             run_id = db.start_run(conn, slug)
 
         try:
-            _heal_missing_external(slug)
-            deduped = _dedupe_before_download(slug, url)
             batch = download_new_tracks(url, slug, on_progress=on_progress)
             for track in batch.tracks:
                 apply_basic_tags(track)
                 enrich_with_musicbrainz(track)
             replaygain.apply_replaygain([t.path for t in batch.tracks])
             _record_new_tracks(slug, batch.tracks)
-            deduped += _reconcile_duplicates(slug)
             if settings.prune_removed:
                 _prune_removed_tracks(slug, url)
             finalize_playlist_tags(slug, info.title)
             write_folder_cover(slug)
             m3u.regenerate(slug)
-            mediaserver.trigger_scan()
+            jellyfin.trigger_scan()
         except Exception as exc:  # noqa: BLE001 -- surfaced via run log / job status
             log.exception("pull failed for playlist %s", slug)
             with db.get_conn() as conn:
@@ -355,7 +163,6 @@ def pull_playlist(
         added=len(batch.tracks),
         skipped=batch.skipped,
         failed=batch.failed,
-        deduped=deduped,
     )
 
 
@@ -371,7 +178,7 @@ def sync_check(slug: str, *, on_progress: Optional[ProgressCallback] = None) -> 
 def rescan(slug: str) -> None:
     """Regenerate the m3u + trigger a Jellyfin scan without downloading."""
     m3u.regenerate(slug)
-    mediaserver.trigger_scan()
+    jellyfin.trigger_scan()
 
 
 def rescan_all() -> None:
@@ -379,7 +186,7 @@ def rescan_all() -> None:
         playlists = db.list_playlists(conn)
     for p in playlists:
         m3u.regenerate(p.slug)
-    mediaserver.trigger_scan()
+    jellyfin.trigger_scan()
 
 
 def remove_playlist(slug: str, *, purge: bool = False) -> None:
@@ -396,9 +203,7 @@ def remove_playlist(slug: str, *, purge: bool = False) -> None:
         db.delete_playlist(conn, slug)
 
     if purge:
-        playlist_dir = settings.playlist_dir(slug)
-        _heal_external_refs_into(playlist_dir, slug)
-        shutil.rmtree(playlist_dir, ignore_errors=True)
+        shutil.rmtree(settings.playlist_dir(slug), ignore_errors=True)
         (settings.playlists_dir / f"{slug}.m3u").unlink(missing_ok=True)
         settings.archive_path(slug).unlink(missing_ok=True)
-        mediaserver.trigger_scan()
+        jellyfin.trigger_scan()

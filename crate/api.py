@@ -12,7 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 
-from . import __version__, core, db, events, jobs, mediaserver, scheduler, views
+from . import __version__, core, db, events, jellyfin, jobs, scheduler, views
 from .config import settings
 
 logging.basicConfig(level=settings.log_level)
@@ -24,7 +24,6 @@ WEB_DIR = Path(__file__).parent / "web"
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     settings.ensure_dirs()
-    mediaserver.validate_single_backend()
     db.init_db()
     events.bind_loop(asyncio.get_running_loop())
     scheduler.start()
@@ -163,9 +162,8 @@ def check_now(slug: str, background_tasks: BackgroundTasks):
 
 @app.post("/jellyfin/scan")
 def manual_scan():
-    """Triggers a scan on whichever media server backend is configured
-    (Jellyfin or Navidrome) -- route name kept for backward compatibility."""
-    mediaserver.trigger_scan()
+    """Trigger a Jellyfin library scan."""
+    jellyfin.trigger_scan()
     return {"status": "triggered"}
 
 
