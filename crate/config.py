@@ -9,6 +9,12 @@ class Settings(BaseSettings):
     # Single shared root -- tracks and playlists both live under here.
     music_root: Path = Path("/data/music-misc")
 
+    # Which media server to talk to: "jellyfin", "navidrome", or "none".
+    # Leave blank to infer it from whichever connection section below is
+    # filled in. An explicit value always wins over inference; crate refuses
+    # to start if two are configured and this is blank.
+    media_server: str = ""
+
     jellyfin_url: str = ""
     jellyfin_api_key: str = ""
     jellyfin_user_id: str = ""

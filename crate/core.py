@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Optional
 
-from . import db, jellyfin, m3u, matching, replaygain
+from . import db, m3u, matching, mediaserver, replaygain
 from .config import settings
 from .downloader import (
     ProgressCallback,
@@ -101,14 +101,23 @@ def _record_pool_tracks(tracks: list) -> None:
 
 def find_external_match(
     title: str, artist: str | None, duration_ms: int | None
-) -> jellyfin.Candidate | None:
+) -> mediaserver.Candidate | None:
     """The user's own copy of this track, if they have one.
 
-    Raises jellyfin.LookupFailed if the server couldn't be asked -- callers
-    must not read that as "no match". Returns None only when the search
-    genuinely came back with nothing usable.
+    Raises LookupFailed if the server couldn't be asked -- callers must not
+    read that as "no match". Returns None only when the search genuinely came
+    back with nothing usable.
     """
-    candidates = jellyfin.search_external(title)
+    server = mediaserver.active()
+    tolerance = server.effective_tolerance_ms(settings.match_duration_tolerance_ms)
+    if tolerance <= 0:
+        raise mediaserver.LookupFailed(
+            f"MATCH_DURATION_TOLERANCE_MS ({settings.match_duration_tolerance_ms}) is not "
+            f"larger than {server.name}'s duration precision "
+            f"({server.duration_precision_ms}ms), so no match could be trusted"
+        )
+
+    candidates = server.search_external(title)
     for cand in candidates:
         result = matching.compare(
             title_a=title,
@@ -117,7 +126,7 @@ def find_external_match(
             title_b=cand.title,
             artist_b=cand.artist,
             duration_b=cand.duration_ms,
-            tolerance_ms=settings.match_duration_tolerance_ms,
+            tolerance_ms=tolerance,
         )
         if result.matched:
             log.info(
@@ -135,7 +144,15 @@ def _resolve_from_library(entries: list) -> dict[str, int]:
     does not own. A false positive costs one wrong track in a playlist,
     which is recoverable; nothing is deleted here, ever.
     """
-    if not settings.dedupe_enabled or not settings.external_library_id_list:
+    server = mediaserver.active()
+    if not settings.dedupe_enabled:
+        return {}
+    if not server.match_capable():
+        # Not an error -- running without library matching is a supported
+        # setup. But say why, because "matching is off" and "matching found
+        # nothing" are indistinguishable from the outside, and that
+        # ambiguity hid a broken release for v0.2.2.
+        log.info("library matching is off: %s", server.unavailable_reason())
         return {}
 
     resolved: dict[str, int] = {}
@@ -149,7 +166,7 @@ def _resolve_from_library(entries: list) -> dict[str, int]:
         artist, title = split_title(entry.title)
         try:
             cand = find_external_match(title, artist, entry.duration_ms)
-        except jellyfin.LookupFailed as exc:
+        except mediaserver.LookupFailed as exc:
             # Unknown, not absent. Fall through to downloading, which is the
             # safe direction: worst case is a file we didn't strictly need.
             failures += 1
@@ -404,7 +421,7 @@ def pull_playlist(
                 paths = [Path(r["path"]) for r in db.playlist_items_for(conn, slug) if r["path"]]
             write_playlist_cover(slug, paths)
             m3u.regenerate(slug)
-            jellyfin.trigger_scan()
+            mediaserver.active().trigger_scan()
         except Exception as exc:  # noqa: BLE001 -- surfaced via run log / job status
             log.exception("pull failed for playlist %s", slug)
             with db.get_conn() as conn:
@@ -439,7 +456,7 @@ def sync_check(slug: str, *, on_progress: Optional[ProgressCallback] = None) -> 
 def rescan(slug: str) -> None:
     """Regenerate the m3u + trigger a Jellyfin scan without downloading."""
     m3u.regenerate(slug)
-    jellyfin.trigger_scan()
+    mediaserver.active().trigger_scan()
 
 
 def rescan_all() -> None:
@@ -447,7 +464,7 @@ def rescan_all() -> None:
         playlists = db.list_playlists(conn)
     for p in playlists:
         m3u.regenerate(p.slug)
-    jellyfin.trigger_scan()
+    mediaserver.active().trigger_scan()
 
 
 def remove_playlist(slug: str, *, purge: bool = False) -> int:
@@ -472,5 +489,5 @@ def remove_playlist(slug: str, *, purge: bool = False) -> int:
     settings.cover_path(slug).unlink(missing_ok=True)
 
     removed = _gc_orphan_pool_tracks() if purge else 0
-    jellyfin.trigger_scan()
+    mediaserver.active().trigger_scan()
     return removed

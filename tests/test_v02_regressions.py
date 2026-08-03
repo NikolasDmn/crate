@@ -18,8 +18,10 @@ from __future__ import annotations
 import httpx
 import pytest
 
-from crate import jellyfin, matching
+from crate import matching
 from crate.config import settings
+from crate.mediaserver import LookupFailed
+from crate.mediaserver.jellyfin import JellyfinServer
 
 
 class TestSelfMatchIsStructurallyImpossible:
@@ -50,8 +52,8 @@ class TestSelfMatchIsStructurallyImpossible:
         monkeypatch.setattr(settings, "jellyfin_path_to", path_to)
         monkeypatch.setattr(settings, "external_library_ids", "")
 
-        with pytest.raises(jellyfin.LookupFailed):
-            jellyfin.search_external("Anything")
+        with pytest.raises(LookupFailed):
+            JellyfinServer().search_external("Anything")
 
     def test_search_is_scoped_to_allowlisted_libraries(self, music_root, monkeypatch):
         """Every request must carry ParentId set to an allowlisted library.
@@ -79,7 +81,7 @@ class TestSelfMatchIsStructurallyImpossible:
             return real_client(*a, **kw)
 
         monkeypatch.setattr(httpx, "Client", client_factory)
-        jellyfin.search_external("Song")
+        JellyfinServer().search_external("Song")
 
         assert [p["ParentId"] for p in seen] == ["LIB_A", "LIB_B"]
         assert all(p["Recursive"] == "true" for p in seen)
@@ -106,38 +108,36 @@ class TestUnknownIsNeverAMatch:
 
     def test_http_error_raises_rather_than_returning_empty(self, monkeypatch):
         self._with_transport(monkeypatch, lambda r: httpx.Response(500, text="boom"))
-        with pytest.raises(jellyfin.LookupFailed):
-            jellyfin.search_external("Song")
+        with pytest.raises(LookupFailed):
+            JellyfinServer().search_external("Song")
 
     def test_timeout_raises(self, monkeypatch):
         def handler(request):
             raise httpx.ConnectTimeout("timed out")
 
         self._with_transport(monkeypatch, handler)
-        with pytest.raises(jellyfin.LookupFailed):
-            jellyfin.search_external("Song")
+        with pytest.raises(LookupFailed):
+            JellyfinServer().search_external("Song")
 
     def test_malformed_json_raises(self, monkeypatch):
         self._with_transport(monkeypatch, lambda r: httpx.Response(200, text="<html>nope"))
-        with pytest.raises(jellyfin.LookupFailed):
-            jellyfin.search_external("Song")
+        with pytest.raises(LookupFailed):
+            JellyfinServer().search_external("Song")
 
     def test_empty_result_is_a_successful_answer(self, monkeypatch):
         """The one case that legitimately means 'no duplicate'."""
         self._with_transport(monkeypatch, lambda r: httpx.Response(200, json={"Items": []}))
-        assert jellyfin.search_external("Song") == []
+        assert JellyfinServer().search_external("Song") == []
 
-    def test_lookup_failure_does_not_stop_the_pull(self, music_root, monkeypatch):
+    def test_lookup_failure_does_not_stop_the_pull(self, music_root, fake_server, monkeypatch):
         """A failed lookup must fall through to downloading, never to
         'already have it'."""
         from crate import core
         from crate.downloader import PlaylistEntry
 
         monkeypatch.setattr(settings, "dedupe_enabled", True)
-        monkeypatch.setattr(
-            core.jellyfin, "search_external", lambda *a, **k: (_ for _ in ()).throw(
-                jellyfin.LookupFailed("server down")
-            )
+        fake_server.search = lambda *a, **k: (_ for _ in ()).throw(
+            LookupFailed("server down")
         )
         entries = [PlaylistEntry(video_id="v1", title="A - B", index=1, duration_ms=1000)]
         assert core._resolve_from_library(entries) == {}

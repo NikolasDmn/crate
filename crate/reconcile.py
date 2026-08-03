@@ -12,7 +12,7 @@ deliberately different:
 * **Stricter evidence than skip-download.** A tighter duration bound, plus
   positive ownership proof of the file being removed.
 * **The replacement is proven to work before the original is deleted.** The
-  m3u is rewritten, Jellyfin is rescanned, and the playlist is re-read from
+  m3u is rewritten, the server is rescanned, and the playlist is re-read from
   the server to confirm it now resolves the user's file. Only then is
   anything unlinked, and a failure at any step rolls the entry back.
 """
@@ -27,7 +27,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Optional
 
-from . import db, jellyfin, m3u, matching, tagging
+from . import db, m3u, matching, mediaserver, tagging
 from .config import settings
 from .downloader import pool_lock, remove_from_archive
 
@@ -42,9 +42,9 @@ DELETE_TOLERANCE_MS = 2000
 # UNATTENDED delete, and reconcile is not unattended: you are shown the
 # exact diff and click Apply. What actually prevents a wrong deletion is
 # unchanged -- library-scoped candidates, ownership proof, and per-item
-# verification against Jellyfin before any file is removed.
+# verification against the media server before any file is removed.
 
-# How long to wait for Jellyfin to reflect a rewritten playlist.
+# How long to wait for the server to reflect a rewritten playlist.
 VERIFY_TIMEOUT_S = 90
 VERIFY_POLL_S = 3
 
@@ -98,6 +98,26 @@ def _owns(pool_path: Path, video_id: str) -> tuple[bool, str]:
     return True, "owned"
 
 
+def _empty_plan(reason: str | None) -> dict:
+    """A plan with nothing in it, and the reason there is nothing in it.
+
+    Distinct from a genuinely empty plan, whose `unavailable_reason` is None.
+    Callers that cannot tell the two apart are the reason v0.2.2's silent
+    no-op went unnoticed for a release.
+    """
+    log.info("reconcile: nothing to propose -- %s", reason)
+    return {
+        "proposals": [],
+        "ready_count": 0,
+        "blocked_count": 0,
+        "bytes_reclaimable": 0,
+        "lookup_failures": 0,
+        "max_per_apply": None,
+        "plan_token": _token([]),
+        "unavailable_reason": reason,
+    }
+
+
 def preview() -> dict:
     """Compute what could be reclaimed. Mutates nothing except the
     two-phase sighting record.
@@ -106,6 +126,19 @@ def preview() -> dict:
     proposal is only `ready` once it has also cleared the confirmation
     delay with the same server item.
     """
+    server = mediaserver.active()
+    if not server.match_capable():
+        # Nothing to propose, and saying so beats returning an empty plan
+        # that looks like "your library covers none of this".
+        return _empty_plan(server.unavailable_reason())
+
+    tolerance = server.effective_tolerance_ms(DELETE_TOLERANCE_MS)
+    if tolerance <= 0:
+        return _empty_plan(
+            f"{server.name} reports durations to the nearest "
+            f"{server.duration_precision_ms}ms, which is too coarse to justify a delete"
+        )
+
     with db.get_conn() as conn:
         pool = db.list_pool_tracks(conn)
 
@@ -115,8 +148,8 @@ def preview() -> dict:
     for row in pool:
         pool_path = Path(row["path"])
         try:
-            candidates = jellyfin.search_external(row["title"] or pool_path.stem)
-        except jellyfin.LookupFailed as exc:
+            candidates = server.search_external(row["title"] or pool_path.stem)
+        except mediaserver.LookupFailed as exc:
             failures += 1
             log.warning("reconcile: lookup failed for %r: %s", row["title"], exc)
             continue
@@ -130,7 +163,7 @@ def preview() -> dict:
                 title_b=cand.title,
                 artist_b=cand.artist,
                 duration_b=cand.duration_ms,
-                tolerance_ms=DELETE_TOLERANCE_MS,
+                tolerance_ms=tolerance,
             )
             if verdict.matched:
                 match = cand
@@ -174,18 +207,20 @@ def preview() -> dict:
         "lookup_failures": failures,
         "max_per_apply": None,  # unlimited; kept so the UI can stay generic
         "plan_token": _token(proposals),
+        "unavailable_reason": None,
     }
 
 
 def _verify_playlists_resolve(slugs: list[str], server_item_id: str) -> tuple[bool, str]:
-    """Confirm Jellyfin now serves the user's file in every affected
+    """Confirm the media server now serves the user's file in every affected
     playlist.
 
     A locally valid m3u proves nothing about what the server will do with a
     cross-library path, and this runs immediately before an irreversible
     delete -- so it is checked against the server itself, not inferred.
     """
-    jellyfin.trigger_scan()
+    server = mediaserver.active()
+    server.trigger_scan()
     deadline = time.monotonic() + VERIFY_TIMEOUT_S
     outstanding = list(slugs)
     last = "not checked"
@@ -195,22 +230,22 @@ def _verify_playlists_resolve(slugs: list[str], server_item_id: str) -> tuple[bo
         still = []
         for slug in outstanding:
             try:
-                playlist_id = jellyfin.find_playlist_for_slug(slug)
+                playlist_id = server.find_playlist_for_slug(slug)
                 if playlist_id is None:
                     last = f"{slug}: playlist not indexed yet"
                     still.append(slug)
                     continue
-                if server_item_id not in jellyfin.playlist_item_ids(playlist_id):
+                if server_item_id not in server.playlist_item_ids(playlist_id):
                     last = f"{slug}: replacement not resolved yet"
                     still.append(slug)
-            except jellyfin.LookupFailed as exc:
+            except mediaserver.LookupFailed as exc:
                 last = f"{slug}: {exc}"
                 still.append(slug)
         outstanding = still
         if not outstanding:
             return True, "all affected playlists resolve the replacement"
 
-    return False, f"timed out waiting for Jellyfin ({last})"
+    return False, f"timed out waiting for {server.name} ({last})"
 
 
 def apply(plan_token: str, video_ids: list[str]) -> dict:
@@ -277,7 +312,7 @@ def _apply_one(p: dict) -> None:
         m3u.regenerate(slug)
 
     # Local check first: cheap, and catches a bad rewrite before we make
-    # Jellyfin do work.
+    # the server do work.
     for slug in slugs:
         if p["server_path"] not in m3u.read_entries(slug):
             _rollback(video_id, external_id, slugs)
@@ -286,7 +321,7 @@ def _apply_one(p: dict) -> None:
     ok, detail = _verify_playlists_resolve(slugs, p["server_item_id"])
     if not ok:
         _rollback(video_id, external_id, slugs)
-        raise ValueError(f"replacement not confirmed by Jellyfin, rolled back: {detail}")
+        raise ValueError(f"replacement not confirmed by the media server, rolled back: {detail}")
 
     with pool_lock():
         pool_path.unlink(missing_ok=True)
@@ -316,11 +351,11 @@ def _rollback(video_id: str, external_id: int, slugs: list[str]) -> None:
         except Exception:  # noqa: BLE001
             log.exception("reconcile: rollback failed to regenerate m3u for %s", slug)
 
-    # Tell the server too. Restoring the m3u on disk isn't enough: Jellyfin
+    # Tell the server too. Restoring the m3u on disk isn't enough: the server
     # keeps serving whatever it last indexed, so without this the playlist
     # still shows the replacement crate just backed out of.
     try:
-        jellyfin.trigger_scan()
+        mediaserver.active().trigger_scan()
     except Exception:  # noqa: BLE001 -- rollback must not raise
         log.exception("reconcile: rollback could not trigger a rescan")
 

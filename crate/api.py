@@ -12,7 +12,18 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 
-from . import __version__, core, db, events, jellyfin, jobs, migration, reconcile, scheduler, views
+from . import (
+    __version__,
+    core,
+    db,
+    events,
+    jobs,
+    mediaserver,
+    migration,
+    reconcile,
+    scheduler,
+    views,
+)
 from .config import settings
 
 logging.basicConfig(level=settings.log_level)
@@ -34,7 +45,7 @@ async def lifespan(app: FastAPI):
         if result["status"] == "migrated":
             log.warning(
                 "storage migrated to the v3 pool: %d file(s), ledger at %s. "
-                "Jellyfin will re-index these as new items, so play counts and "
+                "the media server will re-index these as new items, so play counts and "
                 "favourites for them are reset.",
                 result["pool_files_written"],
                 result["ledger"],
@@ -208,10 +219,11 @@ def reconcile_apply(payload: ReconcileApply):
         raise HTTPException(409, str(exc))
 
 
-@app.post("/jellyfin/scan")
+@app.post("/scan")
+@app.post("/jellyfin/scan")  # pre-0.4 name, kept so existing callers keep working
 def manual_scan():
-    """Trigger a Jellyfin library scan."""
-    jellyfin.trigger_scan()
+    """Trigger a library scan on whichever media server is active."""
+    mediaserver.active().trigger_scan()
     return {"status": "triggered"}
 
 

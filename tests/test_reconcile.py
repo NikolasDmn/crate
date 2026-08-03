@@ -11,12 +11,12 @@ from unittest import mock
 
 import pytest
 
-from crate import db, jellyfin, m3u, reconcile, tagging
+from crate import db, m3u, reconcile, tagging
 from crate.config import settings
 
 
 @pytest.fixture
-def scenario(playlist, pool_track, candidate, monkeypatch):
+def scenario(playlist, pool_track, candidate, fake_server, monkeypatch):
     """One pool track the user also owns, wired up and immediately
     actionable."""
     path = pool_track(video_id="v1", title="Song", artist="Artist", duration_ms=180000)
@@ -25,9 +25,9 @@ def scenario(playlist, pool_track, candidate, monkeypatch):
     m3u.regenerate(playlist)
 
     cand = candidate(item_id="jf1", title="Song", artist="Artist", duration_ms=180100)
-    monkeypatch.setattr(jellyfin, "search_external", lambda *a, **k: [cand])
+    fake_server.search = lambda *a, **k: [cand]
 
-    return {"path": path, "slug": playlist, "candidate": cand}
+    return {"path": path, "slug": playlist, "candidate": cand, "server": fake_server}
 
 
 class TestReadiness:
@@ -40,13 +40,12 @@ class TestReadiness:
         assert plan["ready_count"] == 1
         assert plan["proposals"][0]["blocked_reason"] is None
 
-    def test_no_cap_on_how_many_may_be_applied(self, scenario, pool_track, candidate, monkeypatch):
+    def test_no_cap_on_how_many_may_be_applied(self, scenario, pool_track, candidate):
         for i in range(2, 7):
             pool_track(video_id=f"v{i}", title=f"Song{i}", artist="Artist", duration_ms=180000)
-        monkeypatch.setattr(
-            jellyfin, "search_external",
+        scenario["server"].search = (
             lambda title, limit=25: [candidate(item_id=f"jf-{title}", title=title,
-                                               artist="Artist", duration_ms=180000)],
+                                               artist="Artist", duration_ms=180000)]
         )
         plan = reconcile.preview()
         assert plan["ready_count"] == 6
@@ -87,12 +86,11 @@ class TestPlanToken:
         with pytest.raises(ValueError, match="changed since"):
             reconcile.apply("0000000000000000", ["v1"])
 
-    def test_token_changes_when_the_match_changes(self, scenario, candidate, monkeypatch):
+    def test_token_changes_when_the_match_changes(self, scenario, candidate):
         first = reconcile.preview()["plan_token"]
-        monkeypatch.setattr(
-            jellyfin, "search_external",
+        scenario["server"].search = (
             lambda *a, **k: [candidate(item_id="jf-OTHER", title="Song",
-                                       artist="Artist", duration_ms=180100)],
+                                       artist="Artist", duration_ms=180100)]
         )
         assert reconcile.preview()["plan_token"] != first
 
@@ -178,6 +176,7 @@ class TestVerificationIsNamespaceIndependent:
         import httpx
 
         from crate.config import settings
+        from crate.mediaserver.jellyfin import JellyfinServer
 
         monkeypatch.setattr(settings, "jellyfin_url", "http://jf.example")
         monkeypatch.setattr(settings, "jellyfin_api_key", "k")
@@ -200,21 +199,22 @@ class TestVerificationIsNamespaceIndependent:
         )
 
         assert str(settings.m3u_path("roadtrip")).startswith(str(music_root))
-        assert jellyfin.find_playlist_for_slug("roadtrip") == "pl-1"
-        assert jellyfin.find_playlist_for_slug("other") == "pl-2"
-        assert jellyfin.find_playlist_for_slug("missing") is None
+        server = JellyfinServer()
+        assert server.find_playlist_for_slug("roadtrip") == "pl-1"
+        assert server.find_playlist_for_slug("other") == "pl-2"
+        assert server.find_playlist_for_slug("missing") is None
 
     def test_rollback_tells_the_server_too(self, scenario, monkeypatch):
         """Restoring the m3u on disk isn't enough -- Jellyfin keeps serving
         what it last indexed."""
-        scans = []
-        monkeypatch.setattr(jellyfin, "trigger_scan", lambda: scans.append(1))
-
         plan = reconcile.preview()
+        before = scenario["server"].scans
         with mock.patch.object(
             reconcile, "_verify_playlists_resolve", return_value=(False, "timed out")
         ):
             reconcile.apply(plan["plan_token"], ["v1"])
 
-        assert scans, "rollback left the server showing the backed-out replacement"
+        assert scenario["server"].scans > before, (
+            "rollback left the server showing the backed-out replacement"
+        )
         assert scenario["path"].exists()
