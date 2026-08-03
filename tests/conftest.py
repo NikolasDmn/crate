@@ -11,6 +11,7 @@ import os
 import sys
 from pathlib import Path
 
+import httpx
 import pytest
 
 os.environ.setdefault("MUSIC_ROOT", "/tmp/crate-tests-placeholder")
@@ -120,6 +121,25 @@ def _no_cached_backend():
     mediaserver.reset()
     yield
     mediaserver.reset()
+
+
+@pytest.fixture
+def mock_http(monkeypatch):
+    """Install a handler for every outbound httpx request.
+
+    Adapters are tested against this rather than a live server, so the tests
+    can assert on the exact request shape -- which is where the safety
+    properties live (the library scope must be on every query).
+    """
+
+    def install(handler):
+        transport = httpx.MockTransport(handler)
+        real = httpx.Client
+        monkeypatch.setattr(
+            httpx, "Client", lambda *a, **kw: real(*a, **{**kw, "transport": transport})
+        )
+
+    return install
 
 
 @pytest.fixture

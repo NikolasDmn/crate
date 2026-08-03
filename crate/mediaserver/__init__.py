@@ -18,6 +18,7 @@ import logging
 from ..config import settings
 from .base import Candidate, LookupFailed, MediaServer, NullServer
 from .jellyfin import JellyfinServer
+from .navidrome import NavidromeServer
 
 log = logging.getLogger(__name__)
 
@@ -27,6 +28,7 @@ __all__ = [
     "MediaServer",
     "NullServer",
     "JellyfinServer",
+    "NavidromeServer",
     "active",
     "active_name",
     "select",
@@ -36,6 +38,7 @@ __all__ = [
 # Adding a backend should be exactly this: one adapter module, one entry here.
 _REGISTRY: dict[str, type[MediaServer]] = {
     "jellyfin": JellyfinServer,
+    "navidrome": NavidromeServer,
 }
 
 _NONE_ALIASES = {"none", "null", "off", "disabled"}

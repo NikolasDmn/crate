@@ -28,6 +28,16 @@ class Settings(BaseSettings):
     jellyfin_path_from: str = ""
     jellyfin_path_to: str = ""
 
+    # Navidrome speaks Subsonic; these are the standard credentials for it.
+    # Deliberately NO navidrome_music_root, unlike v0.2: with library-scoped
+    # search and real absolute paths, crate never resolves, translates or
+    # even sees the user's library filesystem. That was the whole
+    # path-arithmetic surface both v0.2 data-loss bugs lived in, and it is
+    # not coming back for a second backend.
+    navidrome_url: str = ""
+    navidrome_username: str = ""
+    navidrome_password: str = ""
+
     sync_interval_hours: float = 12.0
     # How often the scheduler wakes up to check which synced playlists are due.
     scheduler_poll_minutes: float = 15.0
@@ -60,8 +70,10 @@ class Settings(BaseSettings):
     # automated and is not governed by this flag.
     dedupe_enabled: bool = True
 
-    # Comma-separated Jellyfin library ids holding the user's OWN music --
-    # the ones crate may defer to but must never modify. Every candidate
+    # Comma-separated library ids holding the user's OWN music -- the ones
+    # crate may defer to but must never modify. Backend-neutral on purpose:
+    # Jellyfin calls these library ids, Navidrome calls them libraries and
+    # exposes them to Subsonic as musicFolderId. Every candidate
     # lookup is scoped server-side to these ids, so crate's own library is
     # not merely filtered out of the results, it is never in them.
     #

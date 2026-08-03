@@ -22,6 +22,65 @@ from crate import matching
 from crate.config import settings
 from crate.mediaserver import LookupFailed
 from crate.mediaserver.jellyfin import JellyfinServer
+from crate.mediaserver.navidrome import NavidromeServer
+
+
+class Backend:
+    """One configured adapter, plus the two things a test needs to poke at
+    it: how to read the library scope off an outbound request, and what an
+    empty successful answer looks like in that server's dialect.
+
+    Everything asserted through this fixture is a property of the *port*, so
+    every backend has to pass all of it. A new adapter that cannot is not
+    safe to ship.
+    """
+
+    def __init__(self, name, server, scope_of, empty_json):
+        self.name = name
+        self.server = server
+        self.scope_of = scope_of
+        self.empty_json = empty_json
+
+
+def _jellyfin_backend(monkeypatch, *, libraries):
+    monkeypatch.setattr(settings, "jellyfin_url", "http://jf.example")
+    monkeypatch.setattr(settings, "jellyfin_api_key", "k")
+    monkeypatch.setattr(settings, "jellyfin_user_id", "u")
+    monkeypatch.setattr(settings, "external_library_ids", libraries)
+    return Backend(
+        "jellyfin",
+        JellyfinServer(),
+        lambda params: params.get_list("ParentId"),
+        {"Items": []},
+    )
+
+
+def _navidrome_backend(monkeypatch, *, libraries):
+    monkeypatch.setattr(settings, "navidrome_url", "http://nd.example")
+    monkeypatch.setattr(settings, "navidrome_username", "crate")
+    monkeypatch.setattr(settings, "navidrome_password", "pw")
+    monkeypatch.setattr(settings, "external_library_ids", libraries)
+    return Backend(
+        "navidrome",
+        NavidromeServer(),
+        lambda params: params.get_list("musicFolderId"),
+        {"subsonic-response": {"status": "ok", "searchResult3": {"song": []}}},
+    )
+
+
+_BACKEND_BUILDERS = {"jellyfin": _jellyfin_backend, "navidrome": _navidrome_backend}
+
+
+@pytest.fixture(params=sorted(_BACKEND_BUILDERS))
+def backend(request, music_root, monkeypatch):
+    """A search-capable backend, one per supported media server."""
+    return _BACKEND_BUILDERS[request.param](monkeypatch, libraries="LIB_A,LIB_B")
+
+
+@pytest.fixture(params=sorted(_BACKEND_BUILDERS))
+def unallowlisted_backend(request, music_root, monkeypatch):
+    """The same, with no library allowlist configured."""
+    return _BACKEND_BUILDERS[request.param](monkeypatch, libraries="")
 
 
 class TestSelfMatchIsStructurallyImpossible:
@@ -55,79 +114,69 @@ class TestSelfMatchIsStructurallyImpossible:
         with pytest.raises(LookupFailed):
             JellyfinServer().search_external("Anything")
 
-    def test_search_is_scoped_to_allowlisted_libraries(self, music_root, monkeypatch):
-        """Every request must carry ParentId set to an allowlisted library.
+    def test_no_backend_will_search_without_an_allowlist(self, unallowlisted_backend):
+        """The same refusal, on every backend. An adapter that searches
+        unscoped and filters afterwards is the v0.2 design."""
+        assert not unallowlisted_backend.server.match_capable()
+        with pytest.raises(LookupFailed):
+            unallowlisted_backend.server.search_external("Anything")
+
+    def test_search_is_scoped_to_allowlisted_libraries(self, backend, mock_http):
+        """Every request must confine itself server-side to an allowlisted
+        library.
 
         This is the whole safety property: crate's own library is never
         queried, so a self-match cannot be returned and then have to be
-        filtered out by fallible path arithmetic.
+        filtered out by fallible path arithmetic. Jellyfin spells the scope
+        ParentId and Navidrome spells it musicFolderId; the requirement is
+        the same.
         """
-        monkeypatch.setattr(settings, "jellyfin_url", "http://jf.example")
-        monkeypatch.setattr(settings, "jellyfin_api_key", "k")
-        monkeypatch.setattr(settings, "jellyfin_user_id", "u")
-        monkeypatch.setattr(settings, "external_library_ids", "LIB_A,LIB_B")
-
         seen = []
 
         def handler(request: httpx.Request) -> httpx.Response:
-            seen.append(dict(request.url.params))
-            return httpx.Response(200, json={"Items": []})
+            seen.append(backend.scope_of(request.url.params))
+            return httpx.Response(200, json=backend.empty_json)
 
-        transport = httpx.MockTransport(handler)
-        real_client = httpx.Client
+        mock_http(handler)
+        backend.server.search_external("Song")
 
-        def client_factory(*a, **kw):
-            kw["transport"] = transport
-            return real_client(*a, **kw)
-
-        monkeypatch.setattr(httpx, "Client", client_factory)
-        JellyfinServer().search_external("Song")
-
-        assert [p["ParentId"] for p in seen] == ["LIB_A", "LIB_B"]
-        assert all(p["Recursive"] == "true" for p in seen)
+        assert seen, "no request was made at all"
+        for scope in seen:
+            assert scope, f"{backend.name} issued an unscoped query"
+            assert set(scope) <= {"LIB_A", "LIB_B"}
+        assert sorted({lib for scope in seen for lib in scope}) == ["LIB_A", "LIB_B"]
 
 
 class TestUnknownIsNeverAMatch:
     """1b18829: an unanswerable lookup must be distinguishable from an
     answered one that found nothing. Conflating them is what let dedupe
-    silently disable itself for a whole release."""
+    silently disable itself for a whole release.
 
-    @pytest.fixture(autouse=True)
-    def _configured(self, music_root, monkeypatch):
-        monkeypatch.setattr(settings, "jellyfin_url", "http://jf.example")
-        monkeypatch.setattr(settings, "jellyfin_api_key", "k")
-        monkeypatch.setattr(settings, "jellyfin_user_id", "u")
-        monkeypatch.setattr(settings, "external_library_ids", "LIB_A")
+    Every backend has to honour this, so every backend is checked.
+    """
 
-    def _with_transport(self, monkeypatch, handler):
-        transport = httpx.MockTransport(handler)
-        real_client = httpx.Client
-        monkeypatch.setattr(
-            httpx, "Client", lambda *a, **kw: real_client(*a, **{**kw, "transport": transport})
-        )
-
-    def test_http_error_raises_rather_than_returning_empty(self, monkeypatch):
-        self._with_transport(monkeypatch, lambda r: httpx.Response(500, text="boom"))
+    def test_http_error_raises_rather_than_returning_empty(self, backend, mock_http):
+        mock_http(lambda r: httpx.Response(500, text="boom"))
         with pytest.raises(LookupFailed):
-            JellyfinServer().search_external("Song")
+            backend.server.search_external("Song")
 
-    def test_timeout_raises(self, monkeypatch):
+    def test_timeout_raises(self, backend, mock_http):
         def handler(request):
             raise httpx.ConnectTimeout("timed out")
 
-        self._with_transport(monkeypatch, handler)
+        mock_http(handler)
         with pytest.raises(LookupFailed):
-            JellyfinServer().search_external("Song")
+            backend.server.search_external("Song")
 
-    def test_malformed_json_raises(self, monkeypatch):
-        self._with_transport(monkeypatch, lambda r: httpx.Response(200, text="<html>nope"))
+    def test_malformed_json_raises(self, backend, mock_http):
+        mock_http(lambda r: httpx.Response(200, text="<html>nope"))
         with pytest.raises(LookupFailed):
-            JellyfinServer().search_external("Song")
+            backend.server.search_external("Song")
 
-    def test_empty_result_is_a_successful_answer(self, monkeypatch):
+    def test_empty_result_is_a_successful_answer(self, backend, mock_http):
         """The one case that legitimately means 'no duplicate'."""
-        self._with_transport(monkeypatch, lambda r: httpx.Response(200, json={"Items": []}))
-        assert JellyfinServer().search_external("Song") == []
+        mock_http(lambda r: httpx.Response(200, json=backend.empty_json))
+        assert backend.server.search_external("Song") == []
 
     def test_lookup_failure_does_not_stop_the_pull(self, music_root, fake_server, monkeypatch):
         """A failed lookup must fall through to downloading, never to
