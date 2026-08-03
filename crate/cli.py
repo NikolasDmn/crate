@@ -5,7 +5,7 @@ import sys
 
 import typer
 
-from . import __version__, core, db, migration
+from . import __version__, core, db, mediaserver, migration
 from .config import settings
 
 logging.basicConfig(level=settings.log_level)
@@ -155,7 +155,7 @@ def rm(
 
 @app.command()
 def rescan(playlist_name: str = typer.Argument(None)) -> None:
-    """Regenerate m3u(s) + trigger a Jellyfin scan without downloading."""
+    """Regenerate m3u(s) + trigger a media server scan without downloading."""
     if playlist_name:
         core.rescan(playlist_name)
     else:
@@ -272,7 +272,13 @@ def migrate_cmd(
 
 @app.command()
 def status() -> None:
-    """Show last run + per-playlist track counts."""
+    """Show the active media server, last run + per-playlist track counts."""
+    server = mediaserver.active()
+    reason = server.unavailable_reason()
+    typer.echo(
+        f"media server: {server.name}"
+        + ("" if server.match_capable() else f" (library matching off: {reason})")
+    )
     with db.get_conn() as conn:
         playlists = db.list_playlists(conn)
     if not playlists:

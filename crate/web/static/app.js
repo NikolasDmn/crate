@@ -433,7 +433,11 @@ function renderReconcile(plan) {
   if (!plan.proposals.length) {
     const p = document.createElement("p");
     p.className = "deck-message";
-    p.textContent = "Nothing in the pool is duplicated in your own library.";
+    // "matching is off" and "matching found nothing" look identical unless
+    // one of them says so.
+    p.textContent = plan.unavailable_reason
+      ? `Library matching is off: ${plan.unavailable_reason}`
+      : "Nothing in the pool is duplicated in your own library.";
     recBody.appendChild(p);
     recSummary.textContent = "";
     recApplyBtn.disabled = true;
@@ -572,7 +576,7 @@ recApplyBtn?.addEventListener("click", async () => {
   if (!confirm(`Delete ${ids.length} pool file(s)? This cannot be undone.`)) return;
 
   recApplyBtn.disabled = true;
-  recSummary.textContent = "verifying against Jellyfin…";
+  recSummary.textContent = `verifying against ${recPlan.media_server || "your media server"}…`;
   try {
     const resp = await fetch("/reconcile/apply", {
       method: "POST",

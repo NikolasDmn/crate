@@ -115,6 +115,7 @@ def _empty_plan(reason: str | None) -> dict:
         "max_per_apply": None,
         "plan_token": _token([]),
         "unavailable_reason": reason,
+        "media_server": mediaserver.active().name,
     }
 
 
@@ -208,6 +209,7 @@ def preview() -> dict:
         "max_per_apply": None,  # unlimited; kept so the UI can stay generic
         "plan_token": _token(proposals),
         "unavailable_reason": None,
+        "media_server": server.name,
     }
 
 

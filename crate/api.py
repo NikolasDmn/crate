@@ -234,4 +234,10 @@ def manual_scan():
 
 @app.get("/health")
 def health():
-    return {"status": "ok", "version": __version__}
+    server = mediaserver.active()
+    return {
+        "status": "ok",
+        "version": __version__,
+        "media_server": server.name,
+        "library_matching": server.match_capable(),
+    }

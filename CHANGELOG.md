@@ -4,6 +4,46 @@ All notable changes to this project are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). This project uses
 [semantic versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **Navidrome support.** crate now talks to Jellyfin *or* Navidrome, with
+  the same features on both: library scanning, `.m3u` playlists,
+  skip-download matching against your own library, and `reconcile`. Set
+  `MEDIA_SERVER=jellyfin|navidrome|none` to choose, or leave it blank and
+  crate infers from whichever connection section is filled in. It refuses
+  to start if two are configured and nothing says which to use.
+- `NAVIDROME_URL`, `NAVIDROME_USERNAME`, `NAVIDROME_PASSWORD`. Notably *not*
+  `NAVIDROME_MUSIC_ROOT`, which 0.2 needed: crate no longer resolves,
+  translates or even sees the user's library filesystem on any backend.
+- `POST /scan` replaces `POST /jellyfin/scan`, which still works.
+- `GET /health` and `crate status` report the active media server and
+  whether library matching is on.
+
+### Changed
+
+- The Jellyfin integration moved behind a media-server port
+  (`crate/mediaserver/`). Core owns every decision — what counts as the same
+  recording, what may be deleted, what proof is required first — and a
+  backend only translates. Jellyfin behaviour is unchanged.
+- `.m3u` files now declare `#PLAYLIST:<slug>`. `reconcile` finds a playlist
+  by name on the server before it will delete anything, and that lookup
+  should not depend on each server's filename convention. The declared name
+  is the filename stem servers were already using.
+- Duration bounds are tightened per backend rather than assumed exact.
+  Subsonic reports whole truncated seconds, so on Navidrome
+  `MATCH_DURATION_TOLERANCE_MS` and `reconcile`'s internal bound each lose a
+  second — it matches strictly less there, never more.
+- Switching media servers now invalidates stored references to your own
+  library and re-resolves them on the next sync, instead of leaving every
+  playlist pointing at item ids from the previous server.
+
+### Fixed
+
+- `README.md` and `.env.example` documented `NAVIDROME_*` variables that no
+  code had read since 0.3.0 removed the backend.
+
 ## [0.3.5] - 2026-07-31
 
 ### Fixed
