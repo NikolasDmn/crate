@@ -322,6 +322,35 @@ def get_external_track(conn: sqlite3.Connection, external_id: int) -> Optional[d
     return dict(row) if row else None
 
 
+def list_external_tracks(
+    conn: sqlite3.Connection, *, missing_only: bool = False
+) -> list[dict]:
+    sql = "SELECT * FROM external_tracks"
+    if missing_only:
+        sql += " WHERE missing_since IS NOT NULL"
+    return [dict(r) for r in conn.execute(sql + " ORDER BY id")]
+
+
+def repoint_external_track(
+    conn: sqlite3.Connection,
+    external_id: int,
+    *,
+    server_item_id: str,
+    server_path: str,
+) -> None:
+    """Point an existing external row at the same recording on a different
+    server, in place.
+
+    In place, and not via upsert, because playlist_items reference this row
+    by id -- replacing it would orphan every playlist entry that uses it.
+    """
+    conn.execute(
+        "UPDATE external_tracks SET server_item_id = ?, server_path = ?, missing_since = NULL "
+        "WHERE id = ?",
+        (server_item_id, server_path, external_id),
+    )
+
+
 def mark_external_missing(conn: sqlite3.Connection, external_id: int) -> None:
     """Record that the server stopped resolving this item. Only stamps the
     first sighting, so the caller can tell how long it's been gone."""

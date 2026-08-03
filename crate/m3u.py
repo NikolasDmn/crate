@@ -43,7 +43,13 @@ def regenerate(slug: str) -> Path:
     settings.playlists_dir.mkdir(parents=True, exist_ok=True)
     m3u_path = settings.m3u_path(slug)
 
-    lines = ["#EXTM3U"]
+    # The name the media server will show, stated rather than inferred.
+    # Servers otherwise fall back to their own convention -- Navidrome names
+    # an imported playlist after the #PLAYLIST directive and only guesses
+    # without one -- and reconcile finds a playlist by this name before it
+    # will delete anything. Deriving it from the slug keeps that lookup
+    # deterministic, and matches the filename servers were already using.
+    lines = ["#EXTM3U", f"#PLAYLIST:{slug}"]
     for row in rows:
         if not row.get("path"):
             # Membership row whose target vanished from the DB. Skipping it

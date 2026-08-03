@@ -36,6 +36,10 @@ WEB_DIR = Path(__file__).parent / "web"
 async def lifespan(app: FastAPI):
     settings.ensure_dirs()
     db.init_db()
+    # Resolved first, and deliberately outside the try below: an ambiguous
+    # media-server configuration is a refusal to start, not something to
+    # report as a failed migration.
+    log.info("media server: %s", mediaserver.active_name())
     # Storage migration runs before anything can sync. On failure crate
     # stays up (so the UI can explain itself) but refuses to sync, rather
     # than serving empty playlists off an unmigrated pool and letting the
@@ -55,6 +59,7 @@ async def lifespan(app: FastAPI):
     except Exception as exc:  # noqa: BLE001 -- must not take the service down silently
         log.exception("storage migration failed")
         core.set_migration_error(str(exc))
+    core.note_backend_switch()
     events.bind_loop(asyncio.get_running_loop())
     scheduler.start()
     yield

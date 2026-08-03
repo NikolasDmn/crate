@@ -198,6 +198,88 @@ def _resolve_from_library(entries: list) -> dict[str, int]:
     return resolved
 
 
+_BACKEND_META_KEY = "active_backend"
+
+
+def note_backend_switch() -> bool:
+    """Detect a change of media server, and invalidate what it invalidates.
+
+    An external_tracks row is a pointer into someone else's library: a
+    server item id and a path that mean nothing anywhere but the server that
+    reported them. Point crate at a different server and every one of those
+    pointers is stale, while still looking perfectly valid in the database.
+
+    So a switch flags them all as missing rather than trusting them. Nothing
+    is deleted and no playlist is emptied -- the rows stay, and the next pull
+    re-resolves them against the new server (see reresolve_missing_external).
+
+    Only a change between two *configured* backends counts. First-time setup
+    and teardown are not switches: there was nothing being resolved before,
+    or there is nothing resolving now.
+    """
+    current = mediaserver.active_name()
+    with db.get_conn() as conn:
+        previous = db.get_meta(conn, _BACKEND_META_KEY)
+        db.set_meta(conn, _BACKEND_META_KEY, current)
+
+        if not previous or previous == current:
+            return False
+        unconfigured = mediaserver.NullServer.name
+        if previous == unconfigured or current == unconfigured:
+            return False
+
+        rows = db.list_external_tracks(conn)
+        for row in rows:
+            db.mark_external_missing(conn, row["id"])
+
+    # Loud: until the next pull re-resolves them, every playlist entry that
+    # points at the user's own library is pointing at the wrong server.
+    log.error(
+        "media server changed from %s to %s -- %d external track reference(s) are stale "
+        "and will be re-resolved on the next sync of the playlists using them",
+        previous,
+        current,
+        len(rows),
+    )
+    return True
+
+
+def reresolve_missing_external() -> int:
+    """Re-point stale external references at the current server.
+
+    Purely additive, like every other matching path: a row that cannot be
+    re-resolved is left flagged rather than deleted, and the track stays in
+    the playlist. Worst case the server cannot resolve that one line, which
+    is what was already happening.
+    """
+    server = mediaserver.active()
+    if not server.match_capable():
+        return 0
+
+    with db.get_conn() as conn:
+        rows = db.list_external_tracks(conn, missing_only=True)
+    if not rows:
+        return 0
+
+    fixed = 0
+    for row in rows:
+        try:
+            cand = find_external_match(row["title"], row["artist"], row["duration_ms"])
+        except mediaserver.LookupFailed as exc:
+            log.warning("could not re-resolve %r against %s: %s", row["title"], server.name, exc)
+            continue
+        if cand is None:
+            continue
+        with db.get_conn() as conn:
+            db.repoint_external_track(
+                conn, row["id"], server_item_id=cand.item_id, server_path=cand.server_path
+            )
+        fixed += 1
+
+    log.info("re-resolved %d/%d external reference(s) against %s", fixed, len(rows), server.name)
+    return fixed
+
+
 def backfill_pool_metadata() -> int:
     """Fill in artist/duration for pool rows that lack them, from the files.
 
@@ -396,6 +478,10 @@ def pull_playlist(
                     f"source playlist listed 0 entries but {slug!r} currently has "
                     f"{existing_count} -- refusing to empty it on a possibly transient failure"
                 )
+
+            # Anything left stale by a backend switch gets one more chance to
+            # find itself on the new server before this playlist is rebuilt.
+            reresolve_missing_external()
 
             # Ask the user's own library first. Anything it already has is
             # marked in the download archive so yt-dlp skips it entirely --
