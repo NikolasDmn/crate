@@ -4,24 +4,38 @@ All notable changes to this project are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). This project uses
 [semantic versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.4.0] - 2026-08-23
+
+The container now keeps yt-dlp current on its own. Nothing about the
+library, the database or the on-disk layout changes -- upgrading is a
+straight image pull.
 
 ### Added
 
-- The container now keeps yt-dlp current on its own: a new
-  `docker-entrypoint.sh` upgrades it once at start and then every
-  `YTDLP_UPDATE_INTERVAL_HOURS` (default 24). YouTube breaks yt-dlp's
-  extractors far more often than crate is released, so an image-pinned
-  yt-dlp starts failing downloads well before the next crate image exists.
+- **yt-dlp is upgraded inside the container**, by a new
+  `docker-entrypoint.sh`: once before the app starts, then every
+  `YTDLP_UPDATE_INTERVAL_HOURS` (default 24) for as long as it runs.
+  YouTube breaks yt-dlp's extractors far more often than crate is
+  released, so an image-pinned yt-dlp starts failing downloads well before
+  the next crate image exists.
 
   Set `YTDLP_AUTO_UPDATE=false` to stay on exactly what the image shipped
   with. Both passes are best-effort -- a failed or slow upgrade is logged
-  and the installed version keeps serving -- and the startup one is capped
-  at 120s so an unreachable PyPI cannot wedge boot.
+  and the installed version keeps serving -- and any single upgrade is
+  capped at 120s, so an unreachable PyPI cannot wedge boot.
 
-  Note that crate imports `yt_dlp` as a library, so only the startup pass
-  changes what the running process uses; the periodic pass writes the new
-  version to disk and logs that a restart is needed to pick it up.
+  Note that crate imports `yt_dlp` as a library rather than shelling out
+  to it, so only the startup pass changes what the running process uses.
+  The periodic pass writes the new version to disk and logs that a restart
+  is needed to pick it up; it deliberately does not restart the app, which
+  would kill an in-flight download.
+
+### Changed
+
+- The Docker `HEALTHCHECK`'s `--start-period` goes from 10s to 150s, to
+  cover the startup yt-dlp upgrade -- nothing is listening on port 8000
+  until it finishes. A healthy reply ends the period early, so a fast pull
+  costs nothing.
 
 ## [0.3.5] - 2026-07-31
 
