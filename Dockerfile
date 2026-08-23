@@ -24,11 +24,20 @@ COPY pyproject.toml .
 COPY crate ./crate
 RUN pip install --no-cache-dir .
 
-ENV MUSIC_ROOT=/data/music-misc
+COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+RUN chmod +x /usr/local/bin/docker-entrypoint.sh
+
+ENV MUSIC_ROOT=/data/music-misc \
+    YTDLP_AUTO_UPDATE=true \
+    YTDLP_UPDATE_INTERVAL_HOURS=24
 VOLUME /data/music-misc
 EXPOSE 8000
 
-HEALTHCHECK --interval=30s --timeout=5s --start-period=10s \
+# start-period covers the entrypoint's startup yt-dlp upgrade (bounded at
+# 120s there), during which nothing is listening on 8000 yet. A healthy
+# reply ends the period early, so this costs nothing on a fast pull.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=150s \
     CMD curl -f http://localhost:8000/health || exit 1
 
+ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]
 CMD ["uvicorn", "crate.api:app", "--host", "0.0.0.0", "--port", "8000"]

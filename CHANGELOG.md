@@ -4,6 +4,25 @@ All notable changes to this project are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). This project uses
 [semantic versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- The container now keeps yt-dlp current on its own: a new
+  `docker-entrypoint.sh` upgrades it once at start and then every
+  `YTDLP_UPDATE_INTERVAL_HOURS` (default 24). YouTube breaks yt-dlp's
+  extractors far more often than crate is released, so an image-pinned
+  yt-dlp starts failing downloads well before the next crate image exists.
+
+  Set `YTDLP_AUTO_UPDATE=false` to stay on exactly what the image shipped
+  with. Both passes are best-effort -- a failed or slow upgrade is logged
+  and the installed version keeps serving -- and the startup one is capped
+  at 120s so an unreachable PyPI cannot wedge boot.
+
+  Note that crate imports `yt_dlp` as a library, so only the startup pass
+  changes what the running process uses; the periodic pass writes the new
+  version to disk and logs that a restart is needed to pick it up.
+
 ## [0.3.5] - 2026-07-31
 
 ### Fixed

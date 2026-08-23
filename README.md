@@ -55,6 +55,7 @@ YouTube-playlist workflow specifically.
 - [How it works](#how-it-works)
 - [Quick start (Docker)](#quick-start-docker)
 - [Configuration reference](#configuration-reference)
+- [Keeping yt-dlp current](#keeping-yt-dlp-current)
 - [Web UI](#web-ui)
 - [CLI reference](#cli-reference)
 - [HTTP API reference](#http-api-reference)
@@ -181,6 +182,8 @@ services:
       - MUSICBRAINZ_LOOKUP=${MUSICBRAINZ_LOOKUP:-true}
       - PRUNE_REMOVED=${PRUNE_REMOVED:-false}
       - DEDUPE_ENABLED=${DEDUPE_ENABLED:-true}
+      - YTDLP_AUTO_UPDATE=${YTDLP_AUTO_UPDATE:-true}
+      - YTDLP_UPDATE_INTERVAL_HOURS=${YTDLP_UPDATE_INTERVAL_HOURS:-24}
     restart: unless-stopped
 ```
 
@@ -207,6 +210,8 @@ MUSICBRAINZ_LOOKUP=true
 PRUNE_REMOVED=false
 DEDUPE_ENABLED=true
 MATCH_DURATION_TOLERANCE_MS=3000
+YTDLP_AUTO_UPDATE=true
+YTDLP_UPDATE_INTERVAL_HOURS=24
 ```
 
 Then:
@@ -250,7 +255,42 @@ silently skipped if unconfigured.
 | `MUSICBRAINZ_CONTACT` | `crate-app (no-contact-configured)` | Contact string MusicBrainz asks automated clients for. |
 | `MUSICBRAINZ_TIMEOUT_SECONDS` | `5.0` | Per-lookup timeout. |
 | `PRUNE_REMOVED` | `false` | If `true`, a pool file that no playlist references any more is deleted on the next sync. Turns on crate's own bookkeeping, not on any match. |
+| `YTDLP_AUTO_UPDATE` | `true` | Whether the container upgrades yt-dlp on start and periodically thereafter. See [Keeping yt-dlp current](#keeping-yt-dlp-current). Docker only — read by the entrypoint, not by `config.py`. |
+| `YTDLP_UPDATE_INTERVAL_HOURS` | `24` | How often the running container re-checks for a newer yt-dlp. Ignored when `YTDLP_AUTO_UPDATE` is off. |
 | `LOG_LEVEL` | `INFO` | Standard Python logging level. |
+
+## Keeping yt-dlp current
+
+YouTube breaks yt-dlp's extractors far more often than crate is released, so
+a yt-dlp frozen at image build time starts failing downloads well before the
+next crate image. `docker-entrypoint.sh` therefore runs
+`pip install --upgrade yt-dlp` **once at container start**, then again every
+`YTDLP_UPDATE_INTERVAL_HOURS` for as long as the container runs.
+
+Both passes are best-effort: a failed or slow upgrade is logged and the
+already-installed yt-dlp keeps serving. The startup pass is capped at 120s so
+an unreachable PyPI can't wedge boot (which is what the Docker
+`HEALTHCHECK`'s 150s `--start-period` covers).
+
+One caveat worth knowing: crate imports `yt_dlp` as a Python library rather
+than shelling out to the binary, so **only the startup pass changes what the
+running process uses.** The periodic pass writes the new version to disk and
+says so in the logs, but the app keeps using the version it imported at
+startup until the container restarts. If you already restart on a schedule
+(Watchtower, a nightly `docker compose up -d`, etc.), the startup pass alone
+covers you and you can leave the interval long.
+
+Upgrades live in the container's filesystem, not the image, so recreating the
+container reverts to the image's pinned version — and the next start
+immediately upgrades it again.
+
+Set `YTDLP_AUTO_UPDATE=false` to disable all of this and stay on exactly what
+the image shipped with:
+
+```
+docker compose logs crate | grep entrypoint
+[entrypoint] 2026-08-23 04:00:11 yt-dlp auto-update off (YTDLP_AUTO_UPDATE=false), staying on 2026.07.21
+```
 
 ## Web UI
 
