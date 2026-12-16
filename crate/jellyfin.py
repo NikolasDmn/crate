@@ -139,6 +139,51 @@ def search_external(title: str, limit: int = 25) -> list[Candidate]:
     return results
 
 
+def list_external_audio(page_size: int = 500) -> list[Candidate]:
+    """Every audio item in the user's OWN libraries, for the fingerprint
+    index. Same allowlist scoping as search_external, so crate's own files
+    can never be indexed. Raises LookupFailed if any page can't be read: a
+    partial listing would look like deleted items and drop them from the
+    index."""
+    library_ids = settings.external_library_id_list
+    if not is_configured() or not library_ids:
+        raise LookupFailed("no external libraries configured")
+
+    url = f"{settings.jellyfin_url.rstrip('/')}/Items"
+    results: list[Candidate] = []
+    for library_id in library_ids:
+        start = 0
+        while True:
+            params = {
+                "userId": settings.jellyfin_user_id,
+                "ParentId": library_id,
+                "IncludeItemTypes": "Audio",
+                "Recursive": "true",
+                "Fields": "Path,ArtistItems,MediaSources,RunTimeTicks",
+                "SortBy": "SortName",
+                "StartIndex": start,
+                "Limit": page_size,
+            }
+            try:
+                with httpx.Client(timeout=60.0) as client:
+                    resp = client.get(url, headers=_auth_headers(), params=params)
+                resp.raise_for_status()
+                data = resp.json()
+            except httpx.HTTPError as exc:
+                raise LookupFailed(f"Jellyfin listing failed: {exc}") from exc
+            except ValueError as exc:
+                raise LookupFailed(f"Jellyfin returned unparseable JSON: {exc}") from exc
+            items = data.get("Items", [])
+            for item in items:
+                cand = _parse_candidate(item)
+                if cand is not None:
+                    results.append(cand)
+            start += len(items)
+            if not items or start >= int(data.get("TotalRecordCount") or 0):
+                break
+    return results
+
+
 def get_item(item_id: str) -> dict | None:
     """Fetch one item by id. None means the server answered and does not
     have it; LookupFailed means we couldn't ask."""

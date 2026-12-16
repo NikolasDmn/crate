@@ -102,6 +102,32 @@ CREATE INDEX IF NOT EXISTS idx_playlist_items_video    ON playlist_items(video_i
 CREATE INDEX IF NOT EXISTS idx_playlist_items_external ON playlist_items(external_id);
 CREATE INDEX IF NOT EXISTS idx_pool_tracks_path        ON pool_tracks(path);
 
+-- Chromaprint fingerprints of the user's OWN library, keyed by Jellyfin
+-- item id. Only filled from allowlisted-library listings (see
+-- fingerprint.index_library). fingerprint is NULL when it couldn't be
+-- computed; error says why, and the item is retried on a later pass.
+CREATE TABLE IF NOT EXISTS library_fingerprints (
+    item_id     TEXT PRIMARY KEY,
+    server_path TEXT NOT NULL,
+    title       TEXT,
+    artist      TEXT,
+    duration_ms INTEGER,
+    container   TEXT,
+    fingerprint BLOB,
+    error       TEXT,
+    indexed_at  TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_library_fingerprints_duration
+    ON library_fingerprints(duration_ms);
+
+-- Cached fingerprints of pool files. No foreign key: this is a cache, and
+-- it must never be the thing that blocks a pool row from being removed.
+CREATE TABLE IF NOT EXISTS pool_fingerprints (
+    video_id    TEXT PRIMARY KEY,
+    fingerprint BLOB NOT NULL
+);
+
 -- Small persistent key/value store for crate's own bookkeeping (schema
 -- version, migration state).
 CREATE TABLE IF NOT EXISTS meta (
@@ -287,6 +313,7 @@ def delete_pool_track(conn: sqlite3.Connection, video_id: str) -> None:
     references it -- that FK is the last line of defence against deleting a
     file a playlist still needs, and callers are expected to let it fire
     rather than pre-checking and racing."""
+    conn.execute("DELETE FROM pool_fingerprints WHERE video_id = ?", (video_id,))
     conn.execute("DELETE FROM pool_tracks WHERE video_id = ?", (video_id,))
 
 
@@ -535,6 +562,97 @@ def recent_runs(conn: sqlite3.Connection, slug: str, limit: int = 20) -> list[di
         "SELECT * FROM runs WHERE slug = ? ORDER BY id DESC LIMIT ?", (slug, limit)
     ).fetchall()
     return [dict(r) for r in rows]
+
+
+# --- fingerprints ---------------------------------------------------------
+
+
+def upsert_library_fingerprint(
+    conn: sqlite3.Connection,
+    *,
+    item_id: str,
+    server_path: str,
+    title: Optional[str],
+    artist: Optional[str],
+    duration_ms: Optional[int],
+    container: Optional[str],
+    fingerprint: Optional[bytes],
+    error: Optional[str],
+) -> None:
+    conn.execute(
+        "INSERT INTO library_fingerprints "
+        "(item_id, server_path, title, artist, duration_ms, container, fingerprint, error, indexed_at) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "
+        "ON CONFLICT(item_id) DO UPDATE SET "
+        "  server_path = excluded.server_path, title = excluded.title, "
+        "  artist = excluded.artist, duration_ms = excluded.duration_ms, "
+        "  container = excluded.container, fingerprint = excluded.fingerprint, "
+        "  error = excluded.error, indexed_at = excluded.indexed_at",
+        (item_id, server_path, title, artist, duration_ms, container, fingerprint, error, _now()),
+    )
+
+
+def indexed_library_item_ids(conn: sqlite3.Connection) -> set[str]:
+    """Items that have a fingerprint. Failed items are left out so the next
+    index pass retries them."""
+    rows = conn.execute(
+        "SELECT item_id FROM library_fingerprints WHERE fingerprint IS NOT NULL"
+    ).fetchall()
+    return {r["item_id"] for r in rows}
+
+
+def delete_library_fingerprints_except(conn: sqlite3.Connection, keep: set[str]) -> int:
+    """Drop index rows for items the server no longer lists."""
+    existing = {r["item_id"] for r in conn.execute("SELECT item_id FROM library_fingerprints")}
+    gone = existing - keep
+    conn.executemany("DELETE FROM library_fingerprints WHERE item_id = ?", [(i,) for i in gone])
+    return len(gone)
+
+
+def library_fingerprints_near(
+    conn: sqlite3.Connection, duration_ms: Optional[int], window_ms: int
+) -> list[sqlite3.Row]:
+    """Fingerprinted library items within window_ms of duration_ms, or all
+    of them when the duration is unknown."""
+    if duration_ms is None:
+        return conn.execute(
+            "SELECT * FROM library_fingerprints WHERE fingerprint IS NOT NULL"
+        ).fetchall()
+    return conn.execute(
+        "SELECT * FROM library_fingerprints WHERE fingerprint IS NOT NULL "
+        "AND duration_ms BETWEEN ? AND ?",
+        (duration_ms - window_ms, duration_ms + window_ms),
+    ).fetchall()
+
+
+def get_library_fingerprint(conn: sqlite3.Connection, item_id: str) -> Optional[bytes]:
+    row = conn.execute(
+        "SELECT fingerprint FROM library_fingerprints WHERE item_id = ?", (item_id,)
+    ).fetchone()
+    return row["fingerprint"] if row else None
+
+
+def library_fingerprint_counts(conn: sqlite3.Connection) -> dict:
+    row = conn.execute(
+        "SELECT COUNT(fingerprint) AS fingerprinted, "
+        "SUM(fingerprint IS NULL) AS unreadable FROM library_fingerprints"
+    ).fetchone()
+    return {"fingerprinted": row["fingerprinted"] or 0, "unreadable": row["unreadable"] or 0}
+
+
+def get_pool_fingerprint(conn: sqlite3.Connection, video_id: str) -> Optional[bytes]:
+    row = conn.execute(
+        "SELECT fingerprint FROM pool_fingerprints WHERE video_id = ?", (video_id,)
+    ).fetchone()
+    return row["fingerprint"] if row else None
+
+
+def set_pool_fingerprint(conn: sqlite3.Connection, video_id: str, fingerprint: bytes) -> None:
+    conn.execute(
+        "INSERT INTO pool_fingerprints (video_id, fingerprint) VALUES (?, ?) "
+        "ON CONFLICT(video_id) DO UPDATE SET fingerprint = excluded.fingerprint",
+        (video_id, fingerprint),
+    )
 
 
 # --- meta -------------------------------------------------------------------

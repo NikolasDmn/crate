@@ -73,6 +73,15 @@ class Settings(BaseSettings):
     # Deletion uses a tighter bound -- see reconcile.
     match_duration_tolerance_ms: int = 3000
 
+    # Audio fingerprint matching (see crate/fingerprint.py). Needs fpcalc,
+    # which the image ships. The library index streams each of the user's
+    # files from Jellyfin once, one at a time, pausing this long between
+    # files so the first pass over a big library stays gentle on its disks.
+    fingerprint_enabled: bool = True
+    fingerprint_index_delay_seconds: float = 3.0
+    # How often to look for new library items to fingerprint.
+    fingerprint_index_interval_hours: float = 24.0
+
     @property
     def external_library_id_list(self) -> list[str]:
         return [s.strip() for s in self.external_library_ids.split(",") if s.strip()]
