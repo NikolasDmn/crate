@@ -4,7 +4,7 @@ All notable changes to this project are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). This project uses
 [semantic versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.4.1] - 2026-12-16
 
 ### Fixed
 
@@ -15,6 +15,11 @@ All notable changes to this project are documented here. Format follows
   "VEVO" suffixes removed. An "Artist - Title" title still wins over the
   channel. Downloaded files get the same cleaned-up artist tag, and
   reconcile ignores the suffix on pool tracks tagged before this fix.
+- **Every Jellyfin call failed with 401 on newer Jellyfin.** With legacy
+  authorization off (the 10.11 default), Jellyfin rejects the
+  `X-Emby-Token` header, so lookups failed and library matching, reconcile
+  and scans silently stopped. crate now sends
+  `Authorization: MediaBrowser Token="..."`, which every version accepts.
 
 ## [0.4.0] - 2026-08-23
 
