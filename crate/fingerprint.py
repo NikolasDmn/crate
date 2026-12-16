@@ -99,15 +99,31 @@ def fingerprint_file(path: Path, timeout: float = 120.0) -> list[int]:
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise FingerprintError(f"fpcalc failed on {path.name}: {exc}") from exc
-    if proc.returncode != 0:
-        raise FingerprintError(
-            f"fpcalc failed on {path.name}: {proc.stderr.decode(errors='replace').strip()}"
-        )
-    return _parse_fpcalc(proc.stdout)
+    return _result(proc.returncode, proc.stdout, proc.stderr, path.name)
 
 
 def _fpcalc_cmd(*args: str) -> list[str]:
-    return [FPCALC, "-raw", "-json", "-length", str(FINGERPRINT_SECONDS), *args]
+    # -ignore-errors: a song shorter than -length ends mid-request, and
+    # fpcalc 1.5 calls that a decode error ("End of file") even though the
+    # fingerprint it prints is complete.
+    return [FPCALC, "-ignore-errors", "-raw", "-json", "-length", str(FINGERPRINT_SECONDS), *args]
+
+
+def _result(returncode: int, stdout: bytes, stderr: bytes, what: str) -> list[int]:
+    """The fingerprint fpcalc printed. A nonzero exit is only a failure if
+    there is no usable fingerprint: fpcalc can exit nonzero after a decode
+    error late in a file while still printing a complete fingerprint."""
+    try:
+        fp = _parse_fpcalc(stdout)
+    except FingerprintError:
+        if returncode != 0:
+            raise FingerprintError(
+                f"fpcalc failed on {what}: {stderr.decode(errors='replace').strip()}"
+            ) from None
+        raise
+    if returncode != 0:
+        log.debug("fpcalc exited %d on %s but printed a fingerprint; using it", returncode, what)
+    return fp
 
 
 def _drain(stream, sink: list[bytes]) -> None:
@@ -182,13 +198,9 @@ def fingerprint_library_item(item_id: str, timeout: float = 300.0) -> list[int]:
             proc.wait()
         for t in readers:
             t.join(timeout=5.0)
-    if proc.returncode != 0:
-        if time.monotonic() > deadline:
-            raise FingerprintError(f"fpcalc timed out on item {item_id}")
-        raise FingerprintError(
-            f"fpcalc failed on item {item_id}: {b''.join(err).decode(errors='replace').strip()}"
-        )
-    return _parse_fpcalc(b"".join(out))
+    if proc.returncode != 0 and time.monotonic() > deadline:
+        raise FingerprintError(f"fpcalc timed out on item {item_id}")
+    return _result(proc.returncode, b"".join(out), b"".join(err), f"item {item_id}")
 
 
 def pack(fp: list[int]) -> bytes:

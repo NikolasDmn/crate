@@ -339,3 +339,57 @@ class TestStreamingPipes:
         with pytest.raises(fingerprint.FingerprintError, match="timed out"):
             fingerprint.fingerprint_library_item("item1", timeout=2)
         assert time.monotonic() - started < 15
+
+
+class TestShortSongs:
+    """fpcalc 1.5 exits 3 ("Error decoding audio frame (End of file)") on
+    songs shorter than the requested two minutes, but still prints the
+    whole fingerprint. Those are real songs, not failures."""
+
+    OUTPUT = "print(json.dumps({'duration': 103, 'fingerprint': list(range(1, 800))}))"
+
+    def test_a_file_whose_fpcalc_exits_nonzero_with_output_is_fingerprinted(
+        self, tmp_path, monkeypatch
+    ):
+        fake = _fake_fpcalc(tmp_path, f"{self.OUTPUT}\nsys.exit(3)")
+        monkeypatch.setattr(fingerprint, "FPCALC", fake)
+        assert len(fingerprint.fingerprint_file(tmp_path / "song.flac")) == 799
+
+    def test_a_streamed_item_whose_fpcalc_exits_nonzero_with_output_is_fingerprinted(
+        self, tmp_path, music_root, monkeypatch
+    ):
+        monkeypatch.setattr(settings, "jellyfin_url", "http://jf.example")
+        transport = httpx.MockTransport(lambda r: httpx.Response(200, content=b"\0" * 1000))
+        real_client = httpx.Client
+        monkeypatch.setattr(
+            httpx, "Client", lambda *a, **kw: real_client(*a, **{**kw, "transport": transport})
+        )
+        fake = _fake_fpcalc(
+            tmp_path, f"sys.stdin.buffer.read()\n{self.OUTPUT}\nsys.exit(3)"
+        )
+        monkeypatch.setattr(fingerprint, "FPCALC", fake)
+        assert len(fingerprint.fingerprint_library_item("item1", timeout=30)) == 799
+
+    def test_nonzero_exit_without_a_fingerprint_is_still_a_failure(self, tmp_path, monkeypatch):
+        fake = _fake_fpcalc(tmp_path, "sys.stderr.write('ERROR: bad file'); sys.exit(2)")
+        monkeypatch.setattr(fingerprint, "FPCALC", fake)
+        with pytest.raises(fingerprint.FingerprintError, match="bad file"):
+            fingerprint.fingerprint_file(tmp_path / "song.flac")
+
+    def test_fpcalc_is_told_to_ignore_decode_errors(self):
+        assert "-ignore-errors" in fingerprint._fpcalc_cmd("-")
+
+    def test_songs_that_failed_before_are_retried_on_the_next_pass(
+        self, music_root, monkeypatch, candidate
+    ):
+        """The fix has to heal rows already stored as failures."""
+        with db.get_conn() as conn:
+            _index(conn, "jf-short", None)
+        monkeypatch.setattr(
+            jellyfin, "list_external_audio", lambda: [candidate(item_id="jf-short")]
+        )
+        monkeypatch.setattr(
+            fingerprint, "fingerprint_library_item", lambda item_id, timeout=300.0: _random_fp(1)
+        )
+        assert fingerprint.index_library(delay_seconds=0)["indexed"] == 1
+        assert fingerprint.index_status()["unreadable"] == 0

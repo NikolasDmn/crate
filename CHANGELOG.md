@@ -22,6 +22,12 @@ All notable changes to this project are documented here. Format follows
   output pipe while crate was still feeding it audio, and both sides
   waited forever. Output is now read as it arrives, and a stuck fpcalc is
   killed at the deadline.
+- **Songs under two minutes failed to fingerprint.** fpcalc reports
+  "Error decoding audio frame (End of file)" when a song ends before the
+  two minutes it was asked for, even though its fingerprint is complete.
+  crate now passes `-ignore-errors` and keeps any complete fingerprint
+  fpcalc prints. Songs that failed this way are retried on the next index
+  pass.
 
 ## [0.4.1] - 2026-12-16
 
