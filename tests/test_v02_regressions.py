@@ -205,3 +205,29 @@ class TestMatchingRequiresMoreThanTitle:
             tolerance_ms=3000,
         )
         assert not r.matched
+
+
+class TestJellyfinAuth:
+    """Jellyfin with legacy authorization off answers 401 to X-Emby-Token,
+    which made every lookup fail. Only the Authorization header works."""
+
+    def test_search_sends_the_mediabrowser_authorization_header(self, music_root, monkeypatch):
+        monkeypatch.setattr(settings, "jellyfin_url", "http://jf.example")
+        monkeypatch.setattr(settings, "jellyfin_api_key", "k")
+        monkeypatch.setattr(settings, "jellyfin_user_id", "u")
+        monkeypatch.setattr(settings, "external_library_ids", "LIB_A")
+        seen = []
+
+        def handler(request):
+            seen.append(request.headers)
+            return httpx.Response(200, json={"Items": []})
+
+        transport = httpx.MockTransport(handler)
+        real_client = httpx.Client
+        monkeypatch.setattr(
+            httpx, "Client", lambda *a, **kw: real_client(*a, **{**kw, "transport": transport})
+        )
+        jellyfin.search_external("Song")
+        assert seen
+        assert all(h.get("Authorization") == 'MediaBrowser Token="k"' for h in seen)
+        assert all("X-Emby-Token" not in h for h in seen)

@@ -11,6 +11,13 @@ from .config import settings
 log = logging.getLogger(__name__)
 
 
+def _auth_headers() -> dict[str, str]:
+    """Jellyfin 10.11+ rejects X-Emby-Token and ?api_key= unless legacy
+    authorization is switched back on; the Authorization header works on
+    every version."""
+    return {"Authorization": f'MediaBrowser Token="{settings.jellyfin_api_key}"'}
+
+
 def scan_configured() -> bool:
     """Enough config present to trigger a scan (what trigger_scan itself has
     always required). Deliberately looser than is_configured() -- scan-only
@@ -102,7 +109,7 @@ def search_external(title: str, limit: int = 25) -> list[Candidate]:
 
     base = settings.jellyfin_url.rstrip("/")
     url = f"{base}/Items"
-    headers = {"X-Emby-Token": settings.jellyfin_api_key}
+    headers = _auth_headers()
 
     results: list[Candidate] = []
     for library_id in library_ids:
@@ -142,7 +149,7 @@ def get_item(item_id: str) -> dict | None:
         with httpx.Client(timeout=15.0) as client:
             resp = client.get(
                 f"{base}/Users/{settings.jellyfin_user_id}/Items/{item_id}",
-                headers={"X-Emby-Token": settings.jellyfin_api_key},
+                headers=_auth_headers(),
             )
         if resp.status_code == 404:
             return None
@@ -164,7 +171,7 @@ def playlist_item_ids(playlist_item_id: str) -> list[str]:
         with httpx.Client(timeout=20.0) as client:
             resp = client.get(
                 f"{base}/Playlists/{playlist_item_id}/Items",
-                headers={"X-Emby-Token": settings.jellyfin_api_key},
+                headers=_auth_headers(),
                 params={"userId": settings.jellyfin_user_id, "Limit": 2000},
             )
         resp.raise_for_status()
@@ -191,7 +198,7 @@ def find_playlist_for_slug(slug: str) -> str | None:
         with httpx.Client(timeout=20.0) as client:
             resp = client.get(
                 f"{base}/Items",
-                headers={"X-Emby-Token": settings.jellyfin_api_key},
+                headers=_auth_headers(),
                 params={
                     "userId": settings.jellyfin_user_id,
                     "IncludeItemTypes": "Playlist",
@@ -223,7 +230,7 @@ def trigger_scan() -> None:
         log.debug("Jellyfin not configured -- skipping scan trigger")
         return
 
-    headers = {"X-Emby-Token": settings.jellyfin_api_key}
+    headers = _auth_headers()
     base = settings.jellyfin_url.rstrip("/")
 
     try:
