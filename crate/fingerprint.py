@@ -138,6 +138,9 @@ def fingerprint_library_item(item_id: str, timeout: float = 300.0) -> list[int]:
             proc.stdin.close()
         except BrokenPipeError:
             pass
+        # Already closed (possibly by a failed flush above); keep
+        # communicate() from touching it again.
+        proc.stdin = None
         try:
             stdout, stderr = proc.communicate(timeout=max(5.0, deadline - time.monotonic()))
         except subprocess.TimeoutExpired as exc:
