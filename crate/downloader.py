@@ -56,6 +56,10 @@ class PlaylistEntry:
     title: str
     index: int
     duration_ms: int | None = None
+    # The uploading channel, as a fallback artist. YouTube Music playlists
+    # list bare titles ("Loser", not "Artist - Loser"), so without this the
+    # library match has no artist and rejects every track.
+    artist: str | None = None
 
 
 # One lock for every mutation of the shared pool: the download archive is a
@@ -108,6 +112,25 @@ def remove_from_archive(video_id: str) -> None:
     archive_path.write_text("\n".join(kept) + ("\n" if kept else ""))
 
 
+# Auto-generated "Artist - Topic" channels and "ArtistVEVO" channels name
+# the artist with a suffix the library's tags never have.
+_CHANNEL_SUFFIX_RE = re.compile(r"((^|\s+)-\s+Topic|\s*VEVO)$", re.I)
+
+
+def channel_artist(e: dict) -> str | None:
+    """Best guess at an entry's artist from yt-dlp's metadata."""
+    artists = e.get("artists")
+    raw = (
+        e.get("artist")
+        or (artists[0] if isinstance(artists, list) and artists else None)
+        or e.get("channel")
+        or e.get("uploader")
+    )
+    if not raw:
+        return None
+    return _CHANNEL_SUFFIX_RE.sub("", raw.strip()).strip() or None
+
+
 def list_playlist_entries(url: str) -> list[PlaylistEntry]:
     """Cheap metadata-only listing of every entry's id/raw-title/position,
     with no download. Used for the pre-download dedupe pass, which needs a
@@ -130,6 +153,7 @@ def list_playlist_entries(url: str) -> list[PlaylistEntry]:
                 title=e.get("title") or "",
                 index=e.get("playlist_index") or i,
                 duration_ms=int(duration * 1000) if duration else None,
+                artist=channel_artist(e),
             )
         )
     return result
@@ -255,7 +279,7 @@ def download_new_tracks(url: str, on_progress: Optional[ProgressCallback] = None
                 duration_ms=int(duration * 1000) if duration else None,
                 path=path,
                 title=entry.get("track") or entry.get("title") or path.stem,
-                artist=entry.get("artist") or entry.get("uploader"),
+                artist=channel_artist(entry),
                 track_number=entry.get("playlist_index") or idx,
                 video_id=entry.get("id") or "",
             )
