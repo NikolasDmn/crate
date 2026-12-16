@@ -29,6 +29,18 @@ _VERSION_MARKERS = (
 )
 
 
+# Auto-generated "Artist - Topic" channels and "ArtistVEVO" channels name
+# the artist with a suffix the library's tags never have.
+_CHANNEL_SUFFIX_RE = re.compile(r"((^|\s+)-\s+Topic|\s*VEVO)$", re.I)
+
+
+def strip_channel_suffix(s: str | None) -> str | None:
+    """Drop a channel suffix: "Beck - Topic" becomes "Beck". None if empty."""
+    if not s:
+        return None
+    return _CHANNEL_SUFFIX_RE.sub("", s.strip()).strip() or None
+
+
 def normalize(s: str | None) -> str:
     """Lowercase + strip all punctuation/whitespace, for equality comparison
     only (e.g. "The Weeknd" -> "theweeknd"). Not for display."""
@@ -59,7 +71,9 @@ def artists_overlap(a: str | None, b: str | None) -> bool:
     Not symmetric-safe for very short names, hence the length floor: "AJR"
     should not match "AJR Tribute Band" purely on containment.
     """
-    na, nb = normalize(a), normalize(b)
+    # Pool rows written before channel artists were cleaned up still say
+    # "Beck - Topic"; containment alone misses short names like that.
+    na, nb = normalize(strip_channel_suffix(a)), normalize(strip_channel_suffix(b))
     if not na or not nb:
         return False
     if na == nb:

@@ -12,6 +12,7 @@ import yt_dlp
 ProgressCallback = Callable[[int, int, str], None]
 
 from .config import settings
+from .matching import strip_channel_suffix
 
 log = logging.getLogger(__name__)
 
@@ -112,11 +113,6 @@ def remove_from_archive(video_id: str) -> None:
     archive_path.write_text("\n".join(kept) + ("\n" if kept else ""))
 
 
-# Auto-generated "Artist - Topic" channels and "ArtistVEVO" channels name
-# the artist with a suffix the library's tags never have.
-_CHANNEL_SUFFIX_RE = re.compile(r"((^|\s+)-\s+Topic|\s*VEVO)$", re.I)
-
-
 def channel_artist(e: dict) -> str | None:
     """Best guess at an entry's artist from yt-dlp's metadata."""
     artists = e.get("artists")
@@ -126,9 +122,7 @@ def channel_artist(e: dict) -> str | None:
         or e.get("channel")
         or e.get("uploader")
     )
-    if not raw:
-        return None
-    return _CHANNEL_SUFFIX_RE.sub("", raw.strip()).strip() or None
+    return strip_channel_suffix(raw)
 
 
 def list_playlist_entries(url: str) -> list[PlaylistEntry]:

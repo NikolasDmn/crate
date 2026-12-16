@@ -92,3 +92,29 @@ class TestResolveFromLibrary:
             )
         ]
         assert set(library._resolve_from_library(entries)) == {"v1"}
+
+
+class TestOldPoolArtists:
+    """Pool rows written before this fix carry the raw channel name.
+    Reconcile compares those against the library, so the suffix has to be
+    ignored there too, not only for new downloads."""
+
+    def test_topic_suffix_on_a_short_name_still_matches(self):
+        from crate import matching
+
+        r = matching.compare(
+            title_a="Loser", artist_a="Beck - Topic", duration_a=234_500,
+            title_b="Loser", artist_b="Beck", duration_b=234_000,
+            tolerance_ms=1000,
+        )
+        assert r.matched
+
+    def test_a_different_artist_with_a_suffix_still_refuses(self):
+        from crate import matching
+
+        r = matching.compare(
+            title_a="Loser", artist_a="3 Doors Down - Topic", duration_a=234_500,
+            title_b="Loser", artist_b="Beck", duration_b=234_000,
+            tolerance_ms=1000,
+        )
+        assert not r.matched

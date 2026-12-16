@@ -13,7 +13,8 @@ All notable changes to this project are documented here. Format follows
   could be parsed and every track was rejected as "artist differs". The
   artist now falls back to the uploading channel, with the " - Topic" and
   "VEVO" suffixes removed. An "Artist - Title" title still wins over the
-  channel. Downloaded files get the same cleaned-up artist tag.
+  channel. Downloaded files get the same cleaned-up artist tag, and
+  reconcile ignores the suffix on pool tracks tagged before this fix.
 
 ## [0.4.0] - 2026-08-23
 
