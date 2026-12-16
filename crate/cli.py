@@ -194,6 +194,8 @@ def reconcile(
         typer.echo(f"           pool: {p['pool_path']}")
         typer.echo(f"           yours: {p['server_path']}")
         typer.echo(f"           playlists: {', '.join(p['playlists']) or '(none)'}")
+        if p.get("match_detail"):
+            typer.echo(f"           why: {p['match_detail']}")
         if p["blocked_reason"]:
             typer.echo(f"           held: {p['blocked_reason']}")
 
@@ -226,6 +228,27 @@ def reconcile(
     typer.secho(f"Reclaimed {len(result['applied'])} file(s).", fg=typer.colors.GREEN)
     for f in result["failed"]:
         typer.secho(f"  failed {f['video_id']}: {f['error']}", fg=typer.colors.RED)
+
+
+@app.command("fingerprint-index")
+def fingerprint_index_cmd(
+    delay: float = typer.Option(
+        None, "--delay", help="Seconds to pause between files (default: FINGERPRINT_INDEX_DELAY_SECONDS)"
+    ),
+) -> None:
+    """Fingerprint library songs that aren't indexed yet.
+
+    The running app already does this daily; this is for running a pass
+    by hand and watching it.
+    """
+    from . import fingerprint
+
+    if not fingerprint.available():
+        typer.secho("fpcalc not found -- install chromaprint's fpcalc first.", fg=typer.colors.RED)
+        raise typer.Exit(1)
+    result = fingerprint.index_library(delay_seconds=delay)
+    typer.echo(result)
+    typer.echo(fingerprint.index_status())
 
 
 @app.command("migrate")

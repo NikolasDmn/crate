@@ -244,6 +244,9 @@ silently skipped if unconfigured.
 | `JELLYFIN_LIBRARY_ID` | `""` | Library id to scope rescans to. Unset triggers a full refresh: slower, zero setup. |
 | `EXTERNAL_LIBRARY_IDS` | `""` | Comma-separated ids of the libraries holding **your own** music. Every candidate lookup is scoped to these server-side, which is what makes it impossible for crate to match its own files. Blank disables library matching entirely. |
 | `MATCH_DURATION_TOLERANCE_MS` | `3000` | How far two durations may differ and still count as the same recording. `reconcile` uses a tighter 2s bound internally. |
+| `FINGERPRINT_ENABLED` | `true` | Match by the sound of the audio as well as by name, in `reconcile`. Needs `fpcalc` (in the image) plus `JELLYFIN_USER_ID` and `EXTERNAL_LIBRARY_IDS`. See [Fingerprint matching](#fingerprint-matching). |
+| `FINGERPRINT_INDEX_DELAY_SECONDS` | `3.0` | Pause between library files while building the fingerprint index. Raise it to go easier on the disks your library lives on. |
+| `FINGERPRINT_INDEX_INTERVAL_HOURS` | `24.0` | How often to look for new library songs to fingerprint. |
 | `DEDUPE_ENABLED` | `true` | Whether to check your library before downloading. Purely additive — it can only avoid a download. Does not govern `reconcile`. |
 | `JELLYFIN_PATH_FROM` / `JELLYFIN_PATH_TO` | `""` | Remote-path-mapping pair. **Diagnostics only** as of 0.3.0: both 0.2.x data-loss bugs were prefix-math failures here, so nothing safety-critical depends on it any more. |
 | `SYNC_INTERVAL_HOURS` | `12.0` | Default interval between sync checks for playlists marked "synced." Override per playlist with `crate sync interval`. |
@@ -366,6 +369,10 @@ crate reconcile [--apply]
     this only reports. With it, you are shown exactly what will happen
     and must type 'yes'. See Duplicate detection.
 
+crate fingerprint-index [--delay SECONDS]
+    Fingerprint library songs that aren't indexed yet, in the foreground.
+    The running app already does this daily. See Fingerprint matching.
+
 crate migrate [--dry-run] [--rollback]
     Inspect or recover the 0.2.x -> 0.3.0 storage migration. The
     migration itself runs automatically at startup.
@@ -392,6 +399,8 @@ plain JSON API: everything the UI does, you can script.
 | `GET` | `/playlists/{slug}/cover` | Streams the playlist's extracted cover art (404 if none). |
 | `POST` | `/playlists/{slug}/sync` | Body `{"enabled": true}`. Toggle scheduler sync for this playlist. |
 | `POST` | `/playlists/{slug}/check` | Force a sync check now, in the background. Returns `{"id": "<job_id>"}`. |
+| `GET` | `/fingerprint/status` | Progress of the library fingerprint index. |
+| `POST` | `/fingerprint/index` | Look for new library songs to fingerprint now. A no-op if a pass is already running. |
 | `POST` | `/jellyfin/scan` | Manually trigger a Jellyfin library scan. |
 | `GET` | `/health` | Liveness check (includes the running version). Also used by the Docker `HEALTHCHECK`. |
 
@@ -480,6 +489,40 @@ immediately before an irreversible step.
 There is deliberately no confirmation delay and no per-run cap: those
 bound an *unattended* delete, and this one isn't. You are looking at the
 diff when you press the button.
+
+### Fingerprint matching
+
+Names only get you so far. A Lidarr-tagged library often keeps the
+original-language artist ("アトラスサウンドチーム") where YouTube Music
+says "ATLUS Sound Team", writes "(Rain)" where YouTube writes "-rain-", or
+has the song under a different-language title altogether. None of those
+can match by name. Fingerprint matching compares the audio itself
+(Chromaprint, the same technology behind AcoustID).
+
+- **The library index.** crate fingerprints the first two minutes of
+  every song in `EXTERNAL_LIBRARY_IDS`, one file at a time with a pause in
+  between (`FINGERPRINT_INDEX_DELAY_SECONDS`). Audio is streamed from
+  Jellyfin by item id, so crate needs no access to your music folder, and
+  only allowlisted libraries can ever be indexed. The first pass over a
+  large library takes hours; after that, a daily pass only fingerprints
+  songs that are new. `GET /fingerprint/status` shows progress.
+- **In `reconcile`**, each pool file is fingerprinted (once, then cached)
+  and compared with library songs of similar length:
+  - a name match whose library song is indexed must also *sound* the same,
+    or it is dropped;
+  - with no name match, the library song that sounds the same is proposed
+    instead, unless the titles name different versions (`Live`, `Remix`,
+    `Radio Edit`, …).
+  Each proposal says why it matched.
+
+Two encodes of the same recording differ on well under 10% of
+fingerprint bits; unrelated songs differ on about half. crate requires at
+most 20%, over at least 30 seconds of aligned audio. Every other
+`reconcile` safeguard still applies, including the server confirming the
+playlist resolves your file before anything is deleted.
+
+What it can't do: a song still has to be downloaded once before its audio
+can be compared, so the check before download stays name-based.
 
 Set `DEDUPE_ENABLED=false` to turn off library matching. With
 `EXTERNAL_LIBRARY_IDS` blank, both library-facing mechanisms are inert and

@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import logging
+from datetime import datetime, timezone
 
 from apscheduler.schedulers.background import BackgroundScheduler
 
-from . import db, jobs
+from . import db, fingerprint, jellyfin, jobs
 from .config import settings
 
 log = logging.getLogger(__name__)
@@ -32,6 +33,22 @@ def _check_due_playlists() -> None:
         _run_check(playlist.slug)
 
 
+def _index_library() -> None:
+    try:
+        fingerprint.index_library()
+    except Exception:  # noqa: BLE001 -- indexing must never take the scheduler down
+        log.exception("fingerprint index run failed")
+
+
+def _fingerprinting_possible() -> bool:
+    if not settings.fingerprint_enabled:
+        return False
+    if not fingerprint.available():
+        log.warning("fingerprint matching disabled: fpcalc not found")
+        return False
+    return jellyfin.is_configured() and bool(settings.external_library_id_list)
+
+
 def start() -> BackgroundScheduler:
     global _scheduler
     if _scheduler is not None:
@@ -43,6 +60,20 @@ def start() -> BackgroundScheduler:
         minutes=settings.scheduler_poll_minutes,
         id="sync_check_poll",
     )
+    fingerprint.allow_indexing()
+    if _fingerprinting_possible():
+        # First run starts right away; after that, only new items are
+        # fingerprinted, so later runs are short. max_instances=1 keeps a
+        # slow first pass from overlapping the next one.
+        _scheduler.add_job(
+            _index_library,
+            "interval",
+            hours=settings.fingerprint_index_interval_hours,
+            id="fingerprint_index",
+            max_instances=1,
+            coalesce=True,
+            next_run_time=datetime.now(timezone.utc),
+        )
     _scheduler.start()
     log.info(
         "scheduler started: polling every %.1f min for playlists due (default interval %.1fh)",
@@ -55,5 +86,6 @@ def start() -> BackgroundScheduler:
 def shutdown() -> None:
     global _scheduler
     if _scheduler is not None:
+        fingerprint.stop_indexing()
         _scheduler.shutdown(wait=False)
         _scheduler = None

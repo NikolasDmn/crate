@@ -430,6 +430,22 @@ function renderReconcile(plan) {
     recBody.appendChild(warn);
   }
 
+  // Fingerprint matching only knows library songs it has already heard, so
+  // while the first index pass is running the list can still grow.
+  const idx = plan.fingerprint_index;
+  if (idx && idx.enabled) {
+    const note = document.createElement("p");
+    note.className = "rec-line";
+    let text = `audio index: ${idx.fingerprinted} library songs fingerprinted`;
+    if (idx.state === "indexing") {
+      text += ` · indexing ${idx.indexed}/${idx.total}, more matches may appear later`;
+    } else if (idx.state === "listing") {
+      text += " · reading the library";
+    }
+    note.textContent = text;
+    recBody.appendChild(note);
+  }
+
   if (!plan.proposals.length) {
     const p = document.createElement("p");
     p.className = "deck-message";
@@ -496,6 +512,13 @@ function renderReconcile(plan) {
       `in: ${prop.playlists.join(", ") || "(no playlist)"}` +
       ` · ${describeSwap(prop)} · ${fmtMiB(prop.bytes_reclaimed)}`;
     main.appendChild(where);
+
+    if (prop.match_detail) {
+      const how = document.createElement("div");
+      how.className = "rec-line";
+      how.textContent = `why: ${prop.match_detail}`;
+      main.appendChild(how);
+    }
 
     if (prop.blocked_reason) {
       const held = document.createElement("div");

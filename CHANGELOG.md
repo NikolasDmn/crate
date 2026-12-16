@@ -4,6 +4,18 @@ All notable changes to this project are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). This project uses
 [semantic versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **Fingerprint matching in reconcile.** crate builds a Chromaprint
+  fingerprint index of your own library (streamed from Jellyfin, one file
+  at a time, first two minutes only) and compares pool files against it.
+  The same song now matches across languages and differently written
+  titles, and a name match whose audio differs is dropped. Configure with
+  `FINGERPRINT_ENABLED`, `FINGERPRINT_INDEX_DELAY_SECONDS` and
+  `FINGERPRINT_INDEX_INTERVAL_HOURS`. The image now ships `fpcalc`.
+
 ## [0.4.1] - 2026-12-16
 
 ### Fixed

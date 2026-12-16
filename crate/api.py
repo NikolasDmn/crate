@@ -12,7 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 
-from . import __version__, core, db, events, jellyfin, jobs, migration, reconcile, scheduler, views
+from . import __version__, core, db, events, fingerprint, jellyfin, jobs, migration, reconcile, scheduler, views
 from .config import settings
 
 logging.basicConfig(level=settings.log_level)
@@ -206,6 +206,20 @@ def reconcile_apply(payload: ReconcileApply):
         return reconcile.apply(payload.plan_token, payload.video_ids)
     except ValueError as exc:
         raise HTTPException(409, str(exc))
+
+
+@app.get("/fingerprint/status")
+def fingerprint_status():
+    """Progress of the library fingerprint index."""
+    return fingerprint.index_status()
+
+
+@app.post("/fingerprint/index")
+def fingerprint_index(background_tasks: BackgroundTasks):
+    """Look for new library songs to fingerprint now, instead of waiting
+    for the next scheduled pass. A no-op if a pass is already running."""
+    background_tasks.add_task(fingerprint.index_library)
+    return {"status": "started"}
 
 
 @app.post("/jellyfin/scan")

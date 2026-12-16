@@ -27,7 +27,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Optional
 
-from . import db, jellyfin, m3u, matching, tagging
+from . import db, fingerprint, jellyfin, m3u, matching, tagging
 from .config import settings
 from .downloader import pool_lock, remove_from_archive
 
@@ -65,6 +65,10 @@ class Proposal:
     bytes_reclaimed: int = 0
     ready: bool = False
     blocked_reason: Optional[str] = None
+    # "metadata" (title, artist and duration agree) or "fingerprint" (the
+    # audio itself matched), with a short human-readable reason.
+    match_method: Optional[str] = None
+    match_detail: Optional[str] = None
 
 
 def _token(proposals: list[Proposal]) -> str:
@@ -99,8 +103,8 @@ def _owns(pool_path: Path, video_id: str) -> tuple[bool, str]:
 
 
 def preview() -> dict:
-    """Compute what could be reclaimed. Mutates nothing except the
-    two-phase sighting record.
+    """Compute what could be reclaimed. Mutates nothing except the cached
+    fingerprints of pool files.
 
     Every pool track is checked against the user's own libraries. A
     proposal is only `ready` once it has also cleared the confirmation
@@ -112,16 +116,18 @@ def preview() -> dict:
     proposals: list[Proposal] = []
     failures = 0
 
+    use_fp = _fingerprints_usable()
+
     for row in pool:
         pool_path = Path(row["path"])
+        match, method, detail = None, None, None
         try:
             candidates = jellyfin.search_external(row["title"] or pool_path.stem)
         except jellyfin.LookupFailed as exc:
             failures += 1
             log.warning("reconcile: lookup failed for %r: %s", row["title"], exc)
-            continue
+            candidates = []
 
-        match = None
         for cand in candidates:
             verdict = matching.compare(
                 title_a=row["title"],
@@ -133,8 +139,11 @@ def preview() -> dict:
                 tolerance_ms=DELETE_TOLERANCE_MS,
             )
             if verdict.matched:
-                match = cand
+                match, method, detail = cand, "metadata", verdict.reason
                 break
+
+        if use_fp:
+            match, method, detail = _check_with_fingerprint(row, pool_path, match, method, detail)
         if match is None:
             continue
 
@@ -161,6 +170,8 @@ def preview() -> dict:
                 bytes_reclaimed=pool_path.stat().st_size if pool_path.exists() else 0,
                 ready=blocked is None,
                 blocked_reason=blocked,
+                match_method=method,
+                match_detail=detail,
             )
         )
 
@@ -173,8 +184,68 @@ def preview() -> dict:
         "bytes_reclaimable": sum(p.bytes_reclaimed for p in ready),
         "lookup_failures": failures,
         "max_per_apply": None,  # unlimited; kept so the UI can stay generic
+        "fingerprint_index": {**fingerprint.index_status(), "enabled": settings.fingerprint_enabled and fingerprint.available()},
         "plan_token": _token(proposals),
     }
+
+
+def _fingerprints_usable() -> bool:
+    if not settings.fingerprint_enabled or not fingerprint.available():
+        return False
+    with db.get_conn() as conn:
+        return db.library_fingerprint_counts(conn)["fingerprinted"] > 0
+
+
+def _check_with_fingerprint(row, pool_path: Path, match, method, detail):
+    """Let the audio confirm, overrule or supply the match.
+
+    * A metadata match whose library file is indexed must also sound the
+      same; if the fingerprints disagree, it is dropped. Names can lie,
+      audio can't.
+    * With no metadata match, the closest-sounding indexed library item is
+      used. This is what catches the same song under another language's
+      title or artist, or with differently written version suffixes.
+
+    A fingerprint that can't be computed changes nothing either way.
+    """
+    try:
+        fp = fingerprint.pool_fingerprint(row["video_id"], pool_path)
+    except fingerprint.FingerprintError as exc:
+        log.warning("reconcile: %s", exc)
+        return match, method, detail
+
+    if match is not None:
+        with db.get_conn() as conn:
+            blob = db.get_library_fingerprint(conn, match.item_id)
+        if blob is None:
+            return match, method, detail
+        sim = fingerprint.compare(fp, fingerprint.unpack(blob))
+        if sim.matched:
+            return match, method, f"{detail}; audio agrees ({sim.bit_error:.0%} bits differ)"
+        log.info(
+            "reconcile: names match but audio does not for %r -> %s (%.0f%% bits differ)",
+            row["title"], match.server_path, sim.bit_error * 100,
+        )
+        match = None
+
+    found = fingerprint.best_library_match(fp, row["duration_ms"])
+    if found is None:
+        return None, None, None
+    # A radio edit or live take can share most of its first two minutes
+    # with the album version. When the titles say they're different
+    # versions, believe them.
+    if matching.version_markers(row["title"]) != matching.version_markers(found.candidate.title):
+        log.info(
+            "reconcile: audio matches but versions differ for %r -> %r",
+            row["title"], found.candidate.title,
+        )
+        return None, None, None
+    sim = found.similarity
+    return (
+        found.candidate,
+        "fingerprint",
+        f"audio match, {sim.bit_error:.0%} bits differ over {sim.overlap_items * fingerprint.ITEM_SECONDS:.0f}s",
+    )
 
 
 def _verify_playlists_resolve(slugs: list[str], server_item_id: str) -> tuple[bool, str]:
