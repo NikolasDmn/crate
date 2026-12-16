@@ -41,6 +41,8 @@ from .config import settings
 
 log = logging.getLogger(__name__)
 
+FPCALC = "fpcalc"
+
 # fpcalc's default: fingerprint the first two minutes. Plenty to tell
 # recordings apart, and it bounds how much of each library file is read.
 FINGERPRINT_SECONDS = 120
@@ -72,7 +74,7 @@ class FingerprintError(Exception):
 
 
 def available() -> bool:
-    return shutil.which("fpcalc") is not None
+    return shutil.which(FPCALC) is not None
 
 
 def _parse_fpcalc(stdout: bytes) -> list[int]:
@@ -91,7 +93,7 @@ def fingerprint_file(path: Path, timeout: float = 120.0) -> list[int]:
     """Raw Chromaprint fingerprint of a local audio file."""
     try:
         proc = subprocess.run(
-            ["fpcalc", "-raw", "-json", "-length", str(FINGERPRINT_SECONDS), str(path)],
+            _fpcalc_cmd(str(path)),
             capture_output=True,
             timeout=timeout,
         )
@@ -104,20 +106,51 @@ def fingerprint_file(path: Path, timeout: float = 120.0) -> list[int]:
     return _parse_fpcalc(proc.stdout)
 
 
+def _fpcalc_cmd(*args: str) -> list[str]:
+    return [FPCALC, "-raw", "-json", "-length", str(FINGERPRINT_SECONDS), *args]
+
+
+def _drain(stream, sink: list[bytes]) -> None:
+    """Read a pipe to EOF. Run in a thread so a chatty fpcalc can never
+    block on a full pipe while crate is blocked writing to it."""
+    try:
+        for chunk in iter(lambda: stream.read(64 * 1024), b""):
+            sink.append(chunk)
+    except (OSError, ValueError):
+        pass
+
+
 def fingerprint_library_item(item_id: str, timeout: float = 300.0) -> list[int]:
     """Fingerprint a library item by streaming it from Jellyfin into fpcalc.
 
     The original file is streamed (static=true, no transcode). fpcalc stops
     reading after FINGERPRINT_SECONDS, at which point the rest of the
     download is abandoned -- most of each file is never read.
+
+    fpcalc's stdout and stderr are drained by threads from the start, and a
+    watchdog kills it at the deadline. Without both, fpcalc can fill an
+    output pipe and stop reading its input, while crate sits blocked
+    writing that input -- a deadlock no deadline check in the write loop
+    can see.
     """
     url = f"{settings.jellyfin_url.rstrip('/')}/Audio/{item_id}/stream"
     proc = subprocess.Popen(
-        ["fpcalc", "-raw", "-json", "-length", str(FINGERPRINT_SECONDS), "-"],
+        _fpcalc_cmd("-"),
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
     )
+    out: list[bytes] = []
+    err: list[bytes] = []
+    readers = [
+        threading.Thread(target=_drain, args=(proc.stdout, out), daemon=True),
+        threading.Thread(target=_drain, args=(proc.stderr, err), daemon=True),
+    ]
+    for t in readers:
+        t.start()
+    watchdog = threading.Timer(timeout, proc.kill)
+    watchdog.daemon = True
+    watchdog.start()
     deadline = time.monotonic() + timeout
     try:
         try:
@@ -130,30 +163,32 @@ def fingerprint_library_item(item_id: str, timeout: float = 300.0) -> list[int]:
                         if time.monotonic() > deadline:
                             raise FingerprintError(f"timed out streaming item {item_id}")
                         proc.stdin.write(chunk)
-        except BrokenPipeError:
-            pass  # fpcalc has all it needs and closed its input
+        except (BrokenPipeError, ValueError):
+            pass  # fpcalc has all it needs (or was killed) and closed its input
         except httpx.HTTPError as exc:
             raise FingerprintError(f"could not stream item {item_id}: {exc}") from exc
         try:
             proc.stdin.close()
-        except BrokenPipeError:
+        except (BrokenPipeError, ValueError):
             pass
-        # Already closed (possibly by a failed flush above); keep
-        # communicate() from touching it again.
-        proc.stdin = None
         try:
-            stdout, stderr = proc.communicate(timeout=max(5.0, deadline - time.monotonic()))
+            proc.wait(timeout=max(5.0, deadline - time.monotonic()))
         except subprocess.TimeoutExpired as exc:
             raise FingerprintError(f"fpcalc timed out on item {item_id}") from exc
     finally:
+        watchdog.cancel()
         if proc.poll() is None:
             proc.kill()
             proc.wait()
+        for t in readers:
+            t.join(timeout=5.0)
     if proc.returncode != 0:
+        if time.monotonic() > deadline:
+            raise FingerprintError(f"fpcalc timed out on item {item_id}")
         raise FingerprintError(
-            f"fpcalc failed on item {item_id}: {stderr.decode(errors='replace').strip()}"
+            f"fpcalc failed on item {item_id}: {b''.join(err).decode(errors='replace').strip()}"
         )
-    return _parse_fpcalc(stdout)
+    return _parse_fpcalc(b"".join(out))
 
 
 def pack(fp: list[int]) -> bytes:

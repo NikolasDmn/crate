@@ -287,3 +287,55 @@ class TestRealAudio:
         assert fingerprint.compare(streamed, fingerprint.fingerprint_file(flac)).matched
         assert seen[0].url.path == "/Audio/item1/stream"
         assert seen[0].headers["Authorization"] == 'MediaBrowser Token="k"'
+
+
+def _fake_fpcalc(tmp_path, body: str):
+    """An executable stand-in for fpcalc, so pipe handling can be tested
+    without depending on how chatty the real one is."""
+    import stat
+    import sys
+
+    script = tmp_path / "fake_fpcalc"
+    script.write_text(f"#!{sys.executable}\nimport sys, json, time\n{body}\n")
+    script.chmod(script.stat().st_mode | stat.S_IEXEC)
+    return str(script)
+
+
+class TestStreamingPipes:
+    """The live deadlock: fpcalc filled its output pipe before reading all
+    its input, while crate sat blocked writing that input."""
+
+    @pytest.fixture
+    def jellyfin_serving(self, music_root, monkeypatch):
+        monkeypatch.setattr(settings, "jellyfin_url", "http://jf.example")
+        monkeypatch.setattr(settings, "jellyfin_api_key", "k")
+        transport = httpx.MockTransport(lambda r: httpx.Response(200, content=b"\0" * 4_000_000))
+        real_client = httpx.Client
+        monkeypatch.setattr(
+            httpx, "Client", lambda *a, **kw: real_client(*a, **{**kw, "transport": transport})
+        )
+
+    def test_large_output_before_reading_input_does_not_deadlock(
+        self, tmp_path, jellyfin_serving, monkeypatch
+    ):
+        fake = _fake_fpcalc(tmp_path, (
+            "sys.stderr.write('x' * 300_000); sys.stderr.flush()\n"
+            "sys.stdout.write(json.dumps({'duration': 1, 'fingerprint': list(range(1, 40_000))}))\n"
+            "sys.stdout.flush()\n"
+            "while sys.stdin.buffer.read(65536): pass\n"
+        ))
+        monkeypatch.setattr(fingerprint, "FPCALC", fake)
+        fp = fingerprint.fingerprint_library_item("item1", timeout=30)
+        assert len(fp) == 39_999
+
+    def test_an_fpcalc_that_hangs_is_killed_at_the_deadline(
+        self, tmp_path, jellyfin_serving, monkeypatch
+    ):
+        fake = _fake_fpcalc(tmp_path, "time.sleep(60)")
+        monkeypatch.setattr(fingerprint, "FPCALC", fake)
+        import time
+
+        started = time.monotonic()
+        with pytest.raises(fingerprint.FingerprintError, match="timed out"):
+            fingerprint.fingerprint_library_item("item1", timeout=2)
+        assert time.monotonic() - started < 15
