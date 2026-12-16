@@ -4,6 +4,18 @@ All notable changes to this project are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). This project uses
 [semantic versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- **Library matching found nothing on YouTube Music playlists.** Their
+  entries have bare titles ("Loser", not "Beck - Loser"), so no artist
+  could be parsed and every track was rejected as "artist differs". The
+  artist now falls back to the uploading channel, with the " - Topic" and
+  "VEVO" suffixes removed. An "Artist - Title" title still wins over the
+  channel. Downloaded files get the same cleaned-up artist tag, and
+  reconcile ignores the suffix on pool tracks tagged before this fix.
+
 ## [0.4.0] - 2026-08-23
 
 The container now keeps yt-dlp current on its own. Nothing about the

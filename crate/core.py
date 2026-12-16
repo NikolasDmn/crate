@@ -146,7 +146,9 @@ def _resolve_from_library(entries: list) -> dict[str, int]:
         with db.get_conn() as conn:
             if db.get_pool_track(conn, entry.video_id) is not None:
                 continue
-        artist, title = split_title(entry.title)
+        parsed_artist, title = split_title(entry.title)
+        # "Artist - Title" wins; bare titles fall back to the channel.
+        artist = parsed_artist or entry.artist
         try:
             cand = find_external_match(title, artist, entry.duration_ms)
         except jellyfin.LookupFailed as exc:
