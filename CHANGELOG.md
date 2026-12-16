@@ -16,6 +16,13 @@ All notable changes to this project are documented here. Format follows
   `FINGERPRINT_ENABLED`, `FINGERPRINT_INDEX_DELAY_SECONDS` and
   `FINGERPRINT_INDEX_INTERVAL_HOURS`. The image now ships `fpcalc`.
 
+### Fixed
+
+- **The fingerprint index hung on its first file.** fpcalc could fill its
+  output pipe while crate was still feeding it audio, and both sides
+  waited forever. Output is now read as it arrives, and a stuck fpcalc is
+  killed at the deadline.
+
 ## [0.4.1] - 2026-12-16
 
 ### Fixed
