@@ -53,7 +53,11 @@ def regenerate(slug: str) -> Path:
     settings.playlists_dir.mkdir(parents=True, exist_ok=True)
     m3u_path = settings.m3u_path(slug)
 
-    lines = ["#EXTM3U"]
+    with db.get_conn() as conn:
+        playlist = db.get_playlist_by_slug(conn, slug)
+    # Navidrome names an imported playlist from this line (Jellyfin ignores
+    # it). It goes second: Jellyfin's BOM sits on the first line.
+    lines = ["#EXTM3U", f"#PLAYLIST:{(playlist.title if playlist else slug).strip()}".replace("\n", " ")]
     for row in rows:
         if not row.get("path"):
             # Membership row whose target vanished from the DB. Skipping it

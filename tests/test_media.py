@@ -40,8 +40,8 @@ def test_search_listen_returns_plain_shapes(monkeypatch):
     out = media.search_listen("song")
     song = out["songs"][0]
     assert (song.item_id, song.artist, song.album, song.duration_ms, song.art_id) == ("s1", "A, B", "Rec", 180000, "al1")
-    assert out["albums"][0] == media.Album(item_id="al1", title="Rec", artist="A", year=2020)
-    assert out["artists"] == [media.Artist(item_id="ar1", name="Band")]
+    assert out["albums"][0] == media.Album(item_id="al1", title="Rec", artist="A", year=2020, art_id="al1")
+    assert out["artists"] == [media.Artist(item_id="ar1", name="Band", art_id="ar1")]
 
 
 def test_get_track_is_none_for_anything_that_is_not_a_song_with_a_file(monkeypatch):

@@ -8,6 +8,11 @@ All notable changes to this project are documented here. Format follows
 
 ### Added
 
+- **Navidrome support.** Set `MEDIA_SERVER=navidrome` to use Navidrome instead
+  of Jellyfin for search, playing, scans, playlists and library matching.
+  Jellyfin stays the default. Playlist m3u files now also carry a
+  `#PLAYLIST:` name line. See README, "Using Navidrome".
+
 - **Recommendations on a playlist.** A Recommended button suggests songs
   that fit, from YouTube Music's radio for a sample of the playlist's songs.
   Songs more than one radio suggests come first; songs already in the
