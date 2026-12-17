@@ -12,7 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 
-from . import __version__, core, db, events, fingerprint, jellyfin, jobs, migration, reconcile, scheduler, views
+from . import __version__, core, db, events, fingerprint, jellyfin, jobs, listen_api, migration, reconcile, scheduler, views
 from .config import settings
 
 logging.basicConfig(level=settings.log_level)
@@ -54,6 +54,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="crate", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=WEB_DIR / "static"), name="static")
 templates = Jinja2Templates(directory=WEB_DIR / "templates")
+app.include_router(listen_api.router)
 
 
 class SubmitUrl(BaseModel):
@@ -178,6 +179,8 @@ def set_sync(slug: str, payload: SyncToggle):
         playlist = db.get_playlist_by_slug(conn, slug)
         if playlist is None:
             raise HTTPException(404, "playlist not found")
+        if playlist.local and payload.enabled:
+            raise HTTPException(409, "this playlist has no YouTube source to sync")
         db.set_synced(conn, slug, payload.enabled)
     return {"slug": slug, "synced": payload.enabled}
 
@@ -188,6 +191,8 @@ def check_now(slug: str, background_tasks: BackgroundTasks):
         playlist = db.get_playlist_by_slug(conn, slug)
         if playlist is None:
             raise HTTPException(404, "playlist not found")
+        if playlist.local:
+            raise HTTPException(409, "this playlist has no YouTube source to check")
         job_id = db.create_job(conn, slug=slug)
     background_tasks.add_task(jobs.run_check_job, job_id, slug)
     return {"id": job_id}

@@ -328,6 +328,12 @@ def _sync_membership(slug: str, entries: list, external: dict[str, int] | None =
                 items.append({"source": "pool", "video_id": entry.video_id})
             elif entry.video_id in external:
                 items.append({"source": "external", "external_id": external[entry.video_id]})
+        # Songs added by hand survive a sync, after what the source lists.
+        # A song the source now lists itself is not kept twice.
+        listed = {(i["source"], i.get("video_id"), i.get("external_id")) for i in items}
+        for kept in db.manual_playlist_items(conn, slug):
+            if (kept["source"], kept.get("video_id"), kept.get("external_id")) not in listed:
+                items.append(kept)
         db.replace_playlist_items(conn, slug, items)
     return len(items)
 
@@ -475,6 +481,8 @@ def sync_check(slug: str, *, on_progress: Optional[ProgressCallback] = None) -> 
         playlist = db.get_playlist_by_slug(conn, slug)
     if playlist is None:
         raise ValueError(f"No such playlist: {slug}")
+    if playlist.local:
+        raise ValueError(f"{slug!r} has no YouTube playlist to check")
     return pull_playlist(playlist.url, on_progress=on_progress)
 
 

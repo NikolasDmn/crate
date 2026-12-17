@@ -8,6 +8,15 @@ All notable changes to this project are documented here. Format follows
 
 ### Added
 
+- **A listen page at `/listen`.** Search your Jellyfin library and YouTube
+  Music in one box, play songs, and add them to playlists from your phone.
+  Songs you own show once and come first. A YouTube song you add is matched
+  against your library (by name, then by audio fingerprint after download)
+  before anything is kept, and shows a live status chip. You can make new
+  playlists there; they have no YouTube source and are never synced. Songs
+  added by hand to a synced playlist now survive its next sync. New
+  dependency: `ytmusicapi`.
+
 - **Fingerprint matching in reconcile.** crate builds a Chromaprint
   fingerprint index of your own library (streamed from Jellyfin, one file
   at a time, first two minutes only) and compares pool files against it.

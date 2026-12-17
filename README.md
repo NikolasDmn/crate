@@ -381,6 +381,31 @@ crate --version
     Print the installed version and exit.
 ```
 
+## Listen page
+
+`/listen` is a second, phone-first page for listening and quick adds. It is
+an installable web app (add it to your home screen) with a dark, album-art
+layout and a Search / Playlists / Queue bar.
+
+- **One search box** over your Jellyfin library and YouTube Music
+  (`ytmusicapi`, no account). A song you already own shows once, marked
+  "In library", and comes first.
+- **Playing.** Library songs and your crate downloads stream through crate
+  from Jellyfin, so the browser never sees Jellyfin's address or key. YouTube
+  results play in YouTube's own embedded player, which only plays while the
+  page is open. Add the song to a playlist to keep it.
+- **Add to playlist.** The `+` on any song opens your playlists (or makes a
+  new one). A song Jellyfin has is added at once. A YouTube song is queued:
+  crate checks your library by name, otherwise downloads it, checks the
+  audio fingerprint against your library, and adds whichever copy you own.
+  A chip shows queued, checking library, downloading, then added.
+- **Playlists made here** have no YouTube playlist behind them, so they are
+  never synced. Songs added by hand to a synced playlist survive its next
+  sync.
+
+Login is the reverse proxy's job (for example Authentik forward-auth in
+front of crate), as for the rest of crate.
+
 ## HTTP API reference
 
 The same FastAPI app (`crate/api.py`) that serves the web UI also exposes a
@@ -402,6 +427,7 @@ plain JSON API: everything the UI does, you can script.
 | `GET` | `/fingerprint/status` | Progress of the library fingerprint index. |
 | `POST` | `/fingerprint/index` | Look for new library songs to fingerprint now. A no-op if a pass is already running. |
 | `POST` | `/jellyfin/scan` | Manually trigger a Jellyfin library scan. |
+| `GET` | `/listen` | The listen page (see above). Its JSON lives under `/listen/api`: `search?q=`, `album/{ref}`, `playlists` (GET, POST), `playlists/{slug}/tracks`, `playlists/{slug}/add` (body `{"item_id"}` or `{"video_id"}`; a video returns `202` and a job), `adds`, and the proxies `stream/{item_id}`, `art/{item_id}`, `file/{video_id}`, `cover/{video_id}`. |
 | `GET` | `/health` | Liveness check (includes the running version). Also used by the Docker `HEALTHCHECK`. |
 
 ## Jellyfin integration

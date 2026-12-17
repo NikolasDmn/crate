@@ -15,6 +15,7 @@ dependencies = [
     "jinja2>=3.1",
     "python-multipart>=0.0.9",
     "pydantic-settings>=2.3",
+    "ytmusicapi>=1.8",
 ]
 
 [project.optional-dependencies]
@@ -31,7 +32,7 @@ build-backend = "setuptools.build_meta"
 include = ["crate*"]
 
 [tool.setuptools.package-data]
-crate = ["web/templates/*.html", "web/static/*"]
+crate = ["web/templates/*.html", "web/static/*", "web/static/listen/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
