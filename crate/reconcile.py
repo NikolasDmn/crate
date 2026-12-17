@@ -27,7 +27,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Optional
 
-from . import db, fingerprint, jellyfin, m3u, matching, tagging
+from . import db, fingerprint, m3u, matching, media, tagging
 from .config import settings
 from .downloader import pool_lock
 
@@ -122,8 +122,8 @@ def preview() -> dict:
         pool_path = Path(row["path"])
         match, method, detail = None, None, None
         try:
-            candidates = jellyfin.search_external(row["title"] or pool_path.stem)
-        except jellyfin.LookupFailed as exc:
+            candidates = media.search_external(row["title"] or pool_path.stem)
+        except media.LookupFailed as exc:
             failures += 1
             log.warning("reconcile: lookup failed for %r: %s", row["title"], exc)
             candidates = []
@@ -256,7 +256,7 @@ def _verify_playlists_resolve(slugs: list[str], server_item_id: str) -> tuple[bo
     cross-library path, and this runs immediately before an irreversible
     delete -- so it is checked against the server itself, not inferred.
     """
-    jellyfin.trigger_scan()
+    media.trigger_scan()
     deadline = time.monotonic() + VERIFY_TIMEOUT_S
     outstanding = list(slugs)
     last = "not checked"
@@ -266,15 +266,15 @@ def _verify_playlists_resolve(slugs: list[str], server_item_id: str) -> tuple[bo
         still = []
         for slug in outstanding:
             try:
-                playlist_id = jellyfin.find_playlist_for_slug(slug)
+                playlist_id = media.find_playlist_for_slug(slug)
                 if playlist_id is None:
                     last = f"{slug}: playlist not indexed yet"
                     still.append(slug)
                     continue
-                if server_item_id not in jellyfin.playlist_item_ids(playlist_id):
+                if server_item_id not in media.playlist_item_ids(playlist_id):
                     last = f"{slug}: replacement not resolved yet"
                     still.append(slug)
-            except jellyfin.LookupFailed as exc:
+            except media.LookupFailed as exc:
                 last = f"{slug}: {exc}"
                 still.append(slug)
         outstanding = still
@@ -395,7 +395,7 @@ def _rollback(video_id: str, external_id: int, slugs: list[str]) -> None:
     # keeps serving whatever it last indexed, so without this the playlist
     # still shows the replacement crate just backed out of.
     try:
-        jellyfin.trigger_scan()
+        media.trigger_scan()
     except Exception:  # noqa: BLE001 -- rollback must not raise
         log.exception("reconcile: rollback could not trigger a rescan")
 

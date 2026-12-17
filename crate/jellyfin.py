@@ -1,12 +1,12 @@
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
 from pathlib import Path
 
 import httpx
 
 from .config import settings
+from .media import Album, Artist, Candidate, LookupFailed, Track
 
 log = logging.getLogger(__name__)
 
@@ -43,32 +43,6 @@ def translate_path(raw: str) -> Path:
     if settings.jellyfin_path_from and raw.startswith(settings.jellyfin_path_from):
         raw = settings.jellyfin_path_to + raw[len(settings.jellyfin_path_from):]
     return Path(raw)
-
-
-class LookupFailed(Exception):
-    """A candidate lookup could not be completed.
-
-    Deliberately distinct from "no candidates". Conflating the two is how
-    v0.2.2 silently disabled itself: every lookup was failing, which read
-    identically to "found no duplicates". Callers must treat this as
-    "unknown" and never as "confirmed absent".
-    """
-
-
-@dataclass
-class Candidate:
-    """One audio item from an allowlisted external library.
-
-    Construction is only possible from an allowlisted-library query, so a
-    Candidate is by definition not one of crate's own files.
-    """
-
-    item_id: str
-    server_path: str
-    title: str
-    artist: str | None
-    duration_ms: int | None
-    container: str | None
 
 
 def _parse_candidate(item: dict) -> Candidate | None:
@@ -184,8 +158,8 @@ def list_external_audio(page_size: int = 500) -> list[Candidate]:
     return results
 
 
-def get_item(item_id: str) -> dict | None:
-    """Fetch one item by id. None means the server answered and does not
+def _get_item(item_id: str) -> dict | None:
+    """Fetch one raw item by id. None means the server answered and does not
     have it; LookupFailed means we couldn't ask."""
     if not is_configured():
         raise LookupFailed("Jellyfin not configured")
@@ -204,6 +178,15 @@ def get_item(item_id: str) -> dict | None:
         raise LookupFailed(f"Jellyfin item fetch failed: {exc}") from exc
     except ValueError as exc:
         raise LookupFailed(f"Jellyfin returned unparseable JSON: {exc}") from exc
+
+
+def get_track(item_id: str) -> Track | None:
+    """One song, or None if the server doesn't have it (or it isn't a song
+    with a file)."""
+    item = _get_item(item_id)
+    if item is None or item.get("Type") != "Audio" or not item.get("Path"):
+        return None
+    return _track(item)
 
 
 def playlist_item_ids(playlist_item_id: str) -> list[str]:
@@ -317,8 +300,34 @@ def _get_json(path: str, params: dict, timeout: float = 15.0) -> dict:
         raise LookupFailed(f"Jellyfin returned unparseable JSON: {exc}") from exc
 
 
-def search_listen(term: str, limit: int = 12) -> dict[str, list[dict]]:
-    """Songs, albums and artists matching `term`, raw Jellyfin items.
+def _ticks_to_ms(ticks: int | None) -> int | None:
+    return int(ticks // 10_000) if ticks else None
+
+
+def _track(item: dict) -> Track:
+    artists = [a.get("Name") for a in item.get("ArtistItems", []) if a.get("Name")]
+    return Track(
+        item_id=item["Id"],
+        path=item.get("Path"),
+        title=item.get("Name") or "",
+        artist=", ".join(artists) if artists else item.get("AlbumArtist"),
+        album=item.get("Album"),
+        duration_ms=_ticks_to_ms(item.get("RunTimeTicks")),
+        art_id=item.get("AlbumId") or item["Id"],
+    )
+
+
+def _album(item: dict) -> Album:
+    return Album(
+        item_id=item["Id"],
+        title=item.get("Name") or "",
+        artist=item.get("AlbumArtist"),
+        year=item.get("ProductionYear"),
+    )
+
+
+def search_listen(term: str, limit: int = 12) -> dict[str, list]:
+    """Songs, albums and artists matching `term`.
 
     Not scoped to the external libraries: the listen page shows everything
     Jellyfin has, crate's own pool included, since a song crate downloaded
@@ -340,14 +349,14 @@ def search_listen(term: str, limit: int = 12) -> dict[str, list[dict]]:
         "/Artists", {"userId": user, "searchTerm": term, "Limit": 6}
     ).get("Items", [])
     return {
-        "songs": [i for i in items if i.get("Type") == "Audio"][:limit],
-        "albums": [i for i in items if i.get("Type") == "MusicAlbum"][:8],
-        "artists": artists,
+        "songs": [_track(i) for i in items if i.get("Type") == "Audio"][:limit],
+        "albums": [_album(i) for i in items if i.get("Type") == "MusicAlbum"][:8],
+        "artists": [Artist(item_id=i["Id"], name=i.get("Name") or "") for i in artists],
     }
 
 
-def album_detail(album_id: str) -> dict:
-    """An album's own item plus its songs, in disc and track order."""
+def album_detail(album_id: str) -> tuple[Album, list[Track]]:
+    """An album and its songs, in disc and track order."""
     album = _get_json(f"/Users/{settings.jellyfin_user_id}/Items/{album_id}", {})
     songs = _get_json(
         "/Items",
@@ -361,10 +370,26 @@ def album_detail(album_id: str) -> dict:
             "Limit": 500,
         },
     ).get("Items", [])
-    return {"album": album, "songs": songs}
+    return _album(album), [_track(i) for i in songs]
 
 
-async def open_proxy(path: str, params: dict | None, range_header: str | None):
+def stream_request(item_id: str) -> tuple[str, dict, dict]:
+    """How to GET the original audio (no transcode) with plain httpx."""
+    url = f"{settings.jellyfin_url.rstrip('/')}/Audio/{item_id}/stream"
+    return url, _auth_headers(), {"static": "true"}
+
+
+async def open_stream(item_id: str, range_header: str | None):
+    return await _open_proxy(f"/Audio/{item_id}/stream", {"static": "true"}, range_header)
+
+
+async def open_art(item_id: str, range_header: str | None):
+    return await _open_proxy(
+        f"/Items/{item_id}/Images/Primary", {"maxWidth": 600, "quality": 85}, range_header
+    )
+
+
+async def _open_proxy(path: str, params: dict | None, range_header: str | None):
     """Open a streaming GET to Jellyfin for the browser. Returns the
     response and its client; the caller must close both. The browser never
     sees Jellyfin's address or key -- both stay here."""

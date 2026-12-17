@@ -6,7 +6,7 @@ from unittest import mock
 
 import pytest
 
-from crate import core, db, downloader, jellyfin, m3u, reconcile
+from crate import core, db, downloader, m3u, media, reconcile
 from crate.config import settings
 from crate.downloader import BatchResult, PlaylistEntry, PlaylistInfo
 
@@ -20,7 +20,7 @@ def reconciled(playlist, pool_track, candidate, monkeypatch):
     m3u.regenerate(playlist)
     downloader.add_to_archive("v1")
     cand = candidate(item_id="jf1", title="Song", artist="Artist", duration_ms=180100)
-    monkeypatch.setattr(jellyfin, "search_external", lambda *a, **k: [cand])
+    monkeypatch.setattr(media, "search_external", lambda *a, **k: [cand])
     plan = reconcile.preview()
     with mock.patch.object(reconcile, "_verify_playlists_resolve", return_value=(True, "ok")):
         reconcile.apply(plan["plan_token"], ["v1"])
@@ -36,7 +36,7 @@ def _pull(monkeypatch, entries, downloads):
         return BatchResult(tracks=[], skipped=0, failed=0)
 
     monkeypatch.setattr(core, "download_new_tracks", fake_download)
-    monkeypatch.setattr(jellyfin, "trigger_scan", lambda: None)
+    monkeypatch.setattr(media, "trigger_scan", lambda: None)
     return core.pull_playlist("http://example/pl")
 
 
@@ -55,7 +55,7 @@ def test_reconcile_keeps_the_id_archived_and_links_it(reconciled):
 
 
 def test_pull_after_reconcile_does_not_download_and_stays_external(reconciled, monkeypatch):
-    monkeypatch.setattr(jellyfin, "get_item", lambda item_id: {"Id": item_id})
+    monkeypatch.setattr(media, "get_track", lambda item_id: {"Id": item_id})
     downloads = []
     _pull(monkeypatch, [ENTRY], downloads)
     assert [i["source"] for i in _items(reconciled)] == ["external"]
@@ -65,7 +65,7 @@ def test_pull_after_reconcile_does_not_download_and_stays_external(reconciled, m
 
 
 def test_missing_library_item_drops_link_and_archive_line(reconciled, monkeypatch):
-    monkeypatch.setattr(jellyfin, "get_item", lambda item_id: None)
+    monkeypatch.setattr(media, "get_track", lambda item_id: None)
     _pull(monkeypatch, [ENTRY], [])
     with db.get_conn() as conn:
         assert db.get_video_link(conn, "v1") is None
@@ -74,9 +74,9 @@ def test_missing_library_item_drops_link_and_archive_line(reconciled, monkeypatc
 
 def test_lookup_failure_keeps_link_and_archive_line(reconciled, monkeypatch):
     def boom(item_id):
-        raise jellyfin.LookupFailed("down")
+        raise media.LookupFailed("down")
 
-    monkeypatch.setattr(jellyfin, "get_item", boom)
+    monkeypatch.setattr(media, "get_track", boom)
     _pull(monkeypatch, [ENTRY], [])
     with db.get_conn() as conn:
         assert db.get_video_link(conn, "v1") is not None
@@ -89,7 +89,7 @@ def test_rollback_removes_the_link(playlist, pool_track, candidate, monkeypatch)
     with db.get_conn() as conn:
         db.replace_playlist_items(conn, playlist, [{"source": "pool", "video_id": "v1"}])
     m3u.regenerate(playlist)
-    monkeypatch.setattr(jellyfin, "search_external", lambda *a, **k: [candidate()])
+    monkeypatch.setattr(media, "search_external", lambda *a, **k: [candidate()])
     plan = reconcile.preview()
     with mock.patch.object(reconcile, "_verify_playlists_resolve", return_value=(False, "no")):
         reconcile.apply(plan["plan_token"], ["v1"])
@@ -100,7 +100,7 @@ def test_rollback_removes_the_link(playlist, pool_track, candidate, monkeypatch)
 def test_backfill_links_ids_reclaimed_before_links_existed(reconciled, monkeypatch):
     with db.get_conn() as conn:
         db.delete_video_link(conn, "v1")  # state of an install reconciled by older code
-    monkeypatch.setattr(jellyfin, "get_item", lambda item_id: {"Id": item_id})
+    monkeypatch.setattr(media, "get_track", lambda item_id: {"Id": item_id})
     assert core.backfill_video_links(reconciled, [ENTRY]) == 1
     assert core.backfill_video_links(reconciled, [ENTRY]) == 0  # idempotent
     downloads = []

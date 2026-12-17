@@ -18,7 +18,7 @@ from __future__ import annotations
 import httpx
 import pytest
 
-from crate import jellyfin, matching
+from crate import jellyfin, matching, media
 from crate.config import settings
 
 
@@ -135,8 +135,8 @@ class TestUnknownIsNeverAMatch:
 
         monkeypatch.setattr(settings, "dedupe_enabled", True)
         monkeypatch.setattr(
-            core.jellyfin, "search_external", lambda *a, **k: (_ for _ in ()).throw(
-                jellyfin.LookupFailed("server down")
+            core.media, "search_external", lambda *a, **k: (_ for _ in ()).throw(
+                media.LookupFailed("server down")
             )
         )
         entries = [PlaylistEntry(video_id="v1", title="A - B", index=1, duration_ms=1000)]

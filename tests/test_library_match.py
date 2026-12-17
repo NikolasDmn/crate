@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import pytest
 
-from crate import jellyfin
+from crate import media
 from crate.config import settings
 from crate.downloader import PlaylistEntry, channel_artist
 
@@ -44,7 +44,7 @@ def _candidate(**kw):
         container="flac",
     )
     base.update(kw)
-    return jellyfin.Candidate(**base)
+    return media.Candidate(**base)
 
 
 @pytest.fixture
@@ -54,7 +54,7 @@ def library(music_root, monkeypatch):
 
     monkeypatch.setattr(settings, "dedupe_enabled", True)
     monkeypatch.setattr(settings, "external_library_ids", "lib1")
-    monkeypatch.setattr(core.jellyfin, "search_external", lambda *a, **k: [_candidate()])
+    monkeypatch.setattr(core.media, "search_external", lambda *a, **k: [_candidate()])
     return core
 
 

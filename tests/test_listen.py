@@ -7,14 +7,20 @@ playlist, what is never deleted).
 
 from __future__ import annotations
 
-from pathlib import Path
-
 import pytest
-
-from crate import core, db, downloader, fingerprint, jellyfin, listen, tagging, ytmusic
-from crate.downloader import DownloadedTrack
-
 from conftest import write_mp3
+
+from crate import (
+    core,
+    db,
+    downloader,
+    fingerprint,
+    listen,
+    media,
+    tagging,
+    ytmusic,
+)
+from crate.downloader import DownloadedTrack
 
 
 def yt_song(video_id="vid00000001", title="Espresso", artist="Sabrina Carpenter", ms=175000):
@@ -26,7 +32,7 @@ def yt_song(video_id="vid00000001", title="Espresso", artist="Sabrina Carpenter"
 
 def lib_song(item_id="a" * 32, title="Espresso", artist="Sabrina Carpenter", ms=175500, video_id=None):
     return {
-        "kind": "song", "id": f"jf:{item_id}", "source": "library", "item_id": item_id,
+        "kind": "song", "id": f"lib:{item_id}", "source": "library", "item_id": item_id,
         "video_id": video_id, "title": title, "artist": artist, "album": "Short n' Sweet",
         "duration_ms": ms, "art": "/a", "src": "/s", "owned": True,
     }
@@ -34,7 +40,7 @@ def lib_song(item_id="a" * 32, title="Espresso", artist="Sabrina Carpenter", ms=
 
 @pytest.fixture(autouse=True)
 def no_scan(monkeypatch):
-    monkeypatch.setattr(jellyfin, "trigger_scan", lambda: None)
+    monkeypatch.setattr(media, "trigger_scan", lambda: None)
 
 
 # --- merging -------------------------------------------------------------------
@@ -79,9 +85,9 @@ def test_albums_and_artists_dedupe_by_name(music_root):
 
 def test_search_survives_one_source_being_down(music_root, monkeypatch):
     def boom(term):
-        raise jellyfin.LookupFailed("down")
+        raise media.LookupFailed("down")
 
-    monkeypatch.setattr(jellyfin, "search_listen", boom)
+    monkeypatch.setattr(media, "search_listen", boom)
     monkeypatch.setattr(ytmusic, "search", lambda term: {"songs": [yt_song()], "albums": [], "artists": []})
     out = listen.search("espresso")
     assert out["unavailable"] == ["library"]
@@ -90,9 +96,10 @@ def test_search_survives_one_source_being_down(music_root, monkeypatch):
 
 def test_library_song_is_marked_when_it_is_a_crate_pool_file(music_root, pool_track):
     pool_track(video_id="vid00000001", title="Espresso")
-    item = {"Id": "c" * 32, "Name": "Espresso", "Path": "/media/pool/Espresso [vid00000001].mp3", "RunTimeTicks": 1750000000}
+    item = media.Track(item_id="c" * 32, path="/media/pool/Espresso [vid00000001].mp3", title="Espresso",
+                       artist=None, album=None, duration_ms=175000, art_id="c" * 32)
     assert listen.library_song(item)["video_id"] == "vid00000001"
-    item["Path"] = "/media/music/Espresso.flac"
+    item.path = "/media/music/Espresso.flac"
     assert listen.library_song(item)["video_id"] is None
 
 
@@ -110,9 +117,9 @@ def test_new_playlists_get_unique_slugs_and_an_m3u(music_root):
 
 def test_a_library_song_is_added_once_and_written_to_the_m3u(music_root, monkeypatch):
     slug = listen.create_playlist("Mix")["slug"]
-    item = {"Id": "d" * 32, "Type": "Audio", "Name": "Song", "Path": "/media/music/A/Song.flac", "RunTimeTicks": 1800000000,
-            "ArtistItems": [{"Name": "A"}]}
-    monkeypatch.setattr(jellyfin, "get_item", lambda i: item)
+    item = media.Track(item_id="d" * 32, path="/media/music/A/Song.flac", title="Song", artist="A",
+                       album=None, duration_ms=180000, art_id="d" * 32)
+    monkeypatch.setattr(media, "get_track", lambda i: item)
     assert listen.add_library_item(slug, "d" * 32) == {"status": "added"}
     assert listen.add_library_item(slug, "d" * 32) == {"status": "already"}
     assert "/media/music/A/Song.flac" in (music_root / "playlists" / "mix.m3u").read_text()
@@ -120,18 +127,18 @@ def test_a_library_song_is_added_once_and_written_to_the_m3u(music_root, monkeyp
     assert [t["item_id"] for t in tracks] == ["d" * 32]
 
 
-def test_a_crate_pool_song_from_jellyfin_is_added_as_the_pool_track(music_root, pool_track, monkeypatch):
+def test_a_crate_pool_song_from_the_library_is_added_as_the_pool_track(music_root, pool_track, monkeypatch):
     path = pool_track(video_id="vid00000001", title="Pooled")
     slug = listen.create_playlist("Mix")["slug"]
-    monkeypatch.setattr(jellyfin, "get_item", lambda i: {"Id": "e" * 32, "Type": "Audio", "Path": str(path)})
+    monkeypatch.setattr(media, "get_track", lambda i: media.Track(item_id="e" * 32, path=str(path), title="Pooled", artist=None, album=None, duration_ms=None, art_id="e" * 32))
     listen.add_library_item(slug, "e" * 32)
     with db.get_conn() as conn:
         assert db.video_ids_in_playlist(conn, slug) == {"vid00000001"}
 
 
-def test_missing_jellyfin_item_is_a_clear_error(music_root, monkeypatch):
+def test_missing_library_item_is_a_clear_error(music_root, monkeypatch):
     slug = listen.create_playlist("Mix")["slug"]
-    monkeypatch.setattr(jellyfin, "get_item", lambda i: None)
+    monkeypatch.setattr(media, "get_track", lambda i: None)
     with pytest.raises(listen.AddError):
         listen.add_library_item(slug, "f" * 32)
 
@@ -224,7 +231,7 @@ def test_a_song_already_in_the_pool_is_not_downloaded_again(music_root, pool_tra
 def test_a_song_you_own_is_linked_by_name_without_downloading(music_root, candidate, monkeypatch):
     fake = Fake(music_root, monkeypatch)
     monkeypatch.setattr(core.settings, "external_library_ids", "lib1")
-    monkeypatch.setattr(jellyfin, "search_external", lambda title, limit=25: [candidate(title="New Song", artist="Band", duration_ms=200500)])
+    monkeypatch.setattr(media, "search_external", lambda title, limit=25: [candidate(title="New Song", artist="Band", duration_ms=200500)])
     slug = listen.create_playlist("Mix")["slug"]
     out = listen.add_video(slug, "vid00000001", lambda *a: None)
     assert "from your library" in out and fake.downloads == 0
@@ -372,8 +379,8 @@ def test_batches_are_cached_and_refresh_shows_new_songs(seeded_playlist, monkeyp
 
 def test_a_playlist_of_library_songs_is_seeded_by_name(music_root, monkeypatch):
     slug = listen.create_playlist("Mix")["slug"]
-    monkeypatch.setattr(jellyfin, "get_item", lambda i: {"Id": i, "Type": "Audio", "Name": "Lib Song", "Path": "/m/l.flac",
-                                                          "ArtistItems": [{"Name": "Band"}]})
+    monkeypatch.setattr(media, "get_track", lambda i: media.Track(item_id=i, path="/m/l.flac", title="Lib Song", artist="Band",
+                                                                       album=None, duration_ms=None, art_id=i))
     listen.add_library_item(slug, "a" * 32)
     listen._rec_cache.clear()
     monkeypatch.setattr(ytmusic, "find_video", lambda title, artist: "found000001")

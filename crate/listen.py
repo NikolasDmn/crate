@@ -16,9 +16,22 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Callable
 
-from . import core, db, downloader, events, fingerprint, jellyfin, m3u, matching, replaygain, tagging, views, ytmusic
+from . import (
+    core,
+    db,
+    downloader,
+    events,
+    fingerprint,
+    m3u,
+    matching,
+    media,
+    replaygain,
+    tagging,
+    views,
+    ytmusic,
+)
 from .config import settings
 
 log = logging.getLogger(__name__)
@@ -35,10 +48,6 @@ class AddError(Exception):
 # --- normalising what the two sources return -------------------------------------
 
 
-def _ticks_to_ms(ticks: int | None) -> int | None:
-    return int(ticks // 10_000) if ticks else None
-
-
 def pool_video_id(path: str | None) -> str | None:
     """The video id of a crate pool file, from its name, if the pool has it."""
     if not path:
@@ -50,45 +59,43 @@ def pool_video_id(path: str | None) -> str | None:
         return match.group(1) if db.get_pool_track(conn, match.group(1)) else None
 
 
-def library_song(item: dict) -> dict:
-    artists = [a.get("Name") for a in item.get("ArtistItems", []) if a.get("Name")]
-    art_id = item.get("AlbumId") or item["Id"]
+def library_song(t: media.Track) -> dict:
     return {
         "kind": "song",
-        "id": f"jf:{item['Id']}",
+        "id": f"lib:{t.item_id}",
         "source": "library",
-        "item_id": item["Id"],
-        "video_id": pool_video_id(item.get("Path")),
-        "title": item.get("Name") or "",
-        "artist": ", ".join(artists) if artists else item.get("AlbumArtist"),
-        "album": item.get("Album"),
-        "duration_ms": _ticks_to_ms(item.get("RunTimeTicks")),
-        "art": f"{ART}{art_id}",
-        "src": f"{STREAM}{item['Id']}",
+        "item_id": t.item_id,
+        "video_id": pool_video_id(t.path),
+        "title": t.title,
+        "artist": t.artist,
+        "album": t.album,
+        "duration_ms": t.duration_ms,
+        "art": f"{ART}{t.art_id}",
+        "src": f"{STREAM}{t.item_id}",
         "owned": True,
     }
 
 
-def library_album(item: dict) -> dict:
+def library_album(a: media.Album) -> dict:
     return {
         "kind": "album",
-        "id": f"jf:{item['Id']}",
+        "id": f"lib:{a.item_id}",
         "source": "library",
-        "title": item.get("Name") or "",
-        "artist": item.get("AlbumArtist"),
-        "year": item.get("ProductionYear"),
-        "art": f"{ART}{item['Id']}",
+        "title": a.title,
+        "artist": a.artist,
+        "year": a.year,
+        "art": f"{ART}{a.item_id}",
         "owned": True,
     }
 
 
-def library_artist(item: dict) -> dict:
+def library_artist(a: media.Artist) -> dict:
     return {
         "kind": "artist",
-        "id": f"jf:{item['Id']}",
+        "id": f"lib:{a.item_id}",
         "source": "library",
-        "name": item.get("Name") or "",
-        "art": f"{ART}{item['Id']}",
+        "name": a.name,
+        "art": f"{ART}{a.item_id}",
         "owned": True,
     }
 
@@ -128,7 +135,7 @@ def _indexed_owner(song: dict) -> dict | None:
         if _same_song(song, candidate):
             return {
                 "kind": "song",
-                "id": f"jf:{row['item_id']}",
+                "id": f"lib:{row['item_id']}",
                 "source": "library",
                 "item_id": row["item_id"],
                 "video_id": None,
@@ -179,7 +186,7 @@ def search(term: str) -> dict:
     unavailable: list[str] = []
 
     def ask_library():
-        raw = jellyfin.search_listen(term)
+        raw = media.search_listen(term)
         return {
             "songs": [library_song(i) for i in raw["songs"]],
             "albums": [library_album(i) for i in raw["albums"]],
@@ -191,7 +198,7 @@ def search(term: str) -> dict:
         yt_f = pool.submit(ytmusic.search, term)
         try:
             lib = lib_f.result()
-        except jellyfin.LookupFailed as exc:
+        except media.LookupFailed as exc:
             log.warning("listen: library search failed: %s", exc)
             lib, _ = {"songs": [], "albums": [], "artists": []}, unavailable.append("library")
         try:
@@ -209,7 +216,7 @@ def search(term: str) -> dict:
 
 
 def album(ref: str) -> dict:
-    """An album page. `ref` is "jf:<id>" or "yt:<browseId>"."""
+    """An album page. `ref` is "lib:<id>" or "yt:<browseId>"."""
     source, _, ident = ref.partition(":")
     if source == "yt":
         data = ytmusic.album(ident)
@@ -219,7 +226,7 @@ def album(ref: str) -> dict:
             library.append({**owner, "art": song["art"]} if owner else {**song, "owned": False})
         return {**data, "songs": library}
     if source == "jf":
-        detail = jellyfin.album_detail(ident)
+        detail = media.album_detail(ident)
         item = detail["album"]
         return {**library_album(item), "songs": [library_song(i) for i in detail["songs"]]}
     raise ValueError(f"unknown album reference {ref!r}")
@@ -292,7 +299,7 @@ def playlist_tracks(slug: str) -> list[dict]:
             tracks.append(
                 {
                     "kind": "song",
-                    "id": f"jf:{item_id}",
+                    "id": f"lib:{item_id}",
                     "source": "library",
                     "item_id": item_id,
                     "title": row["title"] or "",
@@ -475,7 +482,7 @@ def _finish_playlist(slug: str) -> None:
         paths = [Path(r["path"]) for r in db.playlist_items_for(conn, slug) if r["source"] == "pool"]
     tagging.write_playlist_cover(slug, paths)
     m3u.regenerate(slug)
-    jellyfin.trigger_scan()
+    media.trigger_scan()
 
 
 def _append(slug: str, item: dict) -> bool:
@@ -490,27 +497,26 @@ def _append(slug: str, item: dict) -> bool:
 
 
 def add_library_item(slug: str, item_id: str) -> dict:
-    """Add a song Jellyfin already has. Immediate: nothing to download."""
+    """Add a song the music server already has. Immediate: nothing to download."""
     try:
-        item = jellyfin.get_item(item_id)
-    except jellyfin.LookupFailed as exc:
-        raise AddError("Couldn't reach Jellyfin to add that.") from exc
-    if item is None or item.get("Type") != "Audio" or not item.get("Path"):
-        raise AddError("Jellyfin doesn't have that song any more.")
+        item = media.get_track(item_id)
+    except media.LookupFailed as exc:
+        raise AddError("Couldn't reach the music server to add that.") from exc
+    if item is None:
+        raise AddError("The music server doesn't have that song any more.")
 
-    video_id = pool_video_id(item["Path"])
+    video_id = pool_video_id(item.path)
     if video_id:
         entry = {"source": "pool", "video_id": video_id}
     else:
-        artists = [a.get("Name") for a in item.get("ArtistItems", []) if a.get("Name")]
         with db.get_conn() as conn:
             external_id = db.upsert_external_track(
                 conn,
-                server_item_id=item["Id"],
-                server_path=item["Path"],
-                title=item.get("Name"),
-                artist=", ".join(artists) if artists else item.get("AlbumArtist"),
-                duration_ms=_ticks_to_ms(item.get("RunTimeTicks")),
+                server_item_id=item.item_id,
+                server_path=item.path,
+                title=item.title,
+                artist=item.artist,
+                duration_ms=item.duration_ms,
             )
         entry = {"source": "external", "external_id": external_id}
     return {"status": "added" if _append(slug, entry) else "already"}
@@ -636,7 +642,7 @@ def run_add_job(job_id: str, slug: str, video_id: str) -> None:
     except AddError as exc:
         report("error", str(exc), "error")
         return
-    except Exception as exc:  # noqa: BLE001 -- surfaced on the chip
+    except Exception:  # noqa: BLE001 -- surfaced on the chip
         log.exception("add %s to %s failed", video_id, slug)
         # yt-dlp's own errors are long and unreadable; the log has the full text.
         report("error", "Couldn't fetch that song from YouTube.", "error")

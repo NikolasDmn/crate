@@ -36,7 +36,7 @@ from typing import Optional
 
 import httpx
 
-from . import db, jellyfin
+from . import db, media
 from .config import settings
 
 log = logging.getLogger(__name__)
@@ -137,7 +137,7 @@ def _drain(stream, sink: list[bytes]) -> None:
 
 
 def fingerprint_library_item(item_id: str, timeout: float = 300.0) -> list[int]:
-    """Fingerprint a library item by streaming it from Jellyfin into fpcalc.
+    """Fingerprint a library item by streaming it from the media server into fpcalc.
 
     The original file is streamed (static=true, no transcode). fpcalc stops
     reading after FINGERPRINT_SECONDS, at which point the rest of the
@@ -149,7 +149,7 @@ def fingerprint_library_item(item_id: str, timeout: float = 300.0) -> list[int]:
     writing that input -- a deadlock no deadline check in the write loop
     can see.
     """
-    url = f"{settings.jellyfin_url.rstrip('/')}/Audio/{item_id}/stream"
+    url, headers, params = media.stream_request(item_id)
     proc = subprocess.Popen(
         _fpcalc_cmd("-"),
         stdin=subprocess.PIPE,
@@ -171,9 +171,7 @@ def fingerprint_library_item(item_id: str, timeout: float = 300.0) -> list[int]:
     try:
         try:
             with httpx.Client(timeout=30.0) as client:
-                with client.stream(
-                    "GET", url, headers=jellyfin._auth_headers(), params={"static": "true"}
-                ) as resp:
+                with client.stream("GET", url, headers=headers, params=params) as resp:
                     resp.raise_for_status()
                     for chunk in resp.iter_bytes(64 * 1024):
                         if time.monotonic() > deadline:
@@ -282,7 +280,7 @@ def compare(
 
 @dataclass
 class LibraryMatch:
-    candidate: jellyfin.Candidate
+    candidate: media.Candidate
     similarity: Similarity
 
 
@@ -305,7 +303,7 @@ def best_library_match(
             continue
         if best is None or sim.bit_error < best.similarity.bit_error:
             best = LibraryMatch(
-                candidate=jellyfin.Candidate(
+                candidate=media.Candidate(
                     item_id=row["item_id"],
                     server_path=row["server_path"],
                     title=row["title"] or "",
@@ -367,8 +365,8 @@ def index_library(*, delay_seconds: Optional[float] = None, stop: Optional[threa
     try:
         _status.update(state="listing", last_error=None)
         try:
-            items = jellyfin.list_external_audio()
-        except jellyfin.LookupFailed as exc:
+            items = media.list_external_audio()
+        except media.LookupFailed as exc:
             _status.update(state="idle", last_error=str(exc))
             log.warning("fingerprint index: could not list library: %s", exc)
             return {"error": str(exc)}

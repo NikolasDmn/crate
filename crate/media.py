@@ -1,0 +1,181 @@
+"""The media-server seam: what the rest of crate may ask of the server that
+plays its music, and the plain shapes the answers come back in.
+
+crate talks to one server at a time, chosen by MEDIA_SERVER. Each backend is a
+module (`jellyfin.py`) with the functions listed on `MediaServer`. Everything
+else imports this module, never a backend, so adding a server means writing
+one module and registering it in `backend()`.
+
+Backends translate; they never decide. What counts as the same recording,
+what may be deleted and what proof is needed first all live in `matching.py`,
+`core.py` and `reconcile.py` and behave the same on every server.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from types import ModuleType
+from typing import Protocol
+
+
+class LookupFailed(Exception):
+    """A lookup could not be completed.
+
+    Deliberately distinct from "no candidates". Conflating the two is how
+    v0.2.2 silently disabled itself: every lookup was failing, which read
+    identically to "found no duplicates". Callers must treat this as
+    "unknown" and never as "confirmed absent".
+    """
+
+
+@dataclass
+class Candidate:
+    """One audio item from an allowlisted external library.
+
+    Construction is only possible from an allowlisted-library query, so a
+    Candidate is by definition not one of crate's own files.
+    """
+
+    item_id: str
+    server_path: str
+    title: str
+    artist: str | None
+    duration_ms: int | None
+    container: str | None
+
+
+@dataclass
+class Track:
+    """A song on the server, for the listen page and playlist adds."""
+
+    item_id: str
+    path: str | None
+    title: str
+    artist: str | None
+    album: str | None
+    duration_ms: int | None
+    # Id to ask for cover art with. Often the album's, not the song's.
+    art_id: str
+
+
+@dataclass
+class Album:
+    item_id: str
+    title: str
+    artist: str | None
+    year: int | None
+
+
+@dataclass
+class Artist:
+    item_id: str
+    name: str
+
+
+class MediaServer(Protocol):
+    """The functions a backend module provides. Every network failure is
+    raised as LookupFailed; "not found" is a return value (None or [])."""
+
+    def scan_configured(self) -> bool:
+        """Enough config to trigger a scan."""
+
+    def is_configured(self) -> bool:
+        """Enough config to search and list as well."""
+
+    def trigger_scan(self) -> None:
+        """Ask the server to pick up new files. Best effort, never raises."""
+
+    def search_external(self, title: str, limit: int = 25) -> list[Candidate]:
+        """Songs matching `title` in the user's OWN libraries only
+        (EXTERNAL_LIBRARY_IDS), scoped server-side so crate's own files can
+        never be in the answer."""
+
+    def list_external_audio(self) -> list[Candidate]:
+        """Every song in the user's own libraries, for the fingerprint
+        index. All or nothing: a partial listing raises."""
+
+    def get_track(self, item_id: str) -> Track | None:
+        """One song, or None if the server doesn't have it."""
+
+    def find_playlist_for_slug(self, slug: str) -> str | None:
+        """The server's playlist id for crate's <slug>.m3u, once indexed."""
+
+    def playlist_item_ids(self, playlist_id: str) -> list[str]:
+        """Song ids the server currently resolves for a playlist."""
+
+    def search_listen(self, term: str, limit: int = 12) -> dict[str, list]:
+        """{"songs": [Track], "albums": [Album], "artists": [Artist]},
+        across everything the server has."""
+
+    def album_detail(self, album_id: str) -> tuple[Album, list[Track]]:
+        """An album and its songs in disc and track order."""
+
+    async def open_stream(self, item_id: str, range_header: str | None):
+        """Open the original audio for the browser. Returns (response,
+        client); the caller closes both."""
+
+    async def open_art(self, item_id: str, range_header: str | None):
+        """Same, for cover art, sized for the listen page."""
+
+    def stream_request(self, item_id: str) -> tuple[str, dict, dict]:
+        """(url, headers, params) for a plain GET of the original audio,
+        for the fingerprinter."""
+
+
+def backend() -> ModuleType:
+    # Imported here so a backend can import this module.
+    from . import jellyfin
+
+    return jellyfin
+
+
+def scan_configured() -> bool:
+    return backend().scan_configured()
+
+
+def is_configured() -> bool:
+    return backend().is_configured()
+
+
+def trigger_scan() -> None:
+    backend().trigger_scan()
+
+
+def search_external(title: str, limit: int = 25) -> list[Candidate]:
+    return backend().search_external(title, limit)
+
+
+def list_external_audio() -> list[Candidate]:
+    return backend().list_external_audio()
+
+
+def get_track(item_id: str) -> Track | None:
+    return backend().get_track(item_id)
+
+
+def find_playlist_for_slug(slug: str) -> str | None:
+    return backend().find_playlist_for_slug(slug)
+
+
+def playlist_item_ids(playlist_id: str) -> list[str]:
+    return backend().playlist_item_ids(playlist_id)
+
+
+def search_listen(term: str, limit: int = 12) -> dict[str, list]:
+    return backend().search_listen(term, limit)
+
+
+def album_detail(album_id: str) -> tuple[Album, list[Track]]:
+    return backend().album_detail(album_id)
+
+
+async def open_stream(item_id: str, range_header: str | None):
+    return await backend().open_stream(item_id, range_header)
+
+
+async def open_art(item_id: str, range_header: str | None):
+    return await backend().open_art(item_id, range_header)
+
+
+def stream_request(item_id: str) -> tuple[str, dict, dict]:
+    return backend().stream_request(item_id)

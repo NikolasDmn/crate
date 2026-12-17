@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Optional
 
-from . import db, jellyfin, m3u, matching, replaygain
+from . import db, m3u, matching, media, replaygain
 from .config import settings
 from .downloader import (
     ProgressCallback,
@@ -103,14 +103,14 @@ def _record_pool_tracks(tracks: list) -> None:
 
 def find_external_match(
     title: str, artist: str | None, duration_ms: int | None
-) -> jellyfin.Candidate | None:
+) -> media.Candidate | None:
     """The user's own copy of this track, if they have one.
 
-    Raises jellyfin.LookupFailed if the server couldn't be asked -- callers
+    Raises media.LookupFailed if the server couldn't be asked -- callers
     must not read that as "no match". Returns None only when the search
     genuinely came back with nothing usable.
     """
-    candidates = jellyfin.search_external(title)
+    candidates = media.search_external(title)
     for cand in candidates:
         result = matching.compare(
             title_a=title,
@@ -145,8 +145,8 @@ def _resolve_link(video_id: str) -> int | None:
         item_gone = True
     else:
         try:
-            item_gone = jellyfin.get_item(ext["server_item_id"]) is None
-        except jellyfin.LookupFailed as exc:
+            item_gone = media.get_track(ext["server_item_id"]) is None
+        except media.LookupFailed as exc:
             log.warning("could not confirm linked item for %s: %s", video_id, exc)
             item_gone = False
     if not item_gone:
@@ -224,7 +224,7 @@ def _resolve_from_library(entries: list) -> dict[str, int]:
         artist = parsed_artist or entry.artist
         try:
             cand = find_external_match(title, artist, entry.duration_ms)
-        except jellyfin.LookupFailed as exc:
+        except media.LookupFailed as exc:
             # Unknown, not absent. Fall through to downloading, which is the
             # safe direction: worst case is a file we didn't strictly need.
             failures += 1
@@ -525,7 +525,7 @@ def pull_playlist(
                 paths = [Path(r["path"]) for r in db.playlist_items_for(conn, slug) if r["path"]]
             write_playlist_cover(slug, paths)
             m3u.regenerate(slug)
-            jellyfin.trigger_scan()
+            media.trigger_scan()
         except Exception as exc:  # noqa: BLE001 -- surfaced via run log / job status
             log.exception("pull failed for playlist %s", slug)
             with db.get_conn() as conn:
@@ -562,7 +562,7 @@ def sync_check(slug: str, *, on_progress: Optional[ProgressCallback] = None) -> 
 def rescan(slug: str) -> None:
     """Regenerate the m3u + trigger a Jellyfin scan without downloading."""
     m3u.regenerate(slug)
-    jellyfin.trigger_scan()
+    media.trigger_scan()
 
 
 def rescan_all() -> None:
@@ -570,7 +570,7 @@ def rescan_all() -> None:
         playlists = db.list_playlists(conn)
     for p in playlists:
         m3u.regenerate(p.slug)
-    jellyfin.trigger_scan()
+    media.trigger_scan()
 
 
 def remove_playlist(slug: str, *, purge: bool = False) -> int:
@@ -595,5 +595,5 @@ def remove_playlist(slug: str, *, purge: bool = False) -> int:
     settings.cover_path(slug).unlink(missing_ok=True)
 
     removed = _gc_orphan_pool_tracks() if purge else 0
-    jellyfin.trigger_scan()
+    media.trigger_scan()
     return removed
