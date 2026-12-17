@@ -137,6 +137,8 @@ h2 { font-size: .72rem; font-weight: 700; letter-spacing: .12em; text-transform:
 .hero p { color: var(--muted); font-size: .8rem; }
 .hero-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: .3rem; margin-top: .6rem; }
 .detail .rows { margin-bottom: .5rem; }
+.recs { margin-bottom: 1rem; border-top: 1px dashed var(--border); }
+.rec-actions { justify-content: flex-start; margin: 0 0 .4rem; }
 
 /* ---- nav + mini player ---- */
 .nav { position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; display: grid; grid-template-columns: repeat(3, 1fr); height: calc(var(--nav-h) + var(--safe-b)); padding-bottom: var(--safe-b); background: var(--bg); border-top: 1px solid var(--border); }

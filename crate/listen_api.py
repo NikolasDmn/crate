@@ -100,6 +100,16 @@ def playlist_tracks(slug: str):
         raise HTTPException(404, "playlist not found")
 
 
+@router.get("/listen/api/playlists/{slug}/recommendations")
+def recommendations(slug: str, refresh: bool = False):
+    try:
+        return listen.recommend(slug, refresh)
+    except KeyError:
+        raise HTTPException(404, "playlist not found")
+    except listen.AddError as exc:
+        raise HTTPException(502, str(exc))
+
+
 @router.post("/listen/api/playlists/{slug}/add")
 def add(slug: str, body: AddBody, background_tasks: BackgroundTasks):
     with db.get_conn() as conn:

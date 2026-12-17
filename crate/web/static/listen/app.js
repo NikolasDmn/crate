@@ -209,7 +209,7 @@ $("#q").addEventListener("input", (e) => { clearTimeout(searchTimer); searchTime
 
 // --- detail pages (album, playlist) -----------------------------------------------------
 
-function openDetail({ title, sub, cover, tracks, extra }) {
+function openDetail({ title, sub, cover, tracks, extra, below }) {
   const el = $("#detail");
   el.replaceChildren(
     h("header", { class: "detail-top" }, h("button", { class: "icon-btn", "aria-label": "Back", onclick: closeTop }, icon("back", true)), h("span", {}, title)),
@@ -220,6 +220,7 @@ function openDetail({ title, sub, cover, tracks, extra }) {
         tracks.length ? h("button", { class: "ghost", onclick: () => playList(tracks, -1, true) }, "Shuffle") : null,
         tracks.length ? h("button", { class: "ghost", onclick: () => { enqueue(tracks); toast(`${tracks.length} added to the queue`); } }, "Queue all") : null,
         extra)),
+    below,
     tracks.length ? songList(tracks) : h("p", { class: "hint" }, "Nothing here yet."),
   );
   if ($("#detail").hidden) openOverlay("detail", () => { el.hidden = false; }, () => { el.hidden = true; });
@@ -237,6 +238,8 @@ async function openPlaylist(p) {
   try {
     const tracks = await L(`/playlists/${encodeURIComponent(p.slug)}/tracks`);
     const extra = [];
+    const recBox = h("div", { class: "recs" });
+    if (tracks.length) extra.push(h("button", { class: "ghost on", onclick: () => showRecommendations(p, recBox, false) }, "Recommended"));
     if (!p.local) {
       extra.push(
         h("button", { class: `ghost${p.synced ? " on" : ""}`, onclick: async () => {
@@ -255,8 +258,28 @@ async function openPlaylist(p) {
       catch (err) { toast(err.message); }
     } }, "Remove"));
     const sub = [`${tracks.length} song${tracks.length === 1 ? "" : "s"}`, p.local ? "made here" : p.synced ? "synced" : "one-off"].join(" · ");
-    openDetail({ title: p.title, sub, cover: p.cover, tracks, extra });
+    openDetail({ title: p.title, sub, cover: p.cover, tracks, extra, below: recBox });
   } catch (err) { toast(err.message); }
+}
+
+// --- recommendations: songs that fit a playlist ---------------------------------------------------------
+
+async function showRecommendations(p, box, refresh) {
+  box.replaceChildren(h("h2", {}, "Recommended"), h("p", { class: "hint" }, "asking YouTube Music…"));
+  box.scrollIntoView({ block: "start", behavior: "smooth" });
+  let songs;
+  try { songs = (await L(`/playlists/${encodeURIComponent(p.slug)}/recommendations${refresh ? "?refresh=1" : ""}`)).songs; }
+  catch (err) { box.replaceChildren(h("h2", {}, "Recommended"), h("p", { class: "hint error" }, err.message)); return; }
+  if (!songs.length) { box.replaceChildren(h("h2", {}, "Recommended"), h("p", { class: "hint" }, "Nothing new to suggest right now.")); return; }
+  box.replaceChildren(
+    h("h2", {}, `Recommended · ${songs.length}`),
+    h("div", { class: "hero-actions rec-actions" },
+      h("button", { class: "ghost on", onclick: () => playList(songs, 0) }, "Play"),
+      h("button", { class: "ghost", onclick: () => { enqueue(songs); toast(`${songs.length} added to the queue`); } }, "Queue all"),
+      h("button", { class: "ghost", onclick: () => showRecommendations(p, box, true) }, "Refresh"),
+      h("button", { class: "ghost", onclick: () => box.replaceChildren() }, "Hide")),
+    songList(songs),
+  );
 }
 
 // --- playlists tab --------------------------------------------------------------------------------

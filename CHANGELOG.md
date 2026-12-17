@@ -8,6 +8,11 @@ All notable changes to this project are documented here. Format follows
 
 ### Added
 
+- **Recommendations on a playlist.** A Recommended button suggests songs
+  that fit, from YouTube Music's radio for a sample of the playlist's songs.
+  Songs more than one radio suggests come first; songs already in the
+  playlist are left out, and ones you own are marked "In library". Play,
+  queue all, add to a playlist, or refresh for a new batch.
 - **One page for everything, at `/`.** The listen page now holds search,
   playing, adding to playlists, YouTube playlist import, sync controls and
   download progress, in the classic page's look. The old page is at

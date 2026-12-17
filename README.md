@@ -407,6 +407,11 @@ home screen) and looks like the classic page, which is still at `/classic`.
   off, check now, remove. Playlists made here have no YouTube playlist behind
   them, so they are never synced; songs added by hand to a synced playlist
   survive its next sync.
+- **Recommended.** On a playlist, the Recommended button asks YouTube Music
+  what plays after a sample of its songs, ranks songs several of them agree
+  on first, and drops what is already in the playlist. Songs you own are
+  marked "In library". Play, queue all, add any song to a playlist, or
+  Refresh for a new batch (cached for ten minutes otherwise).
 - **Activity tab.** Playlist imports and song adds with live progress, plus
   the play queue.
 
@@ -435,7 +440,7 @@ plain JSON API: everything the UI does, you can script.
 | `GET` | `/fingerprint/status` | Progress of the library fingerprint index. |
 | `POST` | `/fingerprint/index` | Look for new library songs to fingerprint now. A no-op if a pass is already running. |
 | `POST` | `/jellyfin/scan` | Manually trigger a Jellyfin library scan. |
-| `GET` | `/listen/api/...` | The listen page's own JSON, under `/listen/api`: `search?q=`, `album/{ref}`, `playlists` (GET, POST), `playlists/{slug}/tracks`, `playlists/{slug}/add` (body `{"item_id"}` or `{"video_id"}`; a video returns `202` and a job), `adds`, `fetch/{video_id}` (make a YouTube song playable), and the proxies `stream/{item_id}`, `cached/{video_id}`, `art/{item_id}`, `file/{video_id}`, `cover/{video_id}`. |
+| `GET` | `/listen/api/...` | The listen page's own JSON, under `/listen/api`: `search?q=`, `album/{ref}`, `playlists` (GET, POST), `playlists/{slug}/tracks`, `playlists/{slug}/recommendations?refresh=`, `playlists/{slug}/add` (body `{"item_id"}` or `{"video_id"}`; a video returns `202` and a job), `adds`, `fetch/{video_id}` (make a YouTube song playable), and the proxies `stream/{item_id}`, `cached/{video_id}`, `art/{item_id}`, `file/{video_id}`, `cover/{video_id}`. |
 | `GET` | `/health` | Liveness check (includes the running version). Also used by the Docker `HEALTHCHECK`. |
 
 ## Jellyfin integration

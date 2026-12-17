@@ -120,3 +120,54 @@ def album(browse_id: str) -> dict:
         "art": art,
         "songs": songs,
     }
+
+
+def _length_ms(text: str | None) -> int | None:
+    """"3:20" or "1:02:03" as milliseconds."""
+    if not text:
+        return None
+    try:
+        parts = [int(x) for x in text.split(":")]
+    except ValueError:
+        return None
+    seconds = 0
+    for part in parts:
+        seconds = seconds * 60 + part
+    return seconds * 1000 or None
+
+
+def related(video_id: str, limit: int = 25) -> list[dict]:
+    """Songs YouTube Music's radio plays after `video_id`, best guess first.
+    The seed itself is left out. Raises SearchFailed."""
+    try:
+        data = _yt().get_watch_playlist(videoId=video_id, radio=True, limit=limit)
+    except Exception as exc:  # noqa: BLE001
+        raise SearchFailed(str(exc)) from exc
+    songs = []
+    for t in data.get("tracks") or []:
+        if not t.get("videoId") or t["videoId"] == video_id:
+            continue
+        songs.append(
+            {
+                "kind": "song",
+                "id": f"yt:{t['videoId']}",
+                "source": "youtube",
+                "video_id": t["videoId"],
+                "title": t.get("title") or "",
+                "artist": _artist(t),
+                "album": (t.get("album") or {}).get("name"),
+                "duration_ms": t.get("duration_seconds") and int(t["duration_seconds"] * 1000) or _length_ms(t.get("length")),
+                "art": _art(t.get("thumbnail") or t.get("thumbnails")),
+            }
+        )
+    return songs
+
+
+def find_video(title: str, artist: str | None) -> str | None:
+    """The video id of the best song match for a title and artist, to seed a
+    radio from a song crate only knows by name. None if nothing matches."""
+    try:
+        hits = _yt().search(f"{title} {artist or ''}".strip(), filter="songs", limit=1)
+    except Exception as exc:  # noqa: BLE001
+        raise SearchFailed(str(exc)) from exc
+    return hits[0].get("videoId") if hits else None

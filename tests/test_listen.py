@@ -301,3 +301,96 @@ def test_a_failed_job_ends_as_error_with_the_reason(music_root, monkeypatch):
     with db.get_conn() as conn:
         view = listen.job_view(db.get_job(conn, job_id))
     assert view["status"] == "error" and "download" in view["message"]
+
+
+# --- recommendations -------------------------------------------------------------------
+
+
+def rec_song(vid, title, artist="Band", ms=200000):
+    return {"kind": "song", "id": f"yt:{vid}", "source": "youtube", "video_id": vid, "title": title,
+            "artist": artist, "album": None, "duration_ms": ms, "art": None}
+
+
+@pytest.fixture
+def seeded_playlist(music_root, pool_track):
+    pool_track(video_id="seed0000001", title="Seed One", artist="Band")
+    pool_track(video_id="seed0000002", title="Seed Two", artist="Band")
+    slug = listen.create_playlist("Mix")["slug"]
+    with db.get_conn() as conn:
+        db.append_playlist_item(conn, slug, {"source": "pool", "video_id": "seed0000001"})
+        db.append_playlist_item(conn, slug, {"source": "pool", "video_id": "seed0000002"})
+    listen._rec_cache.clear()
+    return slug
+
+
+def test_songs_several_radios_agree_on_rank_first(seeded_playlist, monkeypatch):
+    radios = {
+        "seed0000001": [rec_song("solo0000001", "Solo A"), rec_song("both0000001", "Both")],
+        "seed0000002": [rec_song("both0000001", "Both"), rec_song("solo0000002", "Solo B")],
+    }
+    monkeypatch.setattr(ytmusic, "related", lambda vid: radios[vid])
+    out = listen.recommend(seeded_playlist)["songs"]
+    assert out[0]["title"] == "Both"
+    assert {s["title"] for s in out} == {"Both", "Solo A", "Solo B"}
+
+
+def test_songs_already_in_the_playlist_are_never_suggested(seeded_playlist, monkeypatch):
+    monkeypatch.setattr(
+        ytmusic, "related",
+        lambda vid: [rec_song("seed0000002", "Seed Two"), rec_song("dupe0000001", "Seed One (Official Audio)"),
+                     rec_song("new00000001", "Brand New")],
+    )
+    assert [s["title"] for s in listen.recommend(seeded_playlist)["songs"]] == ["Brand New"]
+
+
+def test_a_suggested_song_you_own_is_marked_in_library(seeded_playlist, monkeypatch):
+    with db.get_conn() as conn:
+        db.upsert_library_fingerprint(
+            conn, item_id="b" * 32, server_path="/m/x.flac", title="Brand New", artist="Band",
+            duration_ms=200100, container="flac", fingerprint=b"\x00\x00\x00\x00", error=None,
+        )
+    monkeypatch.setattr(ytmusic, "related", lambda vid: [rec_song("new00000001", "Brand New")])
+    song = listen.recommend(seeded_playlist)["songs"][0]
+    assert song["owned"] and song["item_id"] == "b" * 32
+
+
+def test_batches_are_cached_and_refresh_shows_new_songs(seeded_playlist, monkeypatch):
+    calls = []
+    pool_of_songs = [rec_song(f"song{i:07d}", f"Song {i}") for i in range(40)]
+
+    def radio(vid):
+        calls.append(vid)
+        return pool_of_songs
+
+    monkeypatch.setattr(ytmusic, "related", radio)
+    first = listen.recommend(seeded_playlist)
+    n = len(calls)
+    assert listen.recommend(seeded_playlist)["cached"] and len(calls) == n
+    second = listen.recommend(seeded_playlist, refresh=True)
+    assert not set(s["video_id"] for s in first["songs"]) & set(s["video_id"] for s in second["songs"])
+
+
+def test_a_playlist_of_library_songs_is_seeded_by_name(music_root, monkeypatch):
+    slug = listen.create_playlist("Mix")["slug"]
+    monkeypatch.setattr(jellyfin, "get_item", lambda i: {"Id": i, "Type": "Audio", "Name": "Lib Song", "Path": "/m/l.flac",
+                                                          "ArtistItems": [{"Name": "Band"}]})
+    listen.add_library_item(slug, "a" * 32)
+    listen._rec_cache.clear()
+    monkeypatch.setattr(ytmusic, "find_video", lambda title, artist: "found000001")
+    monkeypatch.setattr(ytmusic, "related", lambda vid: [rec_song("new00000001", "Brand New")] if vid == "found000001" else [])
+    assert [s["title"] for s in listen.recommend(slug)["songs"]] == ["Brand New"]
+
+
+def test_recommendations_fail_clearly(music_root, seeded_playlist, monkeypatch):
+    empty = listen.create_playlist("Empty")["slug"]
+    with pytest.raises(listen.AddError):
+        listen.recommend(empty)
+    with pytest.raises(KeyError):
+        listen.recommend("nope")
+
+    def down(vid):
+        raise ytmusic.SearchFailed("offline")
+
+    monkeypatch.setattr(ytmusic, "related", down)
+    with pytest.raises(listen.AddError):
+        listen.recommend(seeded_playlist)

@@ -202,3 +202,21 @@ def test_the_cache_keeps_only_the_newest_files(music_root, monkeypatch):
         os.utime(f, (1000 + i, 1000 + i))
     downloader._prune_cache()
     assert sorted(p.name for p in cache.iterdir()) == ["v2.m4a", "v3.m4a"]
+
+
+def test_recommendations_route(client, music_root, pool_track, monkeypatch):
+    listen._rec_cache.clear()
+    pool_track(video_id="seed0000001", title="Seed One")
+    client.post("/listen/api/playlists", json={"title": "Gym"})
+    with db.get_conn() as conn:
+        db.append_playlist_item(conn, "gym", {"source": "pool", "video_id": "seed0000001"})
+    monkeypatch.setattr(
+        ytmusic, "related",
+        lambda vid: [{"kind": "song", "id": "yt:new00000001", "source": "youtube", "video_id": "new00000001",
+                      "title": "Brand New", "artist": "Other", "album": None, "duration_ms": 1000, "art": None}],
+    )
+    body = client.get("/listen/api/playlists/gym/recommendations").json()
+    assert [s["title"] for s in body["songs"]] == ["Brand New"]
+    assert client.get("/listen/api/playlists/nope/recommendations").status_code == 404
+    client.post("/listen/api/playlists", json={"title": "Empty"})
+    assert client.get("/listen/api/playlists/empty/recommendations").status_code == 502
