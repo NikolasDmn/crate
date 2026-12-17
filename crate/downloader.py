@@ -24,6 +24,26 @@ def slugify(title: str) -> str:
     return slug or "playlist"
 
 
+def unhidden_name(name: str) -> str:
+    """Drop leading dots so a title like "...Baby One More Time" doesn't
+    become a hidden dotfile, which Jellyfin ignores (the track would silently
+    vanish from playlists). Keeps the "[video_id]" suffix intact."""
+    stripped = name.lstrip(". ")
+    return stripped or name.replace(".", "_")
+
+
+def unhide_file(path: Path) -> Path:
+    """Rename `path` if its name starts with a dot; return the final path."""
+    new_name = unhidden_name(path.name)
+    if new_name == path.name:
+        return path
+    target = path.with_name(new_name)
+    if target.exists():
+        return path
+    path.rename(target)
+    return target
+
+
 @dataclass
 class PlaylistInfo:
     yt_id: str
@@ -266,7 +286,7 @@ def download_new_tracks(url: str, on_progress: Optional[ProgressCallback] = None
         if not filepath or not Path(filepath).exists():
             failed += 1
             continue
-        path = Path(filepath)
+        path = unhide_file(Path(filepath))
         duration = entry.get("duration")
         tracks.append(
             DownloadedTrack(
