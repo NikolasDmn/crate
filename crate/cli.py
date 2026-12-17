@@ -5,7 +5,7 @@ import sys
 
 import typer
 
-from . import __version__, core, db, migration
+from . import __version__, core, db, m3u, migration
 from .config import settings
 
 logging.basicConfig(level=settings.log_level)
@@ -39,6 +39,7 @@ def _init(
         migration.run()
         core.backfill_pool_metadata()
         core.fix_hidden_pool_files()
+        m3u.rewrite_missing_bom()
         core.backfill_pool_markers()
     except Exception as exc:  # noqa: BLE001
         core.set_migration_error(str(exc))

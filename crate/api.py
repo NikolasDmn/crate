@@ -12,7 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 
-from . import __version__, core, db, events, fingerprint, jellyfin, jobs, listen_api, migration, reconcile, scheduler, views
+from . import __version__, core, db, events, fingerprint, jellyfin, jobs, listen_api, m3u, migration, reconcile, scheduler, views
 from .config import settings
 
 logging.basicConfig(level=settings.log_level)
@@ -41,6 +41,7 @@ async def lifespan(app: FastAPI):
             )
         core.backfill_pool_metadata()
         core.fix_hidden_pool_files()
+        m3u.rewrite_missing_bom()
         core.backfill_pool_markers()
     except Exception as exc:  # noqa: BLE001 -- must not take the service down silently
         log.exception("storage migration failed")
