@@ -25,6 +25,11 @@ COPY pyproject.toml .
 COPY crate ./crate
 RUN pip install --no-cache-dir .
 
+# A JavaScript runtime for yt-dlp. YouTube now needs one to unlock most
+# audio formats; without it yt-dlp warns "JS runtimes: none" and some
+# downloads fail with 403.
+RUN pip install --no-cache-dir deno
+
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 RUN chmod +x /usr/local/bin/docker-entrypoint.sh
 

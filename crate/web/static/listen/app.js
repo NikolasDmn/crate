@@ -42,11 +42,25 @@ function icon(name, stroke = false) {
 }
 
 async function api(path, opts = {}) {
-  const res = await fetch(path, {
-    headers: { "Content-Type": "application/json" },
-    ...opts,
-    body: opts.body ? JSON.stringify(opts.body) : undefined,
-  });
+  const { timeout, ...rest } = opts;
+  const ctl = timeout ? new AbortController() : null;
+  const timer = timeout ? setTimeout(() => ctl.abort(), timeout) : null;
+  let res;
+  try {
+    res = await fetch(path, {
+      headers: { "Content-Type": "application/json" },
+      ...rest,
+      signal: ctl?.signal,
+      body: rest.body ? JSON.stringify(rest.body) : undefined,
+    });
+  } catch (err) {
+    // Timed out or the network dropped: the caller may try again.
+    const e = new Error("Couldn't reach crate. Check your connection.");
+    e.retryable = true;
+    throw e;
+  } finally {
+    clearTimeout(timer);
+  }
   if (!res.ok) {
     let detail = "";
     try { detail = (await res.json()).detail; } catch { /* not json */ }
@@ -220,7 +234,7 @@ function openDetail({ title, sub, cover, tracks, extra, below }) {
         tracks.length ? h("button", { class: "ghost", onclick: () => playList(tracks, -1, true) }, "Shuffle") : null,
         tracks.length ? h("button", { class: "ghost", onclick: () => { enqueue(tracks); toast(`${tracks.length} added to the queue`); } }, "Queue all") : null,
         extra)),
-    below,
+    below ?? document.createDocumentFragment(),
     tracks.length ? songList(tracks) : h("p", { class: "hint" }, "Nothing here yet."),
   );
   if ($("#detail").hidden) openOverlay("detail", () => { el.hidden = false; }, () => { el.hidden = true; });
@@ -470,9 +484,18 @@ function stopPlayback() {
 
 function setFetching(on) {
   state.fetching = on;
+  state.fetchStart = Date.now();
   document.body.classList.toggle("fetching", on);
-  $("#player-note").textContent = on ? "fetching from youtube…" : "";
+  $("#player-note").textContent = on ? "fetching from youtube… 0s" : "";
+  paintToggles();
   paintMiniSub();
+}
+
+// The big and mini buttons show a spinner while crate fetches a song.
+function paintToggles() {
+  for (const b of [$("#toggle"), $("#mini-toggle")]) {
+    b.replaceChildren(state.fetching ? h("span", { class: "spin", "aria-label": "Fetching" }) : icon(state.playing ? "pause" : "play"));
+  }
 }
 
 async function play(i) {
@@ -499,9 +522,9 @@ async function play(i) {
   audio.src = SILENT;
   audio.play().catch(() => {});
   try {
-    const { src } = await L(`/fetch/${encodeURIComponent(t.video_id)}`, { method: "POST" });
+    const src = await fetchSong(t.video_id, token);
+    if (src == null || token !== playToken) return;
     t.src = src;
-    if (token !== playToken) return;
     audio.loop = false;
     audio.src = src;
     setFetching(false);
@@ -513,8 +536,36 @@ async function play(i) {
     audio.pause();
     setFetching(false);
     setPlaying(false);
+    $("#player-note").textContent = err.message;
     toast(err.message);
   }
+}
+
+// Start the fetch, then poll until crate says it is ready. Short requests
+// instead of one long one, so a slow YouTube never looks like a hung page.
+// Returns null if the listener has moved on to another song.
+async function fetchSong(videoId, token) {
+  const started = Date.now();
+  // Each request is short (30s cap) and is tried up to three times, so one
+  // slow hop through the proxy never leaves the page spinning silently.
+  const ask = async (path, opts) => {
+    for (let attempt = 1; ; attempt++) {
+      try { return await L(path, { ...opts, timeout: 30000 }); }
+      catch (err) {
+        if (!err.retryable || attempt >= 3) throw err;
+        toast("Slow connection, trying again…");
+      }
+    }
+  };
+  let st = await ask(`/fetch/${encodeURIComponent(videoId)}`, { method: "POST" });
+  while (st.status === "fetching") {
+    if (Date.now() - started > 180000) throw new Error("YouTube is taking too long. Try again in a moment.");
+    await new Promise((r) => setTimeout(r, 700));
+    if (token !== playToken) return null;
+    st = await ask(`/fetch/${encodeURIComponent(videoId)}`);
+  }
+  if (st.status !== "ready") throw new Error(st.error || "Couldn't fetch that song from YouTube.");
+  return st.src;
 }
 
 // Warm the next YouTube song while this one plays, so skipping is instant.
@@ -522,7 +573,7 @@ function prefetchNext() {
   if (state.shuffle) return;
   const n = state.queue[state.index + 1];
   if (n && !n.src && n.source === "youtube") {
-    L(`/fetch/${encodeURIComponent(n.video_id)}`, { method: "POST" }).then((r) => { n.src = r.src; }).catch(() => {});
+    L(`/fetch/${encodeURIComponent(n.video_id)}`, { method: "POST" }).then((r) => { if (r.status === "ready") n.src = r.src; }).catch(() => {});
   }
 }
 
@@ -581,7 +632,7 @@ audio.addEventListener("error", () => {
 
 function setPlaying(on) {
   state.playing = on;
-  for (const b of [$("#toggle"), $("#mini-toggle")]) b.replaceChildren(icon(on ? "pause" : "play"));
+  paintToggles();
   if ("mediaSession" in navigator) navigator.mediaSession.playbackState = on ? "playing" : "paused";
 }
 
@@ -629,7 +680,13 @@ if ("mediaSession" in navigator) {
 
 let seeking = false;
 function tick() {
-  if (!current() || state.fetching) return;
+  if (state.fetching && current()) {
+    const n = Math.floor((Date.now() - state.fetchStart) / 1000);
+    $("#player-note").textContent = `fetching from youtube… ${n}s`;
+    $("#mini-artist").textContent = `fetching… ${n}s`;
+    return;
+  }
+  if (!current()) return;
   const d = audio.duration, p = audio.currentTime;
   $("#mini-bar").style.width = d ? `${(p / d) * 100}%` : "0";
   if (!$("#player").hidden && !seeking) {
@@ -664,6 +721,8 @@ vol.addEventListener("input", () => { audio.volume = vol.value / 100; localStora
 
 for (const id of ["toggle", "mini-toggle"]) $(`#${id}`).addEventListener("click", toggle);
 $("#next").addEventListener("click", () => next());
+$("#mini-next").addEventListener("click", () => next());
+$("#mini-prev").addEventListener("click", prev);
 $("#prev").addEventListener("click", prev);
 $("#player-add").addEventListener("click", () => current() && openSheet(current()));
 $("#player-playlist").addEventListener("click", () => current() && openSheet(current()));

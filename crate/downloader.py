@@ -345,11 +345,25 @@ def fetch_audio(video_id: str) -> Path:
             "quiet": True,
             "no_warnings": True,
             "noplaylist": True,
+            # Never hang on a stalled connection: fail so the page can say so.
+            "socket_timeout": 20,
+            "retries": 2,
+            "fragment_retries": 2,
             "format": "bestaudio[ext=m4a]/bestaudio/best",
             "outtmpl": str(cache_dir() / "%(id)s.%(ext)s"),
         }
-        with yt_dlp.YoutubeDL(opts) as ydl:
-            ydl.extract_info(f"https://www.youtube.com/watch?v={video_id}", download=True)
+        url = f"https://www.youtube.com/watch?v={video_id}"
+        try:
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                ydl.extract_info(url, download=True)
+        except yt_dlp.utils.DownloadError as exc:
+            # YouTube hands out the occasional 403 on a media URL that works
+            # a second later with a fresh one.
+            if "403" not in str(exc):
+                raise
+            log.info("fetch of %s hit a 403, retrying once", video_id)
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                ydl.extract_info(url, download=True)
         path = cached_audio(video_id)
         if path is None:
             raise ValueError("YouTube gave no audio for that song")

@@ -151,7 +151,23 @@ def test_local_playlists_refuse_youtube_sync_actions(client):
     assert client.post("/playlists/gym/check").status_code == 409
 
 
-def test_a_youtube_song_is_fetched_once_then_served_from_the_cache(client, music_root, monkeypatch):
+def wait_ready(client, video_id, tries=50):
+    import time
+
+    for _ in range(tries):
+        body = client.get(f"/listen/api/fetch/{video_id}").json()
+        if body["status"] != "fetching":
+            return body
+        time.sleep(0.05)
+    raise AssertionError("fetch never finished")
+
+
+@pytest.fixture(autouse=True)
+def fresh_fetches():
+    listen._fetches.clear()
+
+
+def test_a_youtube_song_is_fetched_in_the_background_then_served_from_the_cache(client, music_root, monkeypatch):
     calls = []
 
     def fake_fetch(video_id):
@@ -163,26 +179,56 @@ def test_a_youtube_song_is_fetched_once_then_served_from_the_cache(client, music
 
     monkeypatch.setattr(downloader, "fetch_audio", fake_fetch)
     assert client.get("/listen/api/cached/vid00000001").status_code == 404
-    res = client.post("/listen/api/fetch/vid00000001")
-    assert res.json() == {"src": "/listen/api/cached/vid00000001"}
+    assert client.get("/listen/api/fetch/vid00000001").json() == {"status": "idle"}
+    assert client.post("/listen/api/fetch/vid00000001").status_code == 200
+    assert wait_ready(client, "vid00000001") == {"status": "ready", "src": "/listen/api/cached/vid00000001"}
     got = client.get("/listen/api/cached/vid00000001", headers={"Range": "bytes=0-9"})
     assert got.status_code == 206 and got.headers["content-type"] == "audio/mp4"
-    assert client.post("/listen/api/fetch/bad id").status_code in (400, 404, 502)
+    # Asking again is instant and does not fetch twice.
+    assert client.post("/listen/api/fetch/vid00000001").json()["status"] == "ready" and calls == ["vid00000001"]
+    assert client.post("/listen/api/fetch/bad id").status_code in (400, 404)
+
+
+def test_a_second_request_joins_a_fetch_still_running(client, music_root, monkeypatch):
+    import threading
+
+    gate, calls = threading.Event(), []
+
+    def slow_fetch(video_id):
+        calls.append(video_id)
+        gate.wait(5)
+        path = downloader.cache_dir() / f"{video_id}.m4a"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"x")
+        return path
+
+    monkeypatch.setattr(downloader, "fetch_audio", slow_fetch)
+    assert client.post("/listen/api/fetch/vid00000001").json()["status"] == "fetching"
+    assert client.post("/listen/api/fetch/vid00000001").json()["status"] == "fetching"
+    gate.set()
+    assert wait_ready(client, "vid00000001")["status"] == "ready" and len(calls) == 1
+
+
+def test_a_stuck_fetch_is_reported_as_an_error_not_left_spinning(client, music_root, monkeypatch):
+    listen._fetches["vid00000001"] = {"status": "fetching", "started": 0}
+    body = client.get("/listen/api/fetch/vid00000001").json()
+    assert body["status"] == "error" and "too long" in body["error"]
 
 
 def test_a_pooled_song_plays_from_the_pool_without_any_fetch(client, pool_track, monkeypatch):
     pool_track(video_id="vid00000001")
     monkeypatch.setattr(downloader, "fetch_audio", lambda v: pytest.fail("should not fetch"))
-    assert client.post("/listen/api/fetch/vid00000001").json() == {"src": "/listen/api/file/vid00000001"}
+    assert client.post("/listen/api/fetch/vid00000001").json() == {"status": "ready", "src": "/listen/api/file/vid00000001"}
 
 
-def test_a_failed_fetch_is_a_short_502(client, monkeypatch):
+def test_a_failed_fetch_is_a_short_error(client, monkeypatch):
     def boom(video_id):
         raise RuntimeError("yt-dlp: a very long ugly error " * 20)
 
     monkeypatch.setattr(downloader, "fetch_audio", boom)
-    res = client.post("/listen/api/fetch/vid00000001")
-    assert res.status_code == 502 and len(res.json()["detail"]) < 80
+    client.post("/listen/api/fetch/vid00000001")
+    body = wait_ready(client, "vid00000001")
+    assert body["status"] == "error" and len(body["error"]) < 80
 
 
 def test_playlist_summaries_carry_sync_state_for_the_one_page_ui(client):
@@ -220,3 +266,56 @@ def test_recommendations_route(client, music_root, pool_track, monkeypatch):
     assert client.get("/listen/api/playlists/nope/recommendations").status_code == 404
     client.post("/listen/api/playlists", json={"title": "Empty"})
     assert client.get("/listen/api/playlists/empty/recommendations").status_code == 502
+
+
+def test_a_403_on_the_media_url_is_retried_once(music_root, monkeypatch):
+    import yt_dlp
+
+    attempts = []
+
+    class FakeYDL:
+        def __init__(self, opts):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def extract_info(self, url, download):
+            attempts.append(url)
+            if len(attempts) == 1:
+                raise yt_dlp.utils.DownloadError("HTTP Error 403: Forbidden")
+            (downloader.cache_dir() / "vid00000001.m4a").write_bytes(b"x")
+
+    monkeypatch.setattr(downloader.yt_dlp, "YoutubeDL", FakeYDL)
+    downloader._fetch_locks.clear()
+    assert downloader.fetch_audio("vid00000001").name == "vid00000001.m4a"
+    assert len(attempts) == 2
+
+
+def test_other_download_errors_are_not_retried(music_root, monkeypatch):
+    import yt_dlp
+
+    attempts = []
+
+    class FakeYDL:
+        def __init__(self, opts):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def extract_info(self, url, download):
+            attempts.append(url)
+            raise yt_dlp.utils.DownloadError("Video unavailable")
+
+    monkeypatch.setattr(downloader.yt_dlp, "YoutubeDL", FakeYDL)
+    downloader._fetch_locks.clear()
+    with pytest.raises(yt_dlp.utils.DownloadError):
+        downloader.fetch_audio("vid00000002")
+    assert len(attempts) == 1
