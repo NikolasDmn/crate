@@ -225,10 +225,10 @@ def album(ref: str) -> dict:
             owner = _indexed_owner(song)
             library.append({**owner, "art": song["art"]} if owner else {**song, "owned": False})
         return {**data, "songs": library}
-    if source == "jf":
-        detail = media.album_detail(ident)
-        item = detail["album"]
-        return {**library_album(item), "songs": [library_song(i) for i in detail["songs"]]}
+    # "jf" is the old prefix, kept so links saved before the rename still work.
+    if source in ("lib", "jf"):
+        album_, songs = media.album_detail(ident)
+        return {**library_album(album_), "songs": [library_song(t) for t in songs]}
     raise ValueError(f"unknown album reference {ref!r}")
 
 

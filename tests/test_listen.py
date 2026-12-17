@@ -103,6 +103,21 @@ def test_library_song_is_marked_when_it_is_a_crate_pool_file(music_root, pool_tr
     assert listen.library_song(item)["video_id"] is None
 
 
+def test_a_library_album_opens_from_the_id_search_gives_it(music_root, monkeypatch):
+    album = media.Album(item_id="b" * 32, title="Short n' Sweet", artist="Sabrina Carpenter",
+                        year=2024, art_id="b" * 32)
+    song = media.Track(item_id="c" * 32, path="/media/music/Espresso.flac", title="Espresso",
+                       artist="Sabrina Carpenter", album="Short n' Sweet", duration_ms=175000,
+                       art_id="b" * 32)
+    monkeypatch.setattr(media, "album_detail", lambda i: (album, [song]))
+    ref = listen.library_album(album)["id"]
+    page = listen.album(ref)
+    assert page["title"] == "Short n' Sweet"
+    assert [s["item_id"] for s in page["songs"]] == ["c" * 32]
+    # Links saved before the "lib:" rename still open.
+    assert listen.album(f"jf:{'b' * 32}")["title"] == "Short n' Sweet"
+
+
 # --- playlists --------------------------------------------------------------------
 
 
