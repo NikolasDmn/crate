@@ -12,6 +12,7 @@ from __future__ import annotations
 import logging
 import random
 import re
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -401,22 +402,69 @@ def recommend(slug: str, refresh: bool = False) -> dict:
 # --- playing a YouTube song ---------------------------------------------------------
 
 
-def ensure_playable(video_id: str) -> str:
-    """The URL the page's <audio> element can play for a YouTube song. Crate
-    already has it (pool) or fetches it into a small play cache first, so
-    the page never needs YouTube's own player."""
-    if not VIDEO_ID_RE.match(video_id):
-        raise AddError("That isn't a YouTube song id.")
+def _ready_src(video_id: str) -> str | None:
+    """Where a song can be played from right now, if crate already has it."""
     with db.get_conn() as conn:
         row = db.get_pool_track(conn, video_id)
     if row is not None and Path(row["path"]).exists():
         return f"/listen/api/file/{video_id}"
+    if downloader.cached_audio(video_id):
+        return f"/listen/api/cached/{video_id}"
+    return None
+
+
+FETCH_TIMEOUT = 150  # seconds before the page is told a fetch is stuck
+_fetches: dict[str, dict] = {}
+_fetch_lock = threading.Lock()
+_fetch_pool = ThreadPoolExecutor(max_workers=3, thread_name_prefix="fetch")
+
+
+def _fetch_view(state: dict) -> dict:
+    if state["status"] == "fetching" and time.time() - state["started"] > FETCH_TIMEOUT:
+        return {"status": "error", "error": "YouTube is taking too long. Try again in a moment."}
+    return {k: v for k, v in state.items() if k != "started"}
+
+
+def _do_fetch(video_id: str, state: dict) -> None:
+    began = time.time()
     try:
         downloader.fetch_audio(video_id)
+        state.update(status="ready", src=f"/listen/api/cached/{video_id}")
+        log.info("play fetch for %s done in %.1fs", video_id, time.time() - began)
     except Exception as exc:  # noqa: BLE001 -- yt-dlp's errors are long; the log keeps them
-        log.warning("play fetch for %s failed: %s", video_id, exc)
-        raise AddError("Couldn't fetch that song from YouTube.") from exc
-    return f"/listen/api/cached/{video_id}"
+        log.warning("play fetch for %s failed after %.1fs: %s", video_id, time.time() - began, exc)
+        state.update(status="error", error="Couldn't fetch that song from YouTube.")
+
+
+def start_fetch(video_id: str) -> dict:
+    """Make a YouTube song playable for the page's <audio> element, in the
+    background, and say where things stand: {"status": "ready", "src"},
+    "fetching" or "error". Starting again while one is running joins it, so
+    the page can poll without a long-held request that a proxy might cut."""
+    if not VIDEO_ID_RE.match(video_id):
+        raise AddError("That isn't a YouTube song id.")
+    with _fetch_lock:
+        src = _ready_src(video_id)
+        if src:
+            state = _fetches[video_id] = {"status": "ready", "src": src}
+            return _fetch_view(state)
+        state = _fetches.get(video_id)
+        running = state and state["status"] == "fetching" and time.time() - state["started"] < FETCH_TIMEOUT
+        if not running:
+            state = _fetches[video_id] = {"status": "fetching", "started": time.time()}
+            _fetch_pool.submit(_do_fetch, video_id, state)
+        return _fetch_view(state)
+
+
+def fetch_status(video_id: str) -> dict:
+    if not VIDEO_ID_RE.match(video_id):
+        raise AddError("That isn't a YouTube song id.")
+    with _fetch_lock:
+        src = _ready_src(video_id)
+        if src:
+            return {"status": "ready", "src": src}
+        state = _fetches.get(video_id)
+        return _fetch_view(state) if state else {"status": "idle"}
 
 
 # --- adding ------------------------------------------------------------------------

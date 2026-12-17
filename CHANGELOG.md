@@ -44,6 +44,17 @@ All notable changes to this project are documented here. Format follows
 
 ### Fixed
 
+- **The listen page works on a computer.** On a wide screen it now has a
+  side nav, a centered column, a transport bar along the bottom, and the
+  player docked on the right instead of a narrow column over a stretched
+  page. Phone layout unchanged. Album and playlist pages no longer show
+  stray text above the song list.
+- **Fetching a YouTube song no longer looks hung.** The page starts the
+  fetch and checks on it in short requests (retrying a slow one), shows a
+  spinner with a seconds count, and says plainly when YouTube fails or
+  takes too long. A 403 from YouTube is retried once. The image now
+  includes a JavaScript runtime (Deno) and `yt-dlp[default]`, which
+  yt-dlp needs for most YouTube audio.
 - **The fingerprint index hung on its first file.** fpcalc could fill its
   output pipe while crate was still feeding it audio, and both sides
   waited forever. Output is now read as it arrives, and a stuck fpcalc is

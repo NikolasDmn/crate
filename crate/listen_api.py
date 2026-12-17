@@ -223,12 +223,20 @@ _AUDIO_TYPES = {".wav": "audio/wav", ".m4a": "audio/mp4", ".mp4": "audio/mp4", "
 
 @router.post("/listen/api/fetch/{video_id}")
 def fetch(video_id: str):
-    """Make a YouTube song playable and say where to play it from. Can take
-    several seconds the first time."""
+    """Start making a YouTube song playable (or join a fetch already running)."""
     try:
-        return {"src": listen.ensure_playable(video_id)}
+        return listen.start_fetch(video_id)
     except listen.AddError as exc:
-        raise HTTPException(502, str(exc))
+        raise HTTPException(400, str(exc))
+
+
+@router.get("/listen/api/fetch/{video_id}")
+def fetch_status(video_id: str):
+    """Where a fetch stands: idle, fetching, ready (with `src`) or error."""
+    try:
+        return listen.fetch_status(video_id)
+    except listen.AddError as exc:
+        raise HTTPException(400, str(exc))
 
 
 @router.get("/listen/api/cached/{video_id}")

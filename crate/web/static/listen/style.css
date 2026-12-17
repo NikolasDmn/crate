@@ -132,7 +132,7 @@ h2 { font-size: .72rem; font-weight: 700; letter-spacing: .12em; text-transform:
 .detail-top { display: flex; align-items: center; gap: .4rem; padding-top: calc(var(--safe-t) + .6rem); border-bottom: 1px solid var(--border); margin-bottom: 1rem; }
 .detail-top span { font-size: .75rem; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .hero { display: flex; flex-direction: column; align-items: center; text-align: center; gap: .4rem; padding: .4rem 0 1.1rem; }
-.hero-art { width: min(62vw, 260px); margin-bottom: .8rem; }
+.art.sq.hero-art { width: min(62vw, 260px); margin-bottom: .8rem; }
 .hero h1 { font-size: 1.15rem; }
 .hero p { color: var(--muted); font-size: .8rem; }
 .hero-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: .3rem; margin-top: .6rem; }
@@ -188,6 +188,11 @@ body.fetching .mini-progress i { width: 100% !important; animation: pulse 1s eas
 .vol svg { width: 18px; height: 18px; fill: currentColor; flex: none; }
 @media (hover: hover) and (pointer: fine) { .vol { display: flex; } }
 
+.spin { width: 1.3rem; height: 1.3rem; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin .8s linear infinite; display: block; }
+.big .spin { width: 1.9rem; height: 1.9rem; border-width: 3px; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spin { animation: spin 2s linear infinite !important; } }
+
 /* ---- sheet ---- */
 .sheet { position: fixed; inset: 0; z-index: 60; display: flex; align-items: flex-end; }
 .sheet-back { position: absolute; inset: 0; background: rgba(0,0,0,.6); }
@@ -220,3 +225,49 @@ body.fetching .mini-progress i { width: 100% !important; animation: pulse 1s eas
 
 .toast { position: fixed; z-index: 80; left: 50%; transform: translateX(-50%); top: calc(var(--safe-t) + .8rem); max-width: 92vw; padding: .7rem 1rem; background: var(--text); color: var(--bg); font-size: .8rem; font-weight: 700; border-left: 4px solid var(--accent); box-shadow: 0 6px 24px rgba(0,0,0,.45); }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
+
+/* ---- desktop: side nav, centered content, the player docked on the right ----
+   Same pieces as the phone layout, laid out for a wide screen. */
+.nav-brand, .desk { display: none; }
+@media (min-width: 900px) {
+  :root { --side-w: 210px; --dock-w: 400px; --mini-h: 72px; }
+  .nav { top: 0; right: auto; bottom: 0; width: var(--side-w); height: auto; padding: 1.1rem 0 0; display: flex; flex-direction: column; border-top: 0; border-right: 1px solid var(--border); }
+  .nav-brand { display: flex; align-items: center; gap: .5rem; padding: 0 1.25rem 1.1rem; margin-bottom: .5rem; border-bottom: 1px solid var(--border); }
+  .nav button { flex-direction: row; justify-content: flex-start; gap: .8rem; padding: 0 1.25rem; height: 48px; font-size: .78rem; }
+  .nav button.on { background: var(--surface); box-shadow: inset 3px 0 0 var(--accent); }
+  .nav em { position: static; margin-left: auto; }
+  .brand { display: none; }
+  #views { max-width: none; margin: 0; padding: 0 0 calc(var(--mini-h) + 32px) var(--side-w); }
+  body.player-open #views { padding-right: var(--dock-w); }
+  .view { max-width: 760px; margin-inline: auto; padding: 0 2rem; }
+  .top { padding-top: 1.6rem; }
+  #search-form { padding-top: 1.6rem; }
+  .grid { grid-template-columns: repeat(4, 1fr); }
+  .card { width: 160px; }
+  .grid .card { width: auto; }
+  .row-main:hover, .sheet-item:hover { background: var(--surface); }
+  .ghost:hover { color: var(--accent); }
+
+  .mini { left: var(--side-w); bottom: 0; height: var(--mini-h); padding-right: 1rem; }
+  .mini-open { max-width: 460px; flex: 0 1 460px; margin-right: auto; }
+  .mini .desk { display: grid; }
+  .mini-progress { top: -1px; }
+
+  .detail { left: var(--side-w); bottom: var(--mini-h); padding: 0 2rem 2rem; }
+  body.player-open .detail { right: var(--dock-w); }
+  .detail > * { max-width: 760px; }
+  .art.sq.hero-art { width: 240px; }
+  .hero h1 { font-size: 1.4rem; }
+
+  .player { top: 0; right: 0; bottom: var(--mini-h); left: auto; width: var(--dock-w); max-width: none; margin: 0; border-left: 1px solid var(--border); border-right: 0; padding-top: 1rem; }
+  .player-stage .art { width: min(340px, 36vh); height: min(340px, 36vh); }
+
+  .sheet { align-items: center; justify-content: center; }
+  .sheet-body { width: 480px; max-height: 76vh; border: 1px solid var(--border); border-top: 1px solid var(--accent); }
+  .toast { top: 1.2rem; }
+}
+@media (min-width: 1500px) {
+  .view { max-width: 900px; }
+  .grid { grid-template-columns: repeat(5, 1fr); }
+  .detail > * { max-width: 900px; }
+}
