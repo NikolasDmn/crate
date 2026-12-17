@@ -10,7 +10,9 @@ sync of a YouTube-backed playlist keeps it.
 from __future__ import annotations
 
 import logging
+import random
 import re
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Callable, Optional
@@ -300,6 +302,100 @@ def playlist_tracks(slug: str) -> list[dict]:
                 }
             )
     return tracks
+
+
+# --- recommendations ------------------------------------------------------------------
+
+REC_SEEDS = 6
+REC_LIMIT = 30
+REC_TTL = 600  # seconds a batch stays cached
+_rec_cache: dict[str, dict] = {}
+
+
+def _seed_ids(slug: str) -> tuple[list[str], set[str], list[dict]]:
+    """(video ids worth seeding a radio from, every video id already in the
+    playlist, the playlist's songs as title/artist). Library songs have no
+    video id, so they are only used for exclusion."""
+    with db.get_conn() as conn:
+        rows = db.playlist_items_for(conn, slug)
+    ids = [r["video_id"] for r in rows if r["source"] == "pool" and r["video_id"]]
+    have = set(ids)
+    named = [{"title": r["title"], "artist": r["artist"]} for r in rows]
+    return ids, have, named
+
+
+def _in_playlist(song: dict, named: list[dict]) -> bool:
+    return any(
+        matching.normalize_title(song["title"]) == matching.normalize_title(n["title"])
+        and matching.artists_overlap(song["artist"], n["artist"])
+        for n in named
+    )
+
+
+def recommend(slug: str, refresh: bool = False) -> dict:
+    """Songs that fit a playlist, from YouTube Music's radio for a sample of
+    its songs. A song several radios agree on ranks higher. Songs already in
+    the playlist are dropped; ones you own stay, marked "In library".
+    Batches are cached for ten minutes; `refresh` gives a new batch of songs
+    not shown before."""
+    with db.get_conn() as conn:
+        if db.get_playlist_by_slug(conn, slug) is None:
+            raise KeyError(slug)
+    entry = _rec_cache.get(slug)
+    if entry and not refresh and time.time() - entry["at"] < REC_TTL:
+        return {"songs": entry["songs"], "cached": True}
+
+    seeds, have, named = _seed_ids(slug)
+    if not named:
+        raise AddError("Add a few songs first, then crate can suggest more like them.")
+    if not seeds:
+        # A playlist of library songs: find each one's YouTube id by name.
+        try:
+            for n in random.sample(named, min(REC_SEEDS, len(named))):
+                vid = ytmusic.find_video(n["title"], n["artist"])
+                if vid:
+                    seeds.append(vid)
+        except ytmusic.SearchFailed as exc:
+            raise AddError("YouTube Music didn't answer. Try again in a moment.") from exc
+    seeds = random.sample(seeds, min(REC_SEEDS, len(seeds)))
+    if not seeds:
+        raise AddError("Couldn't find these songs on YouTube Music.")
+
+    def radio(seed: str):
+        try:
+            return ytmusic.related(seed)
+        except ytmusic.SearchFailed as exc:
+            log.warning("listen: radio for %s failed: %s", seed, exc)
+            return None
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        results = list(pool.map(radio, seeds))
+    if all(r is None for r in results):
+        raise AddError("YouTube Music didn't answer. Try again in a moment.")
+
+    score: dict[str, float] = {}
+    songs: dict[str, dict] = {}
+    for result in results:
+        for rank, song in enumerate(result or []):
+            vid = song["video_id"]
+            if vid in have or vid in seeds or _in_playlist(song, named):
+                continue
+            # Agreement between radios counts most; a high place breaks ties.
+            score[vid] = score.get(vid, 0) + 1 + (len(result) - rank) / (len(result) * 10)
+            songs.setdefault(vid, song)
+
+    shown = entry["shown"] if entry and refresh else set()
+    ranked = sorted(songs, key=lambda v: -score[v])
+    fresh = [v for v in ranked if v not in shown]
+    # Out of unseen songs: start over rather than show an empty list.
+    pick = (fresh or ranked)[:REC_LIMIT]
+    out = []
+    for vid in pick:
+        song = songs[vid]
+        owner = _indexed_owner(song)
+        out.append(owner if owner else {**song, "owned": False})
+    _rec_cache[slug] = {"at": time.time(), "songs": out, "shown": (shown if fresh else set()) | set(pick)}
+    return {"songs": out, "cached": False}
 
 
 # --- playing a YouTube song ---------------------------------------------------------
