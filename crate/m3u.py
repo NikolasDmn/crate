@@ -1,10 +1,20 @@
 from __future__ import annotations
 
+import logging
 import os
 from pathlib import Path
 
 from . import db
 from .config import settings
+
+log = logging.getLogger(__name__)
+
+
+# Jellyfin guesses an .m3u's encoding; without a BOM it can pick wrong for a
+# lone non-ASCII character (e.g. U+2019) and drop that entry. The BOM makes
+# it read UTF-8. utf-8-sig also reads BOM-less files, so old ones still load.
+M3U_ENCODING = "utf-8-sig"
+BOM = b"\xef\xbb\xbf"
 
 
 def _entry_path(row: dict) -> str:
@@ -56,7 +66,7 @@ def regenerate(slug: str) -> Path:
         lines.append(f"#EXTINF:-1,{label}")
         lines.append(_entry_path(row))
 
-    m3u_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    m3u_path.write_text("\n".join(lines) + "\n", encoding=M3U_ENCODING)
     return m3u_path
 
 
@@ -69,6 +79,24 @@ def read_entries(slug: str) -> list[str]:
         return []
     return [
         line.strip()
-        for line in path.read_text(encoding="utf-8").splitlines()
+        for line in path.read_text(encoding=M3U_ENCODING).splitlines()
         if line.strip() and not line.startswith("#")
     ]
+
+
+def rewrite_missing_bom() -> int:
+    """Regenerate every playlist m3u that lacks the UTF-8 BOM. Idempotent:
+    files that already have it are left alone."""
+    with db.get_conn() as conn:
+        slugs = [p.slug for p in db.list_playlists(conn)]
+    fixed = 0
+    for slug in slugs:
+        path = settings.m3u_path(slug)
+        if path.exists() and path.read_bytes()[:3] == BOM:
+            continue
+        try:
+            regenerate(slug)
+            fixed += 1
+        except Exception:  # noqa: BLE001 -- one bad playlist must not block the rest
+            log.exception("could not rewrite m3u for %s", slug)
+    return fixed
