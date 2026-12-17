@@ -38,6 +38,7 @@ def _init(
     try:
         migration.run()
         core.backfill_pool_metadata()
+        core.fix_hidden_pool_files()
         core.backfill_pool_markers()
     except Exception as exc:  # noqa: BLE001
         core.set_migration_error(str(exc))

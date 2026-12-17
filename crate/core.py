@@ -19,6 +19,7 @@ from .downloader import (
     probe_playlist,
     remove_from_archive,
     slugify,
+    unhide_file,
 )
 from .tagging import (
     apply_basic_tags,
@@ -224,6 +225,45 @@ def backfill_pool_metadata() -> int:
     if fixed:
         log.info("backfilled artist/duration for %d pool track(s) from their tags", fixed)
     return fixed
+
+
+def fix_hidden_pool_files() -> int:
+    """Rename pool files whose name starts with "." (Jellyfin ignores them).
+
+    Idempotent. Updates pool_tracks.path and regenerates the m3us of every
+    playlist that holds a renamed track. The "[video_id]" suffix is untouched,
+    so backfill_pool_markers' ownership check still passes.
+    """
+    with db.get_conn() as conn:
+        rows = db.list_pool_tracks(conn)
+
+    renamed = 0
+    affected: set[str] = set()
+    for row in rows:
+        path = Path(row["path"])
+        if not path.name.startswith(".") or not path.exists():
+            continue
+        new_path = unhide_file(path)
+        if new_path == path:
+            log.warning("could not unhide %s: target exists or rename failed", path.name)
+            continue
+        with db.get_conn() as conn:
+            db.record_pool_track(
+                conn,
+                row["video_id"],
+                str(new_path),
+                title=row["title"],
+                artist=row["artist"],
+                duration_ms=row["duration_ms"],
+            )
+            affected.update(db.playlists_referencing_video(conn, row["video_id"]))
+        renamed += 1
+
+    for slug in affected:
+        m3u.regenerate(slug)
+    if renamed:
+        log.info("renamed %d hidden (dot-prefixed) pool file(s)", renamed)
+    return renamed
 
 
 def backfill_pool_markers() -> int:
