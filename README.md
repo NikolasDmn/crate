@@ -152,82 +152,109 @@ rebuilt.
 
 ## Quick start (Docker)
 
-Pull the prebuilt image from GHCR (built by
-[`.github/workflows/docker-build.yml`](.github/workflows/docker-build.yml)
-on every push to `master`) rather than building it yourself.
+You need Docker with Compose, and a running Jellyfin or Navidrome server that
+can read the folder crate writes to. Crate downloads songs into one folder
+(`music-misc`), and your media server plays them from there. Prebuilt images
+are on GHCR, so there is nothing to build.
 
-`docker-compose.yml`:
+### 1. Make a folder for crate
+
+```
+mkdir crate && cd crate
+```
+
+### 2. Create `docker-compose.yml`
+
+This is a complete file for **Jellyfin**. It works as it is once you fill in
+the `.env` file in step 3.
 
 ```yaml
 services:
   crate:
     image: ghcr.io/nikolasdmn/crate:latest
-    volumes:
-      - ${DATA_PATH}/music-misc:/data/music-misc
+    restart: unless-stopped
     ports:
       - "8000:8000"
+    volumes:
+      # crate's music folder. Your media server must be able to read it too.
+      - ${MUSIC_DIR}:/data/music-misc
     environment:
-      - TZ=${TZ}
+      - TZ=${TZ:-UTC}
+      - MEDIA_SERVER=jellyfin
       - JELLYFIN_URL=${JELLYFIN_URL}
       - JELLYFIN_API_KEY=${JELLYFIN_API_KEY}
       - JELLYFIN_USER_ID=${JELLYFIN_USER_ID}
-      - JELLYFIN_LIBRARY_ID=${JELLYFIN_LIBRARY_ID}
+      # Optional. See the table in "Configuration reference".
+      - JELLYFIN_LIBRARY_ID=${JELLYFIN_LIBRARY_ID:-}
+      - EXTERNAL_LIBRARY_IDS=${EXTERNAL_LIBRARY_IDS:-}
+      - SYNC_INTERVAL_HOURS=${SYNC_INTERVAL_HOURS:-12}
+      - AUDIO_QUALITY=${AUDIO_QUALITY:-320k}
+```
+
+For **Navidrome**, swap the media server lines for these:
+
+```yaml
+      - MEDIA_SERVER=navidrome
       - NAVIDROME_URL=${NAVIDROME_URL}
       - NAVIDROME_USERNAME=${NAVIDROME_USERNAME}
       - NAVIDROME_PASSWORD=${NAVIDROME_PASSWORD}
-      - NAVIDROME_MUSIC_ROOT=${NAVIDROME_MUSIC_ROOT}
-      - SYNC_INTERVAL_HOURS=${SYNC_INTERVAL_HOURS:-12}
-      - AUDIO_QUALITY=${AUDIO_QUALITY:-320k}
-      - RSGAIN_MODE=${RSGAIN_MODE:-track}
-      - MUSICBRAINZ_LOOKUP=${MUSICBRAINZ_LOOKUP:-true}
-      - PRUNE_REMOVED=${PRUNE_REMOVED:-false}
-      - DEDUPE_ENABLED=${DEDUPE_ENABLED:-true}
-      - YTDLP_AUTO_UPDATE=${YTDLP_AUTO_UPDATE:-true}
-      - YTDLP_UPDATE_INTERVAL_HOURS=${YTDLP_UPDATE_INTERVAL_HOURS:-24}
-    restart: unless-stopped
+      - NAVIDROME_MUSIC_ROOT=${NAVIDROME_MUSIC_ROOT:-}
 ```
 
-`.env` next to it (see [`.env.example`](.env.example) for a starting
-point):
+Pick one server. Crate refuses to start if both are filled in. Navidrome
+needs a few more steps, listed in [Using Navidrome](#using-navidrome).
+
+### 3. Create `.env` next to it
 
 ```
-DATA_PATH=/mnt/whatever/docker
-TZ=Europe/Athens
+# A folder on the host. Create it first. Your media server needs to see it too.
+MUSIC_DIR=/srv/music-misc
+TZ=Europe/London
 
-JELLYFIN_URL=https://jellyfin.example.com
-JELLYFIN_API_KEY=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
-JELLYFIN_USER_ID=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
-# crate's own library, for scoping rescans
-JELLYFIN_LIBRARY_ID=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
-# YOUR library, the one crate may defer to but never modifies.
-# Leave blank to disable library matching entirely.
-EXTERNAL_LIBRARY_IDS=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
-
-SYNC_INTERVAL_HOURS=12
-AUDIO_QUALITY=320k
-RSGAIN_MODE=track
-MUSICBRAINZ_LOOKUP=true
-PRUNE_REMOVED=false
-DEDUPE_ENABLED=true
-MATCH_DURATION_TOLERANCE_MS=3000
-YTDLP_AUTO_UPDATE=true
-YTDLP_UPDATE_INTERVAL_HOURS=24
+# Jellyfin: Dashboard > API Keys > add a key.
+JELLYFIN_URL=http://192.168.1.10:8096
+JELLYFIN_API_KEY=paste-your-key-here
+# Your user's id: Dashboard > Users > click the user, and copy the
+# "userId=" part of the address bar.
+JELLYFIN_USER_ID=paste-user-id-here
 ```
 
-Then:
+Do not commit this file, because it holds your API key. The optional ids
+(`JELLYFIN_LIBRARY_ID`, `EXTERNAL_LIBRARY_IDS`) can stay empty on a first run.
+See [Configuration reference](#configuration-reference) for what they do.
+[`.env.example`](.env.example) lists every variable.
+
+### 4. Let your media server see the folder
+
+Add `MUSIC_DIR` as a **Music library** in Jellyfin (Dashboard > Libraries),
+or as a folder in Navidrome's music path. If your media server runs in
+Docker, mount the same host folder into its container too. Playlists then
+show up in Jellyfin's Playlists tab with no copy step.
+
+If the server sees that folder at a different path than crate does, set
+`JELLYFIN_PATH_FROM` and `JELLYFIN_PATH_TO`. See the table below.
+
+### 5. Start it
 
 ```
 docker compose up -d
+docker compose logs -f crate
 ```
 
-Point the `music-misc` volume at wherever your Jellyfin music library
-already lives (or a subfolder Jellyfin is configured to scan) so downloaded
-playlists show up in Jellyfin without any extra copy step. Open
-`http://<host>:8000`, paste a playlist URL, hit `[ PULL ]`.
+Open `http://<host>:8000`, paste a YouTube playlist URL and press
+`[ PULL ]`. A phone-friendly player and search page is at
+`http://<host>:8000/listen` (see [Listen page](#listen-page)).
 
-If your GHCR package is private, you'll need `docker login ghcr.io` with a
-classic PAT (`read:packages` scope) on the host pulling the image. A plain
-GitHub password won't work.
+### Good to know
+
+- **Crate has no login.** Keep port 8000 on your home network, or put it
+  behind a reverse proxy that asks for a password. Do not expose it directly
+  to the internet.
+- **To update**, run `docker compose pull && docker compose up -d`. Your
+  playlists and settings live in the music folder, so they survive.
+- **Pin a version** with `ghcr.io/nikolasdmn/crate:0.4` instead of `:latest`
+  if you want updates only when you choose.
+- If `docker compose pull` says `denied`, see [Troubleshooting](#troubleshooting).
 
 ## Configuration reference
 
@@ -720,10 +747,12 @@ replacement actually works before removing anything.
 
 ## Troubleshooting
 
-**`docker compose up` fails with `denied` pulling the GHCR image.**
-The package is private. `docker login ghcr.io -u <github-username>` on the
-host, using a classic Personal Access Token with the `read:packages` scope
-as the password. Your regular GitHub password won't work here.
+**`docker compose pull` fails with `denied` pulling the GHCR image.**
+The package is set to private. If you run your own fork, open the package's
+settings on GitHub and make it public. Otherwise, run
+`docker login ghcr.io -u <github-username>` on the host, using a classic
+Personal Access Token with the `read:packages` scope as the password. Your
+regular GitHub password won't work here.
 
 **`docker compose up` fails with `manifest unknown`.**
 The image was never actually built for the tag you're pulling. Check that
