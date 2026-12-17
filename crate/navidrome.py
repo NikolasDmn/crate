@@ -35,6 +35,11 @@ log = logging.getLogger(__name__)
 _API_VERSION = "1.16.1"
 _CLIENT = "crate"
 _NOT_FOUND = 70  # Subsonic "data not found"
+# Navidrome keeps "Report Real Path" on a player record it finds by client name
+# AND user agent. httpx's default agent carries its version, so an upgrade
+# would quietly create a new player with the setting off. A fixed agent keeps
+# crate on the one player the user configured.
+_HEADERS = {"User-Agent": "crate"}
 
 REPORT_REAL_PATH_HINT = (
     "Navidrome is reporting made-up paths. In Navidrome open Settings > Players, "
@@ -82,7 +87,7 @@ def _get(endpoint: str, params: dict | None = None, timeout: float = 15.0) -> di
     if not scan_configured():
         raise LookupFailed("Navidrome not configured")
     try:
-        with httpx.Client(timeout=timeout) as client:
+        with httpx.Client(timeout=timeout, headers=_HEADERS) as client:
             resp = client.get(_url(endpoint), params={**_auth_params(), **(params or {})})
         resp.raise_for_status()
         body = resp.json().get("subsonic-response") or {}
@@ -105,15 +110,19 @@ def _ms(seconds) -> int | None:
     return int(seconds) * 1000 if seconds else None
 
 
-def _candidate(song: dict) -> Candidate | None:
+def _is_real_path(path: str) -> bool:
     global _warned_paths
+    if path.startswith("/"):
+        return True
+    if not _warned_paths:
+        _warned_paths = True
+        log.warning(REPORT_REAL_PATH_HINT)
+    return False
+
+
+def _candidate(song: dict) -> Candidate | None:
     path = song.get("path")
-    if not song.get("id") or not path:
-        return None
-    if not path.startswith("/"):
-        if not _warned_paths:
-            _warned_paths = True
-            log.warning(REPORT_REAL_PATH_HINT)
+    if not song.get("id") or not path or not _is_real_path(path):
         return None
     return Candidate(
         item_id=song["id"],
@@ -206,6 +215,11 @@ def get_track(item_id: str) -> Track | None:
         return None
     if not song or not song.get("id") or not song.get("path") or song.get("isDir"):
         return None
+    if not _is_real_path(song["path"]):
+        # The song exists, but its path is made up: written into an m3u it
+        # would resolve to nothing. Unknown, not gone, so callers neither add
+        # it nor treat a linked song as deleted.
+        raise LookupFailed(REPORT_REAL_PATH_HINT)
     return _track(song)
 
 
@@ -272,7 +286,7 @@ def album_detail(album_id: str) -> tuple[Album, list[Track]]:
 def stream_request(item_id: str) -> tuple[str, dict, dict]:
     """How to GET the original audio (format=raw, no transcode) with httpx.
     Subsonic carries auth in the query string."""
-    return _url("stream.view"), {}, {**_auth_params(), "id": item_id, "format": "raw"}
+    return _url("stream.view"), dict(_HEADERS), {**_auth_params(), "id": item_id, "format": "raw"}
 
 
 async def _open(endpoint: str, params: dict, range_header: str | None):
@@ -280,7 +294,7 @@ async def _open(endpoint: str, params: dict, range_header: str | None):
     caller closes both. The browser never sees Navidrome's address or login."""
     if not scan_configured():
         raise LookupFailed("Navidrome not configured")
-    headers = {"Range": range_header} if range_header else {}
+    headers = {**_HEADERS, "Range": range_header} if range_header else dict(_HEADERS)
     client = httpx.AsyncClient(timeout=httpx.Timeout(15.0, read=None))
     try:
         req = client.build_request(

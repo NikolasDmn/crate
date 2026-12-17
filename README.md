@@ -760,6 +760,8 @@ work through Navidrome's Subsonic API.
   0.58 or newer for several libraries). In Navidrome open Settings > Players,
   pick the `crate` player and turn on "Report Real Path", otherwise
   Navidrome reports made-up paths and crate skips matching (it logs a warning).
+  The player appears after crate's first request. To have it on from the
+  start, set `ND_SUBSONIC_DEFAULTREPORTREALPATH=true` in Navidrome.
 - Durations from Navidrome are whole seconds. Matching still works within the
   usual tolerances.
 - `JELLYFIN_*` settings are ignored in this mode.

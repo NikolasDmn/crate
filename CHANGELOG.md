@@ -6,6 +6,15 @@ All notable changes to this project are documented here. Format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Library albums on the listen page open again (broken since the music
+  server refactor).
+- Navidrome: adding a song whose path Navidrome makes up (Report Real Path
+  off) is refused instead of writing an entry that resolves to nothing, and
+  crate sends a fixed user agent so Navidrome keeps the Report Real Path
+  setting across crate updates.
+
 ### Added
 
 - **Navidrome support.** Set `MEDIA_SERVER=navidrome` to use Navidrome instead
