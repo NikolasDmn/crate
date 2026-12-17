@@ -76,6 +76,16 @@ CREATE TABLE IF NOT EXISTS external_tracks (
     missing_since  TEXT
 );
 
+-- Durable "this YouTube video is covered by that library file" link, written
+-- when reconcile reclaims a pool file. The video id stays in the download
+-- archive, and a later pull resolves it through this link instead of
+-- re-downloading it.
+CREATE TABLE IF NOT EXISTS video_links (
+    video_id    TEXT PRIMARY KEY,
+    external_id INTEGER NOT NULL REFERENCES external_tracks(id) ON DELETE CASCADE,
+    created_at  TEXT NOT NULL
+);
+
 -- Playlist membership and ordering. Surrogate PK (not (slug, position))
 -- so reordering can't collide mid-update, and so the same song may
 -- legitimately appear twice in one playlist -- v2's tracks PK
@@ -371,6 +381,36 @@ def upsert_external_track(
         "SELECT id FROM external_tracks WHERE server_item_id = ?", (server_item_id,)
     ).fetchone()
     return int(row["id"])
+
+
+def set_video_link(conn: sqlite3.Connection, video_id: str, external_id: int) -> None:
+    conn.execute(
+        "INSERT INTO video_links (video_id, external_id, created_at) VALUES (?, ?, ?) "
+        "ON CONFLICT(video_id) DO UPDATE SET external_id = excluded.external_id",
+        (video_id, external_id, _now()),
+    )
+
+
+def get_video_link(conn: sqlite3.Connection, video_id: str) -> Optional[int]:
+    row = conn.execute(
+        "SELECT external_id FROM video_links WHERE video_id = ?", (video_id,)
+    ).fetchone()
+    return int(row["external_id"]) if row else None
+
+
+def external_tracks_in_playlist(conn: sqlite3.Connection, slug: str) -> list[dict]:
+    """External tracks the playlist uses that no video is linked to yet."""
+    rows = conn.execute(
+        "SELECT DISTINCT e.* FROM playlist_items pi "
+        "JOIN external_tracks e ON e.id = pi.external_id "
+        "WHERE pi.slug = ? AND e.id NOT IN (SELECT external_id FROM video_links)",
+        (slug,),
+    ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def delete_video_link(conn: sqlite3.Connection, video_id: str) -> None:
+    conn.execute("DELETE FROM video_links WHERE video_id = ?", (video_id,))
 
 
 def get_external_track(conn: sqlite3.Connection, external_id: int) -> Optional[dict]:
