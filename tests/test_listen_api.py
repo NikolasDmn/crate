@@ -319,3 +319,28 @@ def test_other_download_errors_are_not_retried(music_root, monkeypatch):
     with pytest.raises(yt_dlp.utils.DownloadError):
         downloader.fetch_audio("vid00000002")
     assert len(attempts) == 1
+
+
+def test_asset_urls_change_when_the_css_or_js_changes(client, tmp_path, monkeypatch):
+    """A phone must never pair new markup with a cached old stylesheet."""
+    first = client.get("/").text
+    import re
+
+    version = re.search(r"style\.css\?v=([^\"]+)", first).group(1)
+    assert version.startswith(listen_api_version_prefix()) and "-" in version
+    from crate import listen_api
+
+    css = listen_api.WEB_DIR / "static" / "listen" / "style.css"
+    original = css.read_bytes()
+    try:
+        css.write_bytes(original + b"\n/* changed */")
+        again = re.search(r"style\.css\?v=([^\"]+)", client.get("/").text).group(1)
+        assert again != version
+    finally:
+        css.write_bytes(original)
+
+
+def listen_api_version_prefix():
+    from crate import __version__
+
+    return __version__

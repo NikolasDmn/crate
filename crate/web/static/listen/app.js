@@ -624,10 +624,21 @@ function toggle() {
 audio.addEventListener("play", () => { if (!state.fetching) setPlaying(true); });
 audio.addEventListener("pause", () => { if (!state.fetching) setPlaying(false); });
 audio.addEventListener("ended", () => { if (!state.fetching) next(true); });
-audio.addEventListener("error", () => {
-  if (state.fetching || !audio.getAttribute("src")) return;
-  toast("Couldn't play that song.");
+audio.addEventListener("error", async () => {
+  const src = audio.getAttribute("src");
+  if (state.fetching || !src) return;
   setPlaying(false);
+  // Say why: ask the same URL what it answers, and show the browser's own code.
+  let why = "";
+  try {
+    const r = await fetch(src, { headers: { Range: "bytes=0-0" } });
+    if (!r.ok) {
+      const body = await r.json().catch(() => ({}));
+      why = `server said ${r.status}${body.detail ? ": " + body.detail : ""}`;
+    }
+  } catch { why = "can't reach crate"; }
+  if (!why && audio.error) why = ["", "aborted", "network error", "can't decode this file", "format not supported"][audio.error.code] || "";
+  toast(`Couldn't play that song${why ? ` (${why})` : ""}.`);
 });
 
 function setPlaying(on) {

@@ -49,6 +49,13 @@ All notable changes to this project are documented here. Format follows
 
 ### Fixed
 
+- **Broken bottom bar on phones after an update.** The page's CSS and
+  script were cached under the release number, which doesn't change between
+  fixes, so a phone could mix old styles with new markup. The links now carry
+  a fingerprint of the files and the page is always revalidated.
+- **"Couldn't play that song" now says why.** The player asks the server what
+  went wrong and shows it, and the server logs when the music server refuses
+  or can't be reached.
 - **The listen page works on a computer.** On a wide screen it now has a
   side nav, a centered column, a transport bar along the bottom, and the
   player docked on the right instead of a narrow column over a stretched

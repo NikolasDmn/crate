@@ -4,6 +4,8 @@ proxy's job, as for the rest of crate."""
 
 from __future__ import annotations
 
+import hashlib
+import logging
 import re
 from pathlib import Path
 
@@ -20,6 +22,7 @@ from pydantic import BaseModel
 
 from . import __version__, db, downloader, listen, media, ytmusic
 
+log = logging.getLogger(__name__)
 router = APIRouter()
 
 WEB_DIR = Path(__file__).parent / "web"
@@ -37,11 +40,31 @@ class AddBody(BaseModel):
     video_id: str | None = None
 
 
+_asset_cache: dict = {"key": None, "version": __version__}
+
+
+def asset_version() -> str:
+    """A fingerprint of the page's CSS and JS, for the ?v= on their URLs.
+    The release number alone is not enough: it stays the same across fixes,
+    so a phone kept the old stylesheet next to new markup and showed a
+    broken bottom bar."""
+    files = [WEB_DIR / "static" / "listen" / n for n in ("app.js", "style.css")]
+    key = tuple(f.stat().st_mtime_ns for f in files)
+    if _asset_cache["key"] != key:
+        digest = hashlib.sha1()
+        for f in files:
+            digest.update(f.read_bytes())
+        _asset_cache.update(key=key, version=f"{__version__}-{digest.hexdigest()[:8]}")
+    return _asset_cache["version"]
+
+
 @router.get("/", response_class=HTMLResponse)
 def page(request: Request):
     from .api import templates
 
-    return templates.TemplateResponse(request, "listen.html", {"version": __version__})
+    return templates.TemplateResponse(
+        request, "listen.html", {"version": asset_version()}, headers={"Cache-Control": "no-cache"}
+    )
 
 
 @router.get("/listen")
@@ -159,7 +182,8 @@ def adds():
 async def _proxy(request: Request, opener, item_id: str, *, cache: str | None = None):
     try:
         resp, client = await opener(item_id, request.headers.get("range"))
-    except media.LookupFailed:
+    except media.LookupFailed as exc:
+        log.warning("listen: music server unreachable for %s: %s", item_id, exc)
         raise HTTPException(502, "The music server isn't reachable")
 
     async def close():
@@ -176,6 +200,7 @@ async def _proxy(request: Request, opener, item_id: str, *, cache: str | None = 
             await close()
 
     if resp.status_code >= 400:
+        log.warning("listen: Jellyfin answered %s for %s", resp.status_code, item_id)
         await close()
         raise HTTPException(404 if resp.status_code == 404 else 502, "not available")
     headers = {
