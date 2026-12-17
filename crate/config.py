@@ -9,6 +9,16 @@ class Settings(BaseSettings):
     # Single shared root -- tracks and playlists both live under here.
     music_root: Path = Path("/data/music-misc")
 
+    # Which server plays the music: "jellyfin" or "navidrome".
+    media_server: str = "jellyfin"
+
+    # Navidrome (Subsonic API). Use the admin account: Navidrome imports
+    # crate's .m3u files as that user's playlists. EXTERNAL_LIBRARY_IDS then
+    # holds Navidrome library ids instead of Jellyfin ones.
+    navidrome_url: str = ""
+    navidrome_username: str = ""
+    navidrome_password: str = ""
+
     jellyfin_url: str = ""
     jellyfin_api_key: str = ""
     jellyfin_user_id: str = ""

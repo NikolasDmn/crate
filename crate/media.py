@@ -2,7 +2,7 @@
 plays its music, and the plain shapes the answers come back in.
 
 crate talks to one server at a time, chosen by MEDIA_SERVER. Each backend is a
-module (`jellyfin.py`) with the functions listed on `MediaServer`. Everything
+module (`jellyfin.py`, `navidrome.py`) with the functions listed on `MediaServer`. Everything
 else imports this module, never a backend, so adding a server means writing
 one module and registering it in `backend()`.
 
@@ -16,6 +16,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from types import ModuleType
 from typing import Protocol
+
+from .config import settings
 
 
 class LookupFailed(Exception):
@@ -64,12 +66,14 @@ class Album:
     title: str
     artist: str | None
     year: int | None
+    art_id: str
 
 
 @dataclass
 class Artist:
     item_id: str
     name: str
+    art_id: str
 
 
 class MediaServer(Protocol):
@@ -124,9 +128,16 @@ class MediaServer(Protocol):
 
 def backend() -> ModuleType:
     # Imported here so a backend can import this module.
-    from . import jellyfin
+    name = settings.media_server.strip().lower()
+    if name == "navidrome":
+        from . import navidrome
 
-    return jellyfin
+        return navidrome
+    if name in ("", "jellyfin"):
+        from . import jellyfin
+
+        return jellyfin
+    raise ValueError(f"MEDIA_SERVER must be 'jellyfin' or 'navidrome', not {name!r}")
 
 
 def scan_configured() -> bool:

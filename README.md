@@ -238,6 +238,8 @@ silently skipped if unconfigured.
 | Variable | Default | Meaning |
 |---|---|---|
 | `MUSIC_ROOT` | `/data/music-misc` | Root directory. Audio lives in `MUSIC_ROOT/pool/`, playlists in `MUSIC_ROOT/playlists/`, app state under `MUSIC_ROOT/.crate/`. |
+| `MEDIA_SERVER` | `jellyfin` | `jellyfin` or `navidrome`. See [Using Navidrome](#using-navidrome). |
+| `NAVIDROME_URL`, `NAVIDROME_USERNAME`, `NAVIDROME_PASSWORD` | `""` | Navidrome login, used when `MEDIA_SERVER=navidrome`. |
 | `JELLYFIN_URL` | `""` | Base URL of your Jellyfin server. Leave unset to disable Jellyfin integration entirely. |
 | `JELLYFIN_API_KEY` | `""` | Jellyfin API key (Dashboard → API Keys). |
 | `JELLYFIN_USER_ID` | `""` | A Jellyfin user id. Required for library matching (the search endpoint is user-scoped). Scanning works without it. |
@@ -741,3 +743,23 @@ never scanned for cover art since crate never touches that file.
 ## License
 
 [MIT](LICENSE)
+
+## Using Navidrome
+
+Set `MEDIA_SERVER=navidrome` plus `NAVIDROME_URL`, `NAVIDROME_USERNAME` and
+`NAVIDROME_PASSWORD`. Search, playing, covers, scans and the listen page all
+work through Navidrome's Subsonic API.
+
+- **Playlists.** crate keeps writing its `.m3u` files, and Navidrome imports
+  them as playlists for the user that owns the import (the admin), so log in
+  as the admin. Each file carries a `#PLAYLIST:` line so Navidrome shows the
+  playlist's real name. Navidrome must see crate's music folder as a library,
+  and its playlist import must be on (`ND_PLAYLISTSPATH` covers `playlists/`).
+- **Own-library matching.** Make crate's folder its own Navidrome library and
+  put the ids of your other libraries in `EXTERNAL_LIBRARY_IDS` (Navidrome
+  0.58 or newer for several libraries). In Navidrome open Settings > Players,
+  pick the `crate` player and turn on "Report Real Path", otherwise
+  Navidrome reports made-up paths and crate skips matching (it logs a warning).
+- Durations from Navidrome are whole seconds. Matching still works within the
+  usual tolerances.
+- `JELLYFIN_*` settings are ignored in this mode.

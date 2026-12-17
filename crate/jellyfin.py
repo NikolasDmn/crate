@@ -323,6 +323,7 @@ def _album(item: dict) -> Album:
         title=item.get("Name") or "",
         artist=item.get("AlbumArtist"),
         year=item.get("ProductionYear"),
+        art_id=item["Id"],
     )
 
 
@@ -351,7 +352,7 @@ def search_listen(term: str, limit: int = 12) -> dict[str, list]:
     return {
         "songs": [_track(i) for i in items if i.get("Type") == "Audio"][:limit],
         "albums": [_album(i) for i in items if i.get("Type") == "MusicAlbum"][:8],
-        "artists": [Artist(item_id=i["Id"], name=i.get("Name") or "") for i in artists],
+        "artists": [Artist(item_id=i["Id"], name=i.get("Name") or "", art_id=i["Id"]) for i in artists],
     }
 
 

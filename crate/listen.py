@@ -84,7 +84,7 @@ def library_album(a: media.Album) -> dict:
         "title": a.title,
         "artist": a.artist,
         "year": a.year,
-        "art": f"{ART}{a.item_id}",
+        "art": f"{ART}{a.art_id}",
         "owned": True,
     }
 
@@ -95,7 +95,7 @@ def library_artist(a: media.Artist) -> dict:
         "id": f"lib:{a.item_id}",
         "source": "library",
         "name": a.name,
-        "art": f"{ART}{a.item_id}",
+        "art": f"{ART}{a.art_id}",
         "owned": True,
     }
 
