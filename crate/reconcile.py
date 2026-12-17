@@ -29,7 +29,7 @@ from typing import Optional
 
 from . import db, fingerprint, jellyfin, m3u, matching, tagging
 from .config import settings
-from .downloader import pool_lock, remove_from_archive
+from .downloader import pool_lock
 
 log = logging.getLogger(__name__)
 
@@ -343,6 +343,10 @@ def _apply_one(p: dict) -> None:
         )
         slugs = db.playlists_referencing_video(conn, video_id)
         db.repoint_video_to_external(conn, video_id, external_id)
+        # Durable link, so the next pull knows this id is covered. The id
+        # stays in the download archive; removing it made yt-dlp fetch the
+        # song again and flip the playlist back to the pool copy.
+        db.set_video_link(conn, video_id, external_id)
 
     for slug in slugs:
         m3u.regenerate(slug)
@@ -361,7 +365,6 @@ def _apply_one(p: dict) -> None:
 
     with pool_lock():
         pool_path.unlink(missing_ok=True)
-        remove_from_archive(video_id)
         with db.get_conn() as conn:
             db.delete_pool_track(conn, video_id)
 
@@ -381,6 +384,7 @@ def _rollback(video_id: str, external_id: int, slugs: list[str]) -> None:
     at this point, so this fully restores the previous state."""
     with db.get_conn() as conn:
         db.repoint_external_to_video(conn, external_id, video_id)
+        db.delete_video_link(conn, video_id)
     for slug in slugs:
         try:
             m3u.regenerate(slug)

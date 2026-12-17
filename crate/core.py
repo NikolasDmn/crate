@@ -12,6 +12,7 @@ from . import db, jellyfin, m3u, matching, replaygain
 from .config import settings
 from .downloader import (
     ProgressCallback,
+    _read_archive_ids,
     add_to_archive,
     download_new_tracks,
     list_playlist_entries,
@@ -128,6 +129,72 @@ def find_external_match(
     return None
 
 
+def _resolve_link(video_id: str) -> int | None:
+    """external_tracks.id this video was reclaimed into, or None.
+
+    If the server answers that the item is gone, the link and the archive
+    line are dropped so the track downloads again. If the server can't be
+    asked, keep the link: unknown is not absent.
+    """
+    with db.get_conn() as conn:
+        external_id = db.get_video_link(conn, video_id)
+        ext = db.get_external_track(conn, external_id) if external_id is not None else None
+    if external_id is None:
+        return None
+    if ext is None:
+        item_gone = True
+    else:
+        try:
+            item_gone = jellyfin.get_item(ext["server_item_id"]) is None
+        except jellyfin.LookupFailed as exc:
+            log.warning("could not confirm linked item for %s: %s", video_id, exc)
+            item_gone = False
+    if not item_gone:
+        return external_id
+    log.warning("linked library item for %s is gone; it will be downloaded again", video_id)
+    with pool_lock():
+        with db.get_conn() as conn:
+            db.delete_video_link(conn, video_id)
+        remove_from_archive(video_id)
+    return None
+
+
+LINK_BACKFILL_TOLERANCE_MS = 2000
+
+
+def backfill_video_links(slug: str, entries: list) -> int:
+    """Link ids reconcile reclaimed before links existed.
+
+    Those ids sit in the download archive with no pool row, and the playlist
+    already holds their library file as an external item -- but nothing
+    recorded which is which. Link an id only when exactly one of the
+    playlist's unlinked external tracks matches its duration, so an
+    ambiguous case is left alone. Idempotent: linked ids are skipped.
+    """
+    archived = _read_archive_ids(settings.archive_path)
+    linked = 0
+    for entry in entries:
+        vid = entry.video_id
+        if not vid or vid not in archived or not entry.duration_ms:
+            continue
+        with db.get_conn() as conn:
+            if db.get_pool_track(conn, vid) is not None or db.get_video_link(conn, vid) is not None:
+                continue
+            cands = [
+                e
+                for e in db.external_tracks_in_playlist(conn, slug)
+                if e["duration_ms"] is not None
+                and abs(e["duration_ms"] - entry.duration_ms) <= LINK_BACKFILL_TOLERANCE_MS
+            ]
+            if len(cands) != 1:
+                continue
+            db.set_video_link(conn, vid, cands[0]["id"])
+        linked += 1
+    if linked:
+        log.info("linked %d previously reclaimed track(s) in %s to their library files", linked, slug)
+    return linked
+
+
 def _resolve_from_library(entries: list) -> dict[str, int]:
     """For entries not already pooled, look for the user's own copy.
 
@@ -136,17 +203,22 @@ def _resolve_from_library(entries: list) -> dict[str, int]:
     does not own. A false positive costs one wrong track in a playlist,
     which is recoverable; nothing is deleted here, ever.
     """
-    if not settings.dedupe_enabled or not settings.external_library_id_list:
-        return {}
-
     resolved: dict[str, int] = {}
     failures = 0
+    matching_on = settings.dedupe_enabled and bool(settings.external_library_id_list)
     for entry in entries:
         if not entry.video_id:
             continue
         with db.get_conn() as conn:
             if db.get_pool_track(conn, entry.video_id) is not None:
                 continue
+        # A link written by reconcile wins over any matching: it is exact.
+        linked = _resolve_link(entry.video_id)
+        if linked is not None:
+            resolved[entry.video_id] = linked
+            continue
+        if not matching_on:
+            continue
         parsed_artist, title = split_title(entry.title)
         # "Artist - Title" wins; bare titles fall back to the channel.
         artist = parsed_artist or entry.artist
@@ -431,6 +503,7 @@ def pull_playlist(
             # Ask the user's own library first. Anything it already has is
             # marked in the download archive so yt-dlp skips it entirely --
             # the playlist then points at their copy instead.
+            backfill_video_links(slug, entries)
             external = _resolve_from_library(entries)
 
             with pool_lock():
