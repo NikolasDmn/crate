@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>crate · listen</title>
+  <meta name="theme-color" content="#0d0c0c">
+  <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/static/icon-maskable.svg">
+  <link rel="manifest" href="/listen/manifest.webmanifest">
+  <link rel="stylesheet" href="/static/listen/style.css?v={{ version }}">
+</head>
+<body>
+  <main id="views">
+    <section id="view-search" class="view">
+      <header class="top">
+        <form id="search-form" role="search">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4a6 6 0 1 0 3.7 10.7l4.8 4.8 1.4-1.4-4.8-4.8A6 6 0 0 0 10 4Zm0 2a4 4 0 1 1 0 8 4 4 0 0 1 0-8Z"/></svg>
+          <input id="q" type="search" placeholder="Songs, albums, artists" autocomplete="off" autocapitalize="off" enterkeyhint="search" aria-label="Search">
+        </form>
+      </header>
+      <div id="results"><p class="hint">Search your library and YouTube Music together. Songs you already own come first.</p></div>
+    </section>
+
+    <section id="view-playlists" class="view" hidden>
+      <header class="top"><h1>Playlists</h1></header>
+      <div id="playlists" class="grid"></div>
+    </section>
+
+    <section id="view-queue" class="view" hidden>
+      <header class="top"><h1>Queue</h1></header>
+      <div id="queue"></div>
+    </section>
+  </main>
+
+  <section id="detail" class="detail" hidden></section>
+
+  <div id="yt-host-wrap" class="yt-parked"><div id="yt-host"></div></div>
+
+  <div id="mini" class="mini" hidden>
+    <button class="mini-open" id="mini-open" aria-label="Open player">
+      <img id="mini-art" alt="" class="art">
+      <span class="mini-text"><b id="mini-title"></b><span id="mini-artist"></span></span>
+    </button>
+    <button class="icon-btn" id="mini-toggle" aria-label="Play or pause"></button>
+    <div class="mini-progress"><i id="mini-bar"></i></div>
+  </div>
+
+  <nav id="nav" class="nav">
+    <button data-view="search" class="on"><svg viewBox="0 0 24 24"><path d="M10 4a6 6 0 1 0 3.7 10.7l4.8 4.8 1.4-1.4-4.8-4.8A6 6 0 0 0 10 4Zm0 2a4 4 0 1 1 0 8 4 4 0 0 1 0-8Z"/></svg><span>Search</span></button>
+    <button data-view="playlists"><svg viewBox="0 0 24 24"><path d="M4 6h12v2H4V6Zm0 5h12v2H4v-2Zm0 5h8v2H4v-2Zm13-5v6.3a3 3 0 1 0 2 2.7V8h3V6h-5v5Z"/></svg><span>Playlists</span></button>
+    <button data-view="queue"><svg viewBox="0 0 24 24"><path d="M4 6h16v2H4V6Zm0 5h16v2H4v-2Zm0 5h10v2H4v-2Zm13 0 5 3-5 3v-6Z"/></svg><span>Queue</span><em id="queue-badge" hidden></em></button>
+  </nav>
+
+  <section id="player" class="player" hidden aria-label="Now playing">
+    <header>
+      <button class="icon-btn" id="player-close" aria-label="Close player"><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+      <span>Now playing</span>
+      <button class="icon-btn" id="player-add" aria-label="Add to playlist"><svg viewBox="0 0 24 24"><path d="M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6V5Z"/></svg></button>
+    </header>
+    <div class="player-stage" id="player-stage"><img id="player-art" alt="" class="art"></div>
+    <div class="player-meta"><h2 id="player-title"></h2><p id="player-artist"></p><p id="player-note" class="note"></p></div>
+    <div class="seek"><span id="t-pos">0:00</span><input id="seek" type="range" min="0" max="1000" value="0" aria-label="Seek"><span id="t-dur">0:00</span></div>
+    <div class="controls">
+      <button class="icon-btn" id="prev" aria-label="Previous"><svg viewBox="0 0 24 24"><path d="M6 6h2v12H6V6Zm3.5 6L18 6v12l-8.5-6Z"/></svg></button>
+      <button class="big" id="toggle" aria-label="Play or pause"></button>
+      <button class="icon-btn" id="next" aria-label="Next"><svg viewBox="0 0 24 24"><path d="M16 6h2v12h-2V6ZM6 6l8.5 6L6 18V6Z"/></svg></button>
+    </div>
+  </section>
+
+  <div id="sheet" class="sheet" hidden>
+    <div class="sheet-back" id="sheet-back"></div>
+    <div class="sheet-body" role="dialog" aria-label="Add to playlist">
+      <h3>Add to playlist</h3>
+      <p id="sheet-song" class="sheet-song"></p>
+      <ul id="sheet-list"></ul>
+      <form id="sheet-new"><input id="sheet-name" placeholder="New playlist name" autocomplete="off"><button type="submit">Create &amp; add</button></form>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" role="status" hidden></div>
+  <audio id="audio" preload="auto"></audio>
+  <script type="module" src="/static/listen/app.js?v={{ version }}"></script>
+</body>
+</html>

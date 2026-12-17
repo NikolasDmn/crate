@@ -47,4 +47,5 @@ def playlist_view(p: db.Playlist) -> dict:
         "interval_hours": p.interval_hours,
         "active_job": active_job,
         "created_at": p.created_at,
+        "local": p.local,
     }

@@ -295,3 +295,91 @@ def trigger_scan() -> None:
         resp.raise_for_status()
     except httpx.HTTPError as exc:
         log.warning("Jellyfin scan trigger failed: %s", exc)
+
+
+# --- the listen page: search, albums, streaming -------------------------------
+
+_LISTEN_FIELDS = "Path,ArtistItems,AlbumArtist,Album,AlbumId,RunTimeTicks,ProductionYear"
+
+
+def _get_json(path: str, params: dict, timeout: float = 15.0) -> dict:
+    if not is_configured():
+        raise LookupFailed("Jellyfin not configured")
+    url = f"{settings.jellyfin_url.rstrip('/')}{path}"
+    try:
+        with httpx.Client(timeout=timeout) as client:
+            resp = client.get(url, headers=_auth_headers(), params=params)
+        resp.raise_for_status()
+        return resp.json()
+    except httpx.HTTPError as exc:
+        raise LookupFailed(f"Jellyfin request failed: {exc}") from exc
+    except ValueError as exc:
+        raise LookupFailed(f"Jellyfin returned unparseable JSON: {exc}") from exc
+
+
+def search_listen(term: str, limit: int = 12) -> dict[str, list[dict]]:
+    """Songs, albums and artists matching `term`, raw Jellyfin items.
+
+    Not scoped to the external libraries: the listen page shows everything
+    Jellyfin has, crate's own pool included, since a song crate downloaded
+    is a song you own.
+    """
+    user = settings.jellyfin_user_id
+    items = _get_json(
+        "/Items",
+        {
+            "userId": user,
+            "searchTerm": term,
+            "IncludeItemTypes": "Audio,MusicAlbum",
+            "Recursive": "true",
+            "Fields": _LISTEN_FIELDS,
+            "Limit": limit * 2,
+        },
+    ).get("Items", [])
+    artists = _get_json(
+        "/Artists", {"userId": user, "searchTerm": term, "Limit": 6}
+    ).get("Items", [])
+    return {
+        "songs": [i for i in items if i.get("Type") == "Audio"][:limit],
+        "albums": [i for i in items if i.get("Type") == "MusicAlbum"][:8],
+        "artists": artists,
+    }
+
+
+def album_detail(album_id: str) -> dict:
+    """An album's own item plus its songs, in disc and track order."""
+    album = _get_json(f"/Users/{settings.jellyfin_user_id}/Items/{album_id}", {})
+    songs = _get_json(
+        "/Items",
+        {
+            "userId": settings.jellyfin_user_id,
+            "ParentId": album_id,
+            "IncludeItemTypes": "Audio",
+            "Recursive": "true",
+            "SortBy": "ParentIndexNumber,IndexNumber,SortName",
+            "Fields": _LISTEN_FIELDS,
+            "Limit": 500,
+        },
+    ).get("Items", [])
+    return {"album": album, "songs": songs}
+
+
+async def open_proxy(path: str, params: dict | None, range_header: str | None):
+    """Open a streaming GET to Jellyfin for the browser. Returns the
+    response and its client; the caller must close both. The browser never
+    sees Jellyfin's address or key -- both stay here."""
+    if not scan_configured():
+        raise LookupFailed("Jellyfin not configured")
+    headers = _auth_headers()
+    if range_header:
+        headers["Range"] = range_header
+    client = httpx.AsyncClient(timeout=httpx.Timeout(15.0, read=None))
+    try:
+        req = client.build_request(
+            "GET", f"{settings.jellyfin_url.rstrip('/')}{path}", headers=headers, params=params
+        )
+        resp = await client.send(req, stream=True)
+    except httpx.HTTPError as exc:
+        await client.aclose()
+        raise LookupFailed(f"Jellyfin request failed: {exc}") from exc
+    return resp, client

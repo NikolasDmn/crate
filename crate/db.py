@@ -90,6 +90,9 @@ CREATE TABLE IF NOT EXISTS playlist_items (
     video_id    TEXT REFERENCES pool_tracks(video_id) ON DELETE RESTRICT,
     external_id INTEGER REFERENCES external_tracks(id) ON DELETE RESTRICT,
     added_at    TEXT NOT NULL,
+    -- 1 for songs added by hand from the listen page. A source-playlist sync
+    -- rebuilds membership from YouTube, and must not throw these away.
+    manual      INTEGER NOT NULL DEFAULT 0,
     UNIQUE (slug, position),
     CHECK (
         (source = 'pool'     AND video_id IS NOT NULL AND external_id IS NULL) OR
@@ -163,6 +166,9 @@ def init_db() -> None:
         for col in ("current", "total"):
             if col not in existing_cols:
                 conn.execute(f"ALTER TABLE jobs ADD COLUMN {col} INTEGER")
+        item_cols = {row["name"] for row in conn.execute("PRAGMA table_info(playlist_items)")}
+        if "manual" not in item_cols:
+            conn.execute("ALTER TABLE playlist_items ADD COLUMN manual INTEGER NOT NULL DEFAULT 0")
 
 
 def legacy_tracks_present(conn: sqlite3.Connection) -> bool:
@@ -177,6 +183,9 @@ def legacy_tracks_present(conn: sqlite3.Connection) -> bool:
     return conn.execute("SELECT COUNT(*) AS n FROM tracks").fetchone()["n"] > 0
 
 
+LOCAL_PREFIX = "local:"
+
+
 @dataclass
 class Playlist:
     yt_id: str
@@ -187,6 +196,11 @@ class Playlist:
     interval_hours: Optional[float]
     last_checked: Optional[str]
     created_at: str
+
+    @property
+    def local(self) -> bool:
+        """Made on the listen page, with no YouTube playlist behind it."""
+        return self.yt_id.startswith(LOCAL_PREFIX)
 
     @classmethod
     def from_row(cls, row: sqlite3.Row) -> "Playlist":
@@ -240,6 +254,21 @@ def upsert_playlist(
         (yt_id, slug, title, url, _now()),
     )
     return get_playlist_by_yt_id(conn, yt_id)  # type: ignore[return-value]
+
+
+def create_local_playlist(conn: sqlite3.Connection, *, slug: str, title: str) -> Playlist:
+    """A playlist that exists only in crate (and the m3u Jellyfin reads)."""
+    yt_id = f"{LOCAL_PREFIX}{uuid.uuid4().hex[:12]}"
+    conn.execute(
+        "INSERT INTO playlists (yt_id, slug, title, url, synced, created_at) "
+        "VALUES (?, ?, ?, '', 0, ?)",
+        (yt_id, slug, title, _now()),
+    )
+    return get_playlist_by_yt_id(conn, yt_id)  # type: ignore[return-value]
+
+
+def slug_exists(conn: sqlite3.Connection, slug: str) -> bool:
+    return conn.execute("SELECT 1 FROM playlists WHERE slug = ?", (slug,)).fetchone() is not None
 
 
 def set_synced(conn: sqlite3.Connection, slug: str, synced: bool) -> None:
@@ -377,7 +406,8 @@ def replace_playlist_items(conn: sqlite3.Connection, slug: str, items: list[dict
     for position, item in enumerate(items):
         conn.execute(
             "INSERT INTO playlist_items "
-            "(slug, position, source, video_id, external_id, added_at) VALUES (?, ?, ?, ?, ?, ?)",
+            "(slug, position, source, video_id, external_id, added_at, manual) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
             (
                 slug,
                 position,
@@ -385,8 +415,43 @@ def replace_playlist_items(conn: sqlite3.Connection, slug: str, items: list[dict
                 item.get("video_id"),
                 item.get("external_id"),
                 item.get("added_at") or now,
+                int(bool(item.get("manual"))),
             ),
         )
+
+
+def manual_playlist_items(conn: sqlite3.Connection, slug: str) -> list[dict]:
+    """The hand-added entries of a playlist, in order, as replace_playlist_items
+    takes them."""
+    rows = conn.execute(
+        "SELECT source, video_id, external_id, added_at FROM playlist_items "
+        "WHERE slug = ? AND manual = 1 ORDER BY position",
+        (slug,),
+    ).fetchall()
+    return [{**dict(r), "manual": True} for r in rows]
+
+
+def append_playlist_item(conn: sqlite3.Connection, slug: str, item: dict) -> bool:
+    """Add one song to the end of a playlist, by hand. False if the playlist
+    already has it (nobody wants the same song twice from a stray double tap)."""
+    already = conn.execute(
+        "SELECT 1 FROM playlist_items WHERE slug = ? AND "
+        "((? IS NOT NULL AND video_id = ?) OR (? IS NOT NULL AND external_id = ?))",
+        (slug, item.get("video_id"), item.get("video_id"),
+         item.get("external_id"), item.get("external_id")),
+    ).fetchone()
+    if already:
+        return False
+    position = conn.execute(
+        "SELECT COALESCE(MAX(position) + 1, 0) AS n FROM playlist_items WHERE slug = ?", (slug,)
+    ).fetchone()["n"]
+    conn.execute(
+        "INSERT INTO playlist_items "
+        "(slug, position, source, video_id, external_id, added_at, manual) "
+        "VALUES (?, ?, ?, ?, ?, ?, 1)",
+        (slug, position, item["source"], item.get("video_id"), item.get("external_id"), _now()),
+    )
+    return True
 
 
 def playlist_items_for(conn: sqlite3.Connection, slug: str) -> list[dict]:
@@ -395,7 +460,7 @@ def playlist_items_for(conn: sqlite3.Connection, slug: str) -> list[dict]:
     external rows -- callers must not assume the latter is stattable."""
     rows = conn.execute(
         """
-        SELECT pi.id, pi.slug, pi.position, pi.source, pi.video_id, pi.external_id,
+        SELECT pi.id, pi.slug, pi.position, pi.source, pi.video_id, pi.external_id, pi.manual,
                COALESCE(p.path, e.server_path) AS path,
                COALESCE(p.title, e.title)      AS title,
                COALESCE(p.artist, e.artist)    AS artist,
@@ -455,7 +520,7 @@ def touch_last_checked(conn: sqlite3.Connection, slug: str) -> None:
 def due_for_sync(conn: sqlite3.Connection, default_interval_hours: float) -> list[Playlist]:
     due: list[Playlist] = []
     for p in list_playlists(conn):
-        if not p.synced:
+        if not p.synced or p.local:
             continue
         interval = timedelta(hours=p.interval_hours or default_interval_hours)
         if p.last_checked is None:
@@ -668,3 +733,25 @@ def set_meta(conn: sqlite3.Connection, key: str, value: str) -> None:
         "INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
         (key, value),
     )
+
+
+# --- add-to-playlist jobs (the listen page) -------------------------------------
+
+ADD_JOB_PREFIX = "add:"
+
+
+def active_add_job(conn: sqlite3.Connection, slug: str, video_id: str) -> Optional[dict]:
+    row = conn.execute(
+        "SELECT * FROM jobs WHERE slug = ? AND url = ? AND status IN ('pending', 'running') "
+        "ORDER BY created_at DESC LIMIT 1",
+        (slug, f"{ADD_JOB_PREFIX}{video_id}"),
+    ).fetchone()
+    return dict(row) if row else None
+
+
+def recent_add_jobs(conn: sqlite3.Connection, limit: int = 30) -> list[dict]:
+    rows = conn.execute(
+        "SELECT * FROM jobs WHERE url LIKE ? ORDER BY created_at DESC LIMIT ?",
+        (f"{ADD_JOB_PREFIX}%", limit),
+    ).fetchall()
+    return [dict(r) for r in rows]

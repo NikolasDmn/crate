@@ -1,0 +1,17 @@
+{
+  "name": "crate listen",
+  "short_name": "crate",
+  "start_url": "/listen",
+  "scope": "/listen",
+  "display": "standalone",
+  "background_color": "#0d0c0c",
+  "theme_color": "#0d0c0c",
+  "icons": [
+    {
+      "src": "/static/icon-maskable.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
