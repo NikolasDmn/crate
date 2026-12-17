@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from crate import db, jellyfin, listen, ytmusic
+from crate import db, downloader, jellyfin, listen, ytmusic
 
 
 @pytest.fixture
@@ -19,12 +19,14 @@ def client(music_root, monkeypatch):
 
 
 def test_page_and_shell_files_are_served(client):
-    page = client.get("/listen")
+    page = client.get("/")
     assert page.status_code == 200
+    old = client.get("/listen", follow_redirects=False)
+    assert old.status_code == 308 and old.headers["location"] == "/"
     assert "/static/listen/app.js?v=" in page.text
     assert "/listen/manifest.webmanifest" in page.text
     assert client.get("/listen-sw.js").headers["content-type"].startswith("text/javascript")
-    assert client.get("/listen/manifest.webmanifest").json()["start_url"] == "/listen"
+    assert client.get("/listen/manifest.webmanifest").json()["start_url"] == "/"
     assert client.get("/static/listen/app.js").status_code == 200
     assert client.get("/static/listen/style.css").status_code == 200
 
@@ -147,3 +149,56 @@ def test_local_playlists_refuse_youtube_sync_actions(client):
     client.post("/listen/api/playlists", json={"title": "Gym"})
     assert client.post("/playlists/gym/sync", json={"enabled": True}).status_code == 409
     assert client.post("/playlists/gym/check").status_code == 409
+
+
+def test_a_youtube_song_is_fetched_once_then_served_from_the_cache(client, music_root, monkeypatch):
+    calls = []
+
+    def fake_fetch(video_id):
+        calls.append(video_id)
+        path = downloader.cache_dir() / f"{video_id}.m4a"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"x" * 500)
+        return path
+
+    monkeypatch.setattr(downloader, "fetch_audio", fake_fetch)
+    assert client.get("/listen/api/cached/vid00000001").status_code == 404
+    res = client.post("/listen/api/fetch/vid00000001")
+    assert res.json() == {"src": "/listen/api/cached/vid00000001"}
+    got = client.get("/listen/api/cached/vid00000001", headers={"Range": "bytes=0-9"})
+    assert got.status_code == 206 and got.headers["content-type"] == "audio/mp4"
+    assert client.post("/listen/api/fetch/bad id").status_code in (400, 404, 502)
+
+
+def test_a_pooled_song_plays_from_the_pool_without_any_fetch(client, pool_track, monkeypatch):
+    pool_track(video_id="vid00000001")
+    monkeypatch.setattr(downloader, "fetch_audio", lambda v: pytest.fail("should not fetch"))
+    assert client.post("/listen/api/fetch/vid00000001").json() == {"src": "/listen/api/file/vid00000001"}
+
+
+def test_a_failed_fetch_is_a_short_502(client, monkeypatch):
+    def boom(video_id):
+        raise RuntimeError("yt-dlp: a very long ugly error " * 20)
+
+    monkeypatch.setattr(downloader, "fetch_audio", boom)
+    res = client.post("/listen/api/fetch/vid00000001")
+    assert res.status_code == 502 and len(res.json()["detail"]) < 80
+
+
+def test_playlist_summaries_carry_sync_state_for_the_one_page_ui(client):
+    client.post("/listen/api/playlists", json={"title": "Gym"})
+    summary = client.get("/listen/api/playlists").json()[0]
+    assert summary["local"] is True and summary["synced"] is False and summary["active_job"] is None
+
+
+def test_the_cache_keeps_only_the_newest_files(music_root, monkeypatch):
+    monkeypatch.setattr(downloader, "_CACHE_KEEP", 2)
+    cache = downloader.cache_dir()
+    cache.mkdir(parents=True)
+    import os
+    for i in range(4):
+        f = cache / f"v{i}.m4a"
+        f.write_bytes(b"x")
+        os.utime(f, (1000 + i, 1000 + i))
+    downloader._prune_cache()
+    assert sorted(p.name for p in cache.iterdir()) == ["v2.m4a", "v3.m4a"]

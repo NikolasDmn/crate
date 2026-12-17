@@ -299,3 +299,59 @@ def download_new_tracks(url: str, on_progress: Optional[ProgressCallback] = None
             )
         )
     return BatchResult(tracks=tracks, skipped=skipped, failed=failed)
+
+
+_CACHE_KEEP = 60
+_fetch_locks: dict[str, threading.Lock] = {}
+_fetch_guard = threading.Lock()
+
+
+def cache_dir() -> Path:
+    return settings.state_dir / "cache"
+
+
+def cached_audio(video_id: str) -> Path | None:
+    """A previously fetched play-only copy of a video, if still on disk."""
+    for path in cache_dir().glob(f"{video_id}.*"):
+        if path.suffix not in (".part", ".ytdl", ".json") and path.stat().st_size > 0:
+            return path
+    return None
+
+
+def _prune_cache() -> None:
+    files = sorted(
+        (p for p in cache_dir().glob("*.*") if p.is_file()),
+        key=lambda p: p.stat().st_mtime,
+        reverse=True,
+    )
+    for old in files[_CACHE_KEEP:]:
+        old.unlink(missing_ok=True)
+
+
+def fetch_audio(video_id: str) -> Path:
+    """Fetch a song's audio for listening only: no tagging, no archive, no
+    pool. m4a when YouTube has it, since every phone plays that. Kept in a
+    small cache so replays and skips back are instant. One fetch per video
+    at a time; a second caller waits for the first and reuses its file."""
+    with _fetch_guard:
+        lock = _fetch_locks.setdefault(video_id, threading.Lock())
+    with lock:
+        hit = cached_audio(video_id)
+        if hit:
+            hit.touch()
+            return hit
+        cache_dir().mkdir(parents=True, exist_ok=True)
+        opts = {
+            "quiet": True,
+            "no_warnings": True,
+            "noplaylist": True,
+            "format": "bestaudio[ext=m4a]/bestaudio/best",
+            "outtmpl": str(cache_dir() / "%(id)s.%(ext)s"),
+        }
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            ydl.extract_info(f"https://www.youtube.com/watch?v={video_id}", download=True)
+        path = cached_audio(video_id)
+        if path is None:
+            raise ValueError("YouTube gave no audio for that song")
+        _prune_cache()
+        return path
