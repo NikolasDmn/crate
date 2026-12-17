@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from crate import db, downloader, jellyfin, listen, ytmusic
+from crate import db, downloader, listen, media, ytmusic
 
 
 @pytest.fixture
@@ -13,7 +13,7 @@ def client(music_root, monkeypatch):
 
     from crate.api import app
 
-    monkeypatch.setattr(jellyfin, "trigger_scan", lambda: None)
+    monkeypatch.setattr(media, "trigger_scan", lambda: None)
     with TestClient(app) as c:
         yield c
 
@@ -33,7 +33,7 @@ def test_page_and_shell_files_are_served(client):
 
 def test_search_needs_two_characters_and_merges_sources(client, monkeypatch):
     assert client.get("/listen/api/search?q=a").json()["songs"] == []
-    monkeypatch.setattr(jellyfin, "search_listen", lambda t: {"songs": [], "albums": [], "artists": []})
+    monkeypatch.setattr(media, "search_listen", lambda t: {"songs": [], "albums": [], "artists": []})
     monkeypatch.setattr(
         ytmusic, "search",
         lambda t: {"songs": [{"kind": "song", "id": "yt:vid00000001", "source": "youtube", "video_id": "vid00000001",
@@ -81,7 +81,7 @@ def test_adding_a_video_queues_one_job_and_a_second_tap_joins_it(client, monkeyp
 
 def test_adding_a_library_song_is_immediate(client, monkeypatch):
     client.post("/listen/api/playlists", json={"title": "Gym"})
-    monkeypatch.setattr(jellyfin, "get_item", lambda i: {"Id": i, "Type": "Audio", "Name": "S", "Path": "/m/s.flac"})
+    monkeypatch.setattr(media, "get_track", lambda i: media.Track(item_id=i, path="/m/s.flac", title="S", artist=None, album=None, duration_ms=None, art_id=i))
     res = client.post("/listen/api/playlists/gym/add", json={"item_id": "a" * 32})
     assert res.status_code == 200 and res.json() == {"status": "added"}
     track = client.get("/listen/api/playlists/gym/tracks").json()[0]
@@ -116,32 +116,32 @@ class FakeClient:
         pass
 
 
-def test_streaming_proxies_jellyfin_with_the_range_and_hides_the_key(client, monkeypatch):
+def test_streaming_proxies_the_server_with_the_range_and_hides_the_key(client, monkeypatch):
     seen = {}
 
-    async def open_proxy(path, params, range_header):
-        seen.update(path=path, params=params, range=range_header)
+    async def open_stream(item_id, range_header):
+        seen.update(item_id=item_id, range=range_header)
         return FakeUpstream(), FakeClient()
 
-    monkeypatch.setattr(jellyfin, "open_proxy", open_proxy)
+    monkeypatch.setattr(media, "open_stream", open_stream)
     res = client.get(f"/listen/api/stream/{'a' * 32}", headers={"Range": "bytes=0-2"})
     assert res.status_code == 206 and res.content == b"abc"
     assert res.headers["content-range"] == "bytes 0-2/10"
-    assert seen["path"] == f"/Audio/{'a' * 32}/stream" and seen["range"] == "bytes=0-2"
-    assert client.get("/listen/api/stream/not-an-id").status_code == 400
+    assert seen["item_id"] == "a" * 32 and seen["range"] == "bytes=0-2"
+    assert client.get("/listen/api/stream/short").status_code == 400
 
 
-def test_art_missing_upstream_is_a_404_and_jellyfin_down_is_a_502(client, monkeypatch):
-    async def missing(path, params, range_header):
+def test_art_missing_upstream_is_a_404_and_server_down_is_a_502(client, monkeypatch):
+    async def missing(item_id, range_header):
         return FakeUpstream(status=404, headers={}), FakeClient()
 
-    monkeypatch.setattr(jellyfin, "open_proxy", missing)
+    monkeypatch.setattr(media, "open_art", missing)
     assert client.get(f"/listen/api/art/{'a' * 32}").status_code == 404
 
-    async def down(path, params, range_header):
-        raise jellyfin.LookupFailed("down")
+    async def down(item_id, range_header):
+        raise media.LookupFailed("down")
 
-    monkeypatch.setattr(jellyfin, "open_proxy", down)
+    monkeypatch.setattr(media, "open_art", down)
     assert client.get(f"/listen/api/art/{'a' * 32}").status_code == 502
 
 

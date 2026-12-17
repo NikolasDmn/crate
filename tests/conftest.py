@@ -88,7 +88,7 @@ def pool_track(music_root):
 @pytest.fixture
 def candidate():
     """Factory for a search hit from the user's own library."""
-    from crate import jellyfin
+    from crate import media
 
     def make(
         item_id="jf1",
@@ -98,7 +98,7 @@ def candidate():
         duration_ms=180000,
         container="flac",
     ):
-        return jellyfin.Candidate(
+        return media.Candidate(
             item_id=item_id,
             server_path=server_path,
             title=title,

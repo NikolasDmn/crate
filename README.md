@@ -104,7 +104,7 @@ not three separate implementations.
                      │  (orchestr- │──▶ yt-dlp (download + archive)
                      │  ation)     │──▶ tagging.py (mutagen + cover art)
                      └──────┬──────┘──▶ rsgain (loudness normalization)
-                            │        ──▶ jellyfin.py (library search + scan)
+                            │        ──▶ media.py ▶ jellyfin.py (library search + scan)
                  ┌──────────┼──────────┐
                  ▼          ▼          ▼
              CLI (cli.py) API (api.py) scheduler.py

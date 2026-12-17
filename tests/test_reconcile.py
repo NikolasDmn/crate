@@ -11,7 +11,7 @@ from unittest import mock
 
 import pytest
 
-from crate import db, jellyfin, m3u, reconcile, tagging
+from crate import db, jellyfin, m3u, media, reconcile, tagging
 from crate.config import settings
 
 
@@ -25,7 +25,7 @@ def scenario(playlist, pool_track, candidate, monkeypatch):
     m3u.regenerate(playlist)
 
     cand = candidate(item_id="jf1", title="Song", artist="Artist", duration_ms=180100)
-    monkeypatch.setattr(jellyfin, "search_external", lambda *a, **k: [cand])
+    monkeypatch.setattr(media, "search_external", lambda *a, **k: [cand])
 
     return {"path": path, "slug": playlist, "candidate": cand}
 
@@ -44,7 +44,7 @@ class TestReadiness:
         for i in range(2, 7):
             pool_track(video_id=f"v{i}", title=f"Song{i}", artist="Artist", duration_ms=180000)
         monkeypatch.setattr(
-            jellyfin, "search_external",
+            media, "search_external",
             lambda title, limit=25: [candidate(item_id=f"jf-{title}", title=title,
                                                artist="Artist", duration_ms=180000)],
         )
@@ -90,7 +90,7 @@ class TestPlanToken:
     def test_token_changes_when_the_match_changes(self, scenario, candidate, monkeypatch):
         first = reconcile.preview()["plan_token"]
         monkeypatch.setattr(
-            jellyfin, "search_external",
+            media, "search_external",
             lambda *a, **k: [candidate(item_id="jf-OTHER", title="Song",
                                        artist="Artist", duration_ms=180100)],
         )
@@ -208,7 +208,7 @@ class TestVerificationIsNamespaceIndependent:
         """Restoring the m3u on disk isn't enough -- Jellyfin keeps serving
         what it last indexed."""
         scans = []
-        monkeypatch.setattr(jellyfin, "trigger_scan", lambda: scans.append(1))
+        monkeypatch.setattr(media, "trigger_scan", lambda: scans.append(1))
 
         plan = reconcile.preview()
         with mock.patch.object(

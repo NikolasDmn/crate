@@ -12,7 +12,21 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 
-from . import __version__, core, db, events, fingerprint, jellyfin, jobs, listen_api, m3u, migration, reconcile, scheduler, views
+from . import (
+    __version__,
+    core,
+    db,
+    events,
+    fingerprint,
+    jobs,
+    listen_api,
+    m3u,
+    media,
+    migration,
+    reconcile,
+    scheduler,
+    views,
+)
 from .config import settings
 
 logging.basicConfig(level=settings.log_level)
@@ -232,7 +246,7 @@ def fingerprint_index(background_tasks: BackgroundTasks):
 @app.post("/jellyfin/scan")
 def manual_scan():
     """Trigger a Jellyfin library scan."""
-    jellyfin.trigger_scan()
+    media.trigger_scan()
     return {"status": "triggered"}
 
 

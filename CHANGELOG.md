@@ -111,6 +111,11 @@ straight image pull.
 
 ### Changed
 
+- **One seam for the music server.** Everything that talks to Jellyfin now goes
+  through `crate/media.py`, so another server can be added as a backend without
+  touching the rest. Nothing changes for Jellyfin. Listen page song ids now
+  start with `lib:` instead of `jf:` (old album links still open).
+
 - The Docker `HEALTHCHECK`'s `--start-period` goes from 10s to 150s, to
   cover the startup yt-dlp upgrade -- nothing is listening on port 8000
   until it finishes. A healthy reply ends the period early, so a fast pull

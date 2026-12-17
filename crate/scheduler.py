@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 
 from apscheduler.schedulers.background import BackgroundScheduler
 
-from . import db, fingerprint, jellyfin, jobs
+from . import db, fingerprint, jobs, media
 from .config import settings
 
 log = logging.getLogger(__name__)
@@ -46,7 +46,7 @@ def _fingerprinting_possible() -> bool:
     if not fingerprint.available():
         log.warning("fingerprint matching disabled: fpcalc not found")
         return False
-    return jellyfin.is_configured() and bool(settings.external_library_id_list)
+    return media.is_configured() and bool(settings.external_library_id_list)
 
 
 def start() -> BackgroundScheduler:

@@ -8,17 +8,23 @@ import re
 from pathlib import Path
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
-from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response, StreamingResponse
+from fastapi.responses import (
+    FileResponse,
+    HTMLResponse,
+    RedirectResponse,
+    Response,
+    StreamingResponse,
+)
 from mutagen.id3 import ID3
 from pydantic import BaseModel
 
-from . import __version__, db, downloader, jellyfin, listen, ytmusic
-from .config import settings
+from . import __version__, db, downloader, listen, media, ytmusic
 
 router = APIRouter()
 
 WEB_DIR = Path(__file__).parent / "web"
-_JELLYFIN_ID = re.compile(r"^[0-9a-fA-F-]{32,36}$")
+# Ids are opaque to crate. Only keep out anything that could change a URL path.
+_ITEM_ID = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 
 
 class NewPlaylist(BaseModel):
@@ -26,7 +32,7 @@ class NewPlaylist(BaseModel):
 
 
 class AddBody(BaseModel):
-    # Exactly one: a song Jellyfin has, or a YouTube video to fetch.
+    # Exactly one: a song the music server has, or a YouTube video to fetch.
     item_id: str | None = None
     video_id: str | None = None
 
@@ -75,7 +81,7 @@ def album(ref: str):
         return listen.album(ref)
     except ValueError:
         raise HTTPException(404, "unknown album")
-    except (jellyfin.LookupFailed, ytmusic.SearchFailed):
+    except (media.LookupFailed, ytmusic.SearchFailed):
         raise HTTPException(502, "couldn't load that album")
 
 
@@ -119,7 +125,7 @@ def add(slug: str, body: AddBody, background_tasks: BackgroundTasks):
         raise HTTPException(400, "send either item_id or video_id")
 
     if body.item_id:
-        if not _JELLYFIN_ID.match(body.item_id):
+        if not _ITEM_ID.match(body.item_id):
             raise HTTPException(400, "bad item id")
         try:
             return listen.add_library_item(slug, body.item_id)
@@ -150,11 +156,11 @@ def adds():
         return [listen.job_view(j) for j in db.recent_add_jobs(conn)]
 
 
-async def _proxy(request: Request, path: str, params: dict, *, cache: str | None = None):
+async def _proxy(request: Request, opener, item_id: str, *, cache: str | None = None):
     try:
-        resp, client = await jellyfin.open_proxy(path, params, request.headers.get("range"))
-    except jellyfin.LookupFailed:
-        raise HTTPException(502, "Jellyfin isn't reachable")
+        resp, client = await opener(item_id, request.headers.get("range"))
+    except media.LookupFailed:
+        raise HTTPException(502, "The music server isn't reachable")
 
     async def close():
         await resp.aclose()
@@ -189,21 +195,16 @@ async def _proxy(request: Request, path: str, params: dict, *, cache: str | None
 
 @router.get("/listen/api/stream/{item_id}")
 async def stream(item_id: str, request: Request):
-    if not _JELLYFIN_ID.match(item_id):
+    if not _ITEM_ID.match(item_id):
         raise HTTPException(400, "bad item id")
-    return await _proxy(request, f"/Audio/{item_id}/stream", {"static": "true"})
+    return await _proxy(request, media.open_stream, item_id)
 
 
 @router.get("/listen/api/art/{item_id}")
 async def art(item_id: str, request: Request):
-    if not _JELLYFIN_ID.match(item_id):
+    if not _ITEM_ID.match(item_id):
         raise HTTPException(400, "bad item id")
-    return await _proxy(
-        request,
-        f"/Items/{item_id}/Images/Primary",
-        {"maxWidth": 600, "quality": 85},
-        cache="public, max-age=86400",
-    )
+    return await _proxy(request, media.open_art, item_id, cache="public, max-age=86400")
 
 
 def _pool_path(video_id: str) -> Path:
