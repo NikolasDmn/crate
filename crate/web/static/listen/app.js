@@ -1,6 +1,7 @@
-// crate listen: search the library and YouTube Music together, play, and add
-// to playlists. No build step. Everything from the network goes in with
-// textContent / attributes, never innerHTML, since YouTube titles are not ours.
+// crate: search the library and YouTube Music together, play, add to
+// playlists, and watch downloads, all on one page. No build step. Anything
+// from the network goes in with textContent or attributes, never innerHTML:
+// YouTube titles are not ours.
 
 const $ = (sel, el = document) => el.querySelector(sel);
 
@@ -23,8 +24,10 @@ const ICON = {
   play: "M8 5v14l11-7L8 5Z",
   pause: "M7 5h4v14H7V5Zm6 0h4v14h-4V5Z",
   plus: "M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6V5Z",
-  check: "m5 12.5 4.5 4.5L19 7.5",
   back: "M15 5l-7 7 7 7",
+  up: "M12 7l-6 6 1.4 1.4L12 9.8l4.6 4.6L18 13l-6-6Z",
+  down: "M12 17l6-6-1.4-1.4L12 14.2 7.4 9.6 6 11l6 6Z",
+  close: "M6 6l12 12M18 6 6 18",
 };
 function icon(name, stroke = false) {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -32,18 +35,14 @@ function icon(name, stroke = false) {
   const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
   path.setAttribute("d", ICON[name]);
   if (stroke) {
-    path.setAttribute("fill", "none");
-    path.setAttribute("stroke", "currentColor");
-    path.setAttribute("stroke-width", "2.4");
-    path.setAttribute("stroke-linecap", "round");
-    path.setAttribute("stroke-linejoin", "round");
+    for (const [k, v] of Object.entries({ fill: "none", stroke: "currentColor", "stroke-width": "2.2", "stroke-linecap": "round", "stroke-linejoin": "round" })) path.setAttribute(k, v);
   }
   svg.append(path);
   return svg;
 }
 
 async function api(path, opts = {}) {
-  const res = await fetch(`/listen/api${path}`, {
+  const res = await fetch(path, {
     headers: { "Content-Type": "application/json" },
     ...opts,
     body: opts.body ? JSON.stringify(opts.body) : undefined,
@@ -55,6 +54,7 @@ async function api(path, opts = {}) {
   }
   return res.json();
 }
+const L = (path, opts) => api(`/listen/api${path}`, opts);
 
 const fmt = (s) => {
   if (!isFinite(s) || s < 0) s = 0;
@@ -67,11 +67,15 @@ const state = {
   queue: [],
   index: -1,
   playing: false,
+  fetching: false,
+  shuffle: localStorage.getItem("shuffle") === "1",
+  repeat: localStorage.getItem("repeat") || "off", // off | all | one
+  played: new Set(), // queue entries already heard in this shuffle round
   adds: new Map(), // video_id -> {status, message, slug, title}
-  addTarget: null, // the track the add sheet is open for
+  jobs: new Map(), // playlist pull jobs: id -> {slug, status, current, total, message, title}
+  playlists: [],
+  sheetTrack: null,
 };
-
-// --- toast ---------------------------------------------------------------
 
 let toastTimer;
 function toast(text) {
@@ -79,61 +83,73 @@ function toast(text) {
   el.textContent = text;
   el.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => (el.hidden = true), 3200);
+  toastTimer = setTimeout(() => (el.hidden = true), 3400);
 }
 
-// --- art -------------------------------------------------------------------
+// --- overlays and the back button -------------------------------------------
+// The phone's back gesture closes the top overlay instead of leaving the app.
+
+const overlays = [];
+let ignorePops = 0;
+function openOverlay(name, show, hide) {
+  show();
+  overlays.push({ name, hide });
+  history.pushState({ o: name }, "");
+}
+function closeTop() { if (overlays.length) history.back(); }
+function closeAllOverlays() {
+  const n = overlays.length;
+  while (overlays.length) overlays.pop().hide();
+  if (n) { ignorePops += 1; history.go(-n); }
+}
+window.addEventListener("popstate", () => {
+  if (ignorePops) { ignorePops -= 1; return; }
+  const top = overlays.pop();
+  if (top) top.hide();
+});
+
+// --- art ----------------------------------------------------------------------
 
 function art(url, cls = "art") {
-  // No image (or one that fails) is a plain placeholder block, not a broken-image icon.
   const blank = () => h("span", { class: `${cls} noart` });
   if (!url) return blank();
   const img = h("img", { class: cls, alt: "", loading: "lazy", decoding: "async", src: url });
   img.addEventListener("error", () => img.replaceWith(blank()));
   return img;
 }
+function setImg(img, url) {
+  img.classList.toggle("noart", !url);
+  img.onerror = () => { img.removeAttribute("src"); img.classList.add("noart"); };
+  if (url) img.src = url; else img.removeAttribute("src");
+}
 
-// --- chips: the status of a YouTube song being added ------------------------
+// --- chips: the state of a YouTube song being added ----------------------------
 
-const CHIP_TEXT = {
-  queued: "Queued",
-  matching: "Checking library",
-  downloading: "Downloading",
-  added: "Added",
-  error: "Failed",
-};
+const CHIP_TEXT = { queued: "Queued", matching: "Checking library", downloading: "Downloading", added: "Added", error: "Failed" };
 
 function chipFor(videoId) {
   const add = state.adds.get(videoId);
-  if (!add) return null;
-  return h("span", { class: `chip chip-${add.status}`, title: add.message || "" }, CHIP_TEXT[add.status] || add.status);
-}
-
-function refreshChips(videoId) {
-  for (const slot of document.querySelectorAll(`[data-chip="${videoId}"]`)) {
-    slot.replaceChildren(...[chipFor(videoId)].filter(Boolean));
-  }
-  renderQueueBadge();
-  if (!$("#view-queue").hidden) renderQueue();
+  return add ? h("span", { class: `chip chip-${add.status}`, title: add.message || "" }, CHIP_TEXT[add.status] || add.status) : null;
 }
 
 function setAdd(videoId, patch) {
   state.adds.set(videoId, { ...(state.adds.get(videoId) || {}), ...patch });
-  refreshChips(videoId);
+  for (const slot of document.querySelectorAll(`[data-chip="${videoId}"]`)) {
+    slot.replaceChildren(...[chipFor(videoId)].filter(Boolean));
+  }
+  refreshActivity();
 }
 
-// --- rows and cards ----------------------------------------------------------
+// --- rows and cards ----------------------------------------------------------------
 
-function subtitle(t) {
-  return [t.artist, t.album].filter(Boolean).join(" · ");
-}
+const subtitle = (t) => [t.artist, t.album].filter(Boolean).join(" · ");
 
 function songRow(track, list, i) {
   const slot = h("span", { class: "chip-slot", "data-chip": track.video_id || "" });
   if (track.video_id) slot.append(...[chipFor(track.video_id)].filter(Boolean));
   return h(
     "li",
-    { class: "row", "data-id": track.id },
+    { class: "row" },
     h(
       "button",
       { class: "row-main", onclick: () => playList(list, i) },
@@ -142,214 +158,260 @@ function songRow(track, list, i) {
         "span",
         { class: "row-text" },
         h("b", {}, track.title),
-        h(
-          "span",
-          {},
-          track.owned && track.source !== "crate" ? h("i", { class: "own" }, "In library") : null,
-          [subtitle(track), track.duration_ms ? fmt(track.duration_ms / 1000) : ""].filter(Boolean).join(" · "),
-        ),
+        h("span", {}, track.owned && track.source !== "crate" ? h("i", { class: "own" }, "In library") : null,
+          [subtitle(track), track.duration_ms ? fmt(track.duration_ms / 1000) : ""].filter(Boolean).join(" · ")),
       ),
     ),
     slot,
-    h("button", { class: "icon-btn add-btn", "aria-label": "Add to playlist", onclick: () => openSheet(track) }, icon("plus")),
+    h("button", { class: "icon-btn add-btn", "aria-label": "Song options", onclick: () => openSheet(track) }, icon("plus")),
   );
 }
 
-function songList(tracks) {
-  return h("ul", { class: "rows" }, tracks.map((t, i) => songRow(t, tracks, i)));
-}
+const songList = (tracks) => h("ul", { class: "rows" }, tracks.map((t, i) => songRow(t, tracks, i)));
 
 function albumCard(a) {
-  return h(
-    "button",
-    { class: "card", onclick: () => openAlbum(a) },
-    art(a.art, "art sq"),
-    h("b", {}, a.title),
-    h("span", {}, [a.artist, a.year].filter(Boolean).join(" · ")),
-    a.owned ? h("span", { class: "badge small" }, "In library") : null,
-  );
+  return h("button", { class: "card", onclick: () => openAlbum(a) }, art(a.art, "art sq"), h("b", {}, a.title),
+    h("span", {}, [a.artist, a.year].filter(Boolean).join(" · ")), a.owned ? h("span", { class: "tag" }, "● in library") : null);
 }
-
 function artistCard(a) {
-  return h(
-    "button",
-    { class: "card artist", onclick: () => { $("#q").value = a.name; runSearch(a.name); } },
-    art(a.art, "art round"),
-    h("b", {}, a.name),
-  );
+  return h("button", { class: "card artist", onclick: () => { $("#q").value = a.name; runSearch(a.name); } }, art(a.art, "art round"), h("b", {}, a.name));
 }
 
-// --- search ---------------------------------------------------------------------
+// --- search ---------------------------------------------------------------------------
 
+const HINT = "Search your library and YouTube Music together. Songs you already own come first.";
 let searchSeq = 0;
 async function runSearch(term) {
   term = term.trim();
   const box = $("#results");
-  if (term.length < 2) {
-    box.replaceChildren(h("p", { class: "hint" }, "Search your library and YouTube Music together. Songs you already own come first."));
-    return;
-  }
+  if (term.length < 2) { box.replaceChildren(h("p", { class: "hint" }, HINT)); return; }
   const seq = ++searchSeq;
-  box.replaceChildren(h("p", { class: "hint" }, "Searching…"));
+  box.replaceChildren(h("p", { class: "hint" }, "searching…"));
   let data;
-  try {
-    data = await api(`/search?q=${encodeURIComponent(term)}`);
-  } catch (err) {
-    if (seq === searchSeq) box.replaceChildren(h("p", { class: "hint error" }, err.message));
-    return;
-  }
+  try { data = await L(`/search?q=${encodeURIComponent(term)}`); }
+  catch (err) { if (seq === searchSeq) box.replaceChildren(h("p", { class: "hint error" }, err.message)); return; }
   if (seq !== searchSeq) return;
   const parts = [];
   if (data.unavailable.length) {
     const names = { library: "Your library", youtube: "YouTube Music" };
     parts.push(h("p", { class: "hint warn" }, `${data.unavailable.map((u) => names[u]).join(" and ")} didn't answer, so these results are partial.`));
   }
+  const found = data.songs.length + data.albums.length + data.artists.length;
   if (data.songs.length) parts.push(h("h2", {}, "Songs"), songList(data.songs));
   if (data.albums.length) parts.push(h("h2", {}, "Albums"), h("div", { class: "shelf" }, data.albums.map(albumCard)));
   if (data.artists.length) parts.push(h("h2", {}, "Artists"), h("div", { class: "shelf" }, data.artists.map(artistCard)));
-  if (!parts.length || (data.unavailable.length && parts.length === 1)) parts.push(h("p", { class: "hint" }, "Nothing found."));
+  if (!found) parts.push(h("p", { class: "hint" }, "Nothing found."));
   box.replaceChildren(...parts);
 }
-
 let searchTimer;
-$("#search-form").addEventListener("submit", (e) => { e.preventDefault(); runSearch($("#q").value); $("#q").blur(); });
-$("#q").addEventListener("input", (e) => {
-  clearTimeout(searchTimer);
-  searchTimer = setTimeout(() => runSearch(e.target.value), 380);
-});
+$("#search-form").addEventListener("submit", (e) => { e.preventDefault(); clearTimeout(searchTimer); runSearch($("#q").value); $("#q").blur(); });
+$("#q").addEventListener("input", (e) => { clearTimeout(searchTimer); searchTimer = setTimeout(() => runSearch(e.target.value), 400); });
 
-// --- detail pages (album, playlist) ------------------------------------------------------
+// --- detail pages (album, playlist) -----------------------------------------------------
 
 function openDetail({ title, sub, cover, tracks, extra }) {
   const el = $("#detail");
   el.replaceChildren(
-    h("header", { class: "top detail-top" }, h("button", { class: "icon-btn", "aria-label": "Back", onclick: closeDetail }, icon("back", true)), h("span", {}, title)),
-    h(
-      "div",
-      { class: "hero" },
-      art(cover, "art sq hero-art"),
-      h("h1", {}, title),
-      h("p", {}, sub || ""),
-      tracks.length ? h("button", { class: "play-all", onclick: () => playList(tracks, 0) }, icon("play"), "Play") : null,
-      extra,
-    ),
+    h("header", { class: "detail-top" }, h("button", { class: "icon-btn", "aria-label": "Back", onclick: closeTop }, icon("back", true)), h("span", {}, title)),
+    h("div", { class: "hero" },
+      art(cover, "art sq hero-art"), h("h1", {}, title), h("p", {}, sub || ""),
+      h("div", { class: "hero-actions" },
+        tracks.length ? h("button", { class: "ghost on", onclick: () => playList(tracks, 0) }, "Play") : null,
+        tracks.length ? h("button", { class: "ghost", onclick: () => playList(tracks, -1, true) }, "Shuffle") : null,
+        tracks.length ? h("button", { class: "ghost", onclick: () => { enqueue(tracks); toast(`${tracks.length} added to the queue`); } }, "Queue all") : null,
+        extra)),
     tracks.length ? songList(tracks) : h("p", { class: "hint" }, "Nothing here yet."),
   );
-  el.hidden = false;
+  if ($("#detail").hidden) openOverlay("detail", () => { el.hidden = false; }, () => { el.hidden = true; });
   el.scrollTop = 0;
 }
-function closeDetail() { $("#detail").hidden = true; }
 
 async function openAlbum(a) {
   try {
-    const data = await api(`/album/${encodeURIComponent(a.id)}`);
-    openDetail({ title: data.title, sub: [data.artist, data.year].filter(Boolean).join(" · "), cover: data.art, tracks: data.songs });
+    const d = await L(`/album/${encodeURIComponent(a.id)}`);
+    openDetail({ title: d.title, sub: [d.artist, d.year].filter(Boolean).join(" · "), cover: d.art, tracks: d.songs });
   } catch (err) { toast(err.message); }
 }
 
 async function openPlaylist(p) {
   try {
-    const tracks = await api(`/playlists/${encodeURIComponent(p.slug)}/tracks`);
-    openDetail({ title: p.title, sub: `${tracks.length} song${tracks.length === 1 ? "" : "s"}`, cover: p.cover, tracks });
+    const tracks = await L(`/playlists/${encodeURIComponent(p.slug)}/tracks`);
+    const extra = [];
+    if (!p.local) {
+      extra.push(
+        h("button", { class: `ghost${p.synced ? " on" : ""}`, onclick: async () => {
+          try { await api(`/playlists/${p.slug}/sync`, { method: "POST", body: { enabled: !p.synced } }); p.synced = !p.synced; toast(p.synced ? "Auto-sync on" : "Auto-sync off"); openPlaylist(p); }
+          catch (err) { toast(err.message); }
+        } }, `Auto-sync ${p.synced ? "on" : "off"}`),
+        h("button", { class: "ghost", onclick: async () => {
+          try { const j = await api(`/playlists/${p.slug}/check`, { method: "POST" }); state.jobs.set(j.id, { slug: p.slug, status: "running", title: p.title, message: "" }); refreshActivity(); toast("Checking for new songs"); }
+          catch (err) { toast(err.message); }
+        } }, "Check now"),
+      );
+    }
+    extra.push(h("button", { class: "ghost", onclick: async () => {
+      if (!confirm(`Remove “${p.title}” from crate? Songs stay on disk.`)) return;
+      try { await api(`/playlists/${p.slug}`, { method: "DELETE" }); closeTop(); renderPlaylists(); }
+      catch (err) { toast(err.message); }
+    } }, "Remove"));
+    const sub = [`${tracks.length} song${tracks.length === 1 ? "" : "s"}`, p.local ? "made here" : p.synced ? "synced" : "one-off"].join(" · ");
+    openDetail({ title: p.title, sub, cover: p.cover, tracks, extra });
   } catch (err) { toast(err.message); }
 }
 
-// --- playlists view ------------------------------------------------------------------
+// --- playlists tab --------------------------------------------------------------------------------
 
 async function renderPlaylists() {
   const box = $("#playlists");
-  let lists;
-  try { lists = await api("/playlists"); } catch (err) { box.replaceChildren(h("p", { class: "hint error" }, err.message)); return; }
+  try { state.playlists = await L("/playlists"); }
+  catch (err) { box.replaceChildren(h("p", { class: "hint error" }, err.message)); return; }
+  for (const p of state.playlists) {
+    if (p.active_job && !state.jobs.has(p.active_job.id)) {
+      state.jobs.set(p.active_job.id, { slug: p.slug, title: p.title, status: p.active_job.status, current: p.active_job.current, total: p.active_job.total, message: p.active_job.message });
+    }
+  }
   box.replaceChildren(
-    ...lists.map((p) =>
-      h("button", { class: "card tile", onclick: () => openPlaylist(p) }, art(p.cover, "art sq"), h("b", {}, p.title), h("span", {}, `${p.track_count} song${p.track_count === 1 ? "" : "s"}`)),
-    ),
-    h("button", { class: "card tile new", onclick: newPlaylistFromTab }, h("span", { class: "plus" }, icon("plus")), h("b", {}, "New playlist")),
+    ...state.playlists.map((p) =>
+      h("button", { class: "card tile", onclick: () => openPlaylist(p) }, art(p.cover, "art sq"), h("b", {}, p.title),
+        h("span", {}, `${p.track_count} song${p.track_count === 1 ? "" : "s"} · ${p.local ? "made here" : p.synced ? "synced" : "one-off"}`))),
+    h("button", { class: "card tile new", onclick: newPlaylistFromTab }, h("span", { class: "plus" }, "+"), h("span", {}, "new playlist")),
   );
+  refreshActivity();
 }
 
 async function newPlaylistFromTab() {
   const name = prompt("Name for the new playlist");
   if (!name) return;
-  try { await api("/playlists", { method: "POST", body: { title: name } }); renderPlaylists(); }
+  try { await L("/playlists", { method: "POST", body: { title: name } }); renderPlaylists(); }
   catch (err) { toast(err.message); }
 }
 
-// --- queue view ----------------------------------------------------------------------------
+$("#import-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const input = $("#import-url");
+  const url = input.value.trim();
+  if (!url) return;
+  try {
+    const { id } = await api("/jobs", { method: "POST", body: { url } });
+    state.jobs.set(id, { slug: null, title: "Importing playlist", status: "pending", message: url });
+    input.value = "";
+    toast("Import started. Watch it under Activity.");
+    refreshActivity();
+  } catch (err) { toast(err.message); }
+});
 
-function renderQueueBadge() {
-  const busy = [...state.adds.values()].filter((a) => !["added", "error"].includes(a.status)).length;
+// --- activity tab: downloads and the play queue ----------------------------------------------------
+
+const busyCount = () => [...state.adds.values()].filter((a) => !["added", "error"].includes(a.status)).length
+  + [...state.jobs.values()].filter((j) => ["pending", "running"].includes(j.status)).length;
+
+function refreshActivity() {
+  const busy = busyCount();
   const badge = $("#queue-badge");
   badge.hidden = !busy;
   badge.textContent = busy;
+  if (!$("#view-activity").hidden) renderActivity();
 }
 
-function renderQueue() {
+function meter(current, total, running) {
+  const segs = 24;
+  const on = total ? Math.round((current / total) * segs) : running ? 3 : 0;
+  return h("div", { class: `meter${running ? " pulse" : ""}` }, Array.from({ length: segs }, (_, i) => h("i", { class: i < on ? "on" : "" })));
+}
+
+function renderActivity() {
   const box = $("#queue");
   const parts = [];
-  const adds = [...state.adds.entries()];
-  if (adds.length) {
-    parts.push(
-      h("h2", {}, "Adding to playlists"),
-      h(
-        "ul",
-        { class: "rows" },
-        adds.reverse().map(([vid, a]) =>
-          h("li", { class: "row" }, h("div", { class: "row-main static" }, h("span", { class: "row-text" }, h("b", {}, a.title || vid), h("span", {}, a.message || "")), chipFor(vid))),
-        ),
-      ),
-    );
+  const jobs = [...state.jobs.entries()].reverse();
+  const adds = [...state.adds.entries()].reverse();
+  if (jobs.length || adds.length) {
+    parts.push(h("h2", {}, "Downloads"));
+    for (const [, j] of jobs) {
+      const running = ["pending", "running"].includes(j.status);
+      parts.push(h("div", { class: "job" },
+        h("div", { class: "job-head" }, h("b", {}, j.title || j.slug || "Playlist"),
+          h("span", { class: `chip chip-${running ? "downloading" : j.status === "error" ? "error" : "added"}` }, running ? (j.total ? `${j.current}/${j.total}` : "Working") : j.status === "error" ? "Failed" : "Done")),
+        running || j.total ? meter(j.current || 0, j.total || 0, running) : null,
+        j.message ? h("p", {}, j.message.slice(0, 160)) : null));
+    }
+    for (const [vid, a] of adds) {
+      parts.push(h("div", { class: "job" }, h("div", { class: "job-head" }, h("b", {}, a.title || vid), chipFor(vid)), a.message ? h("p", {}, a.message) : null));
+    }
   }
-  if (state.queue.length) {
-    parts.push(
-      h("h2", {}, "Up next"),
-      h(
-        "ul",
-        { class: "rows" },
-        state.queue.map((t, i) =>
-          h("li", { class: `row${i === state.index ? " current" : ""}` }, h("button", { class: "row-main", onclick: () => play(i) }, art(t.art), h("span", { class: "row-text" }, h("b", {}, t.title), h("span", {}, subtitle(t))))),
-        ),
-      ),
-    );
+  parts.push(h("h2", {}, "Up next"));
+  if (!state.queue.length) parts.push(h("p", { class: "hint" }, "The queue is empty. Tap a song to start, or use a song's + button to play it next."));
+  else {
+    parts.push(h("button", { class: "ghost", onclick: () => { stopPlayback(); state.queue = []; state.index = -1; renderActivity(); } }, "Clear queue"));
+    parts.push(h("ul", { class: "rows" }, state.queue.map((t, i) =>
+      h("li", { class: `row${i === state.index ? " current" : ""}` },
+        h("button", { class: "row-main", onclick: () => play(i) }, art(t.art), h("span", { class: "row-text" }, h("b", {}, t.title), h("span", {}, subtitle(t)))),
+        h("span", { class: "q-actions" },
+          h("button", { class: "icon-btn", "aria-label": "Move up", disabled: i === 0, onclick: () => moveInQueue(i, -1) }, icon("up")),
+          h("button", { class: "icon-btn", "aria-label": "Move down", disabled: i === state.queue.length - 1, onclick: () => moveInQueue(i, 1) }, icon("down")),
+          h("button", { class: "icon-btn", "aria-label": "Remove", onclick: () => removeFromQueue(i) }, icon("close", true)))))));
   }
-  if (!parts.length) parts.push(h("p", { class: "hint" }, "Nothing queued. Tap a song to start."));
   box.replaceChildren(...parts);
 }
 
-// --- add to playlist sheet --------------------------------------------------------------------------
+// --- queue operations ---------------------------------------------------------------------------------
+
+function enqueue(tracks) { state.queue.push(...tracks); if (state.index < 0) play(0); else refreshActivity(); }
+function playNext(track) {
+  if (state.index < 0) { playList([track], 0); return; }
+  state.queue.splice(state.index + 1, 0, track);
+  refreshActivity();
+}
+function moveInQueue(i, d) {
+  const j = i + d;
+  if (j < 0 || j >= state.queue.length) return;
+  [state.queue[i], state.queue[j]] = [state.queue[j], state.queue[i]];
+  if (state.index === i) state.index = j; else if (state.index === j) state.index = i;
+  renderActivity();
+}
+function removeFromQueue(i) {
+  const [gone] = state.queue.splice(i, 1);
+  state.played.delete(gone);
+  if (i < state.index) state.index -= 1;
+  else if (i === state.index) {
+    if (state.queue.length) play(Math.min(i, state.queue.length - 1)); else { stopPlayback(); state.index = -1; hidePlayerUi(); }
+  }
+  renderActivity();
+}
+
+// --- song options sheet ------------------------------------------------------------------------------------
 
 async function openSheet(track) {
-  state.addTarget = track;
+  state.sheetTrack = track;
   $("#sheet-song").textContent = `${track.title}${track.artist ? " · " + track.artist : ""}`;
-  $("#sheet").hidden = false;
+  const sheet = $("#sheet");
+  if (sheet.hidden) openOverlay("sheet", () => { sheet.hidden = false; }, () => { sheet.hidden = true; });
   const list = $("#sheet-list");
-  list.replaceChildren(h("li", { class: "hint" }, "Loading…"));
+  list.replaceChildren(h("li", { class: "hint" }, "loading…"));
   try {
-    const lists = await api("/playlists");
-    list.replaceChildren(
-      ...lists.map((p) =>
-        h("li", {}, h("button", { class: "sheet-item", onclick: () => addTo(p) }, art(p.cover, "art"), h("span", { class: "row-text" }, h("b", {}, p.title), h("span", {}, `${p.track_count} songs`)))),
-      ),
-    );
+    const lists = await L("/playlists");
+    state.playlists = lists;
+    list.replaceChildren(...lists.map((p) =>
+      h("li", {}, h("button", { class: "sheet-item", onclick: () => addTo(p) }, art(p.cover, "art"),
+        h("span", { class: "row-text" }, h("b", {}, p.title), h("span", {}, `${p.track_count} songs`))))));
     if (!lists.length) list.replaceChildren(h("li", { class: "hint" }, "No playlists yet. Make one below."));
   } catch (err) { list.replaceChildren(h("li", { class: "hint error" }, err.message)); }
 }
-function closeSheet() { $("#sheet").hidden = true; }
-$("#sheet-back").addEventListener("click", closeSheet);
+$("#sheet-back").addEventListener("click", closeTop);
+$("#act-next").addEventListener("click", () => { const t = state.sheetTrack; closeTop(); if (t) { playNext(t); toast("Playing next"); } });
+$("#act-queue").addEventListener("click", () => { const t = state.sheetTrack; closeTop(); if (t) { enqueue([t]); toast("Added to the queue"); } });
 
 async function addTo(playlist) {
-  const track = state.addTarget;
-  closeSheet();
+  const track = state.sheetTrack;
+  closeTop();
   if (!track) return;
   const body = track.item_id ? { item_id: track.item_id } : { video_id: track.video_id };
+  if (!body.item_id && !body.video_id) { toast("That song can't be added."); return; }
   try {
-    const res = await api(`/playlists/${encodeURIComponent(playlist.slug)}/add`, { method: "POST", body });
+    const res = await L(`/playlists/${encodeURIComponent(playlist.slug)}/add`, { method: "POST", body });
     if (res.status === "queued") {
       setAdd(track.video_id, { status: "queued", message: `to ${playlist.title}`, slug: playlist.slug, title: track.title });
       toast(`Queued for ${playlist.title}`);
-    } else {
-      toast(res.status === "already" ? `Already in ${playlist.title}` : `Added to ${playlist.title}`);
-    }
+    } else toast(res.status === "already" ? `Already in ${playlist.title}` : `Added to ${playlist.title}`);
   } catch (err) { toast(err.message); }
 }
 
@@ -358,98 +420,141 @@ $("#sheet-new").addEventListener("submit", async (e) => {
   const name = $("#sheet-name").value.trim();
   if (!name) return;
   try {
-    const created = await api("/playlists", { method: "POST", body: { title: name } });
+    const created = await L("/playlists", { method: "POST", body: { title: name } });
     $("#sheet-name").value = "";
     await addTo(created);
   } catch (err) { toast(err.message); }
 });
 
-// --- playback ------------------------------------------------------------------------------------------
+// --- playback: one <audio> element, YouTube songs fetched first ------------------------------------------------
+// A plain audio element is what lets playback continue with the screen off
+// and gives lock-screen controls (Media Session below).
 
 const audio = $("#audio");
-let yt = null; // YT.Player
-let ytReady = null;
+const SILENT = "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA=";
+let playToken = 0;
 
-function loadYT() {
-  if (ytReady) return ytReady;
-  ytReady = new Promise((resolve, reject) => {
-    window.onYouTubeIframeAPIReady = () => resolve();
-    const s = h("script", { src: "https://www.youtube.com/iframe_api" });
-    s.addEventListener("error", () => { ytReady = null; reject(new Error("YouTube's player didn't load")); });
-    document.head.append(s);
-  });
-  return ytReady;
-}
+const current = () => state.queue[state.index];
 
-function current() { return state.queue[state.index]; }
-
-function stopAll() {
+function stopPlayback() {
+  playToken += 1;
+  audio.loop = false;
   audio.pause();
   audio.removeAttribute("src");
-  if (yt && yt.stopVideo) yt.stopVideo();
+  setFetching(false);
+  setPlaying(false);
+}
+
+function setFetching(on) {
+  state.fetching = on;
+  document.body.classList.toggle("fetching", on);
+  $("#player-note").textContent = on ? "fetching from youtube…" : "";
+  paintMiniSub();
 }
 
 async function play(i) {
   if (i < 0 || i >= state.queue.length) return;
   state.index = i;
+  state.played.add(state.queue[i]);
   const t = current();
-  stopAll();
+  const token = ++playToken;
+  audio.loop = false;
   paintTrack();
-  if (t.source === "youtube") {
-    try {
-      await loadYT();
-      if (state.queue[state.index] !== t) return; // moved on while loading
-      if (!yt) {
-        yt = new YT.Player("yt-host", {
-          width: "100%", height: "100%", videoId: t.video_id,
-          playerVars: { playsinline: 1, autoplay: 1, rel: 0, origin: location.origin },
-          events: { onReady: (e) => e.target.playVideo(), onStateChange: onYtState, onError: onYtError },
-        });
-      } else {
-        yt.loadVideoById(t.video_id);
-      }
-    } catch (err) { toast(err.message); }
-  } else {
+  refreshActivity();
+  if (t.src) {
+    setFetching(false);
     audio.src = t.src;
-    audio.play().catch(() => toast("Couldn't play that song."));
+    audio.play().catch(() => {});
+    prefetchNext();
+    return;
   }
-  if (!$("#view-queue").hidden) renderQueue();
+  // A YouTube song: crate fetches the audio first. The silent loop keeps the
+  // element "playing", so the browser lets the real audio start afterwards
+  // even though the tap that began it was seconds ago.
+  setFetching(true);
+  audio.loop = true;
+  audio.src = SILENT;
+  audio.play().catch(() => {});
+  try {
+    const { src } = await L(`/fetch/${encodeURIComponent(t.video_id)}`, { method: "POST" });
+    t.src = src;
+    if (token !== playToken) return;
+    audio.loop = false;
+    audio.src = src;
+    setFetching(false);
+    await audio.play().catch(() => {});
+    prefetchNext();
+  } catch (err) {
+    if (token !== playToken) return;
+    audio.loop = false;
+    audio.pause();
+    setFetching(false);
+    setPlaying(false);
+    toast(err.message);
+  }
 }
 
-function playList(tracks, i) {
+// Warm the next YouTube song while this one plays, so skipping is instant.
+function prefetchNext() {
+  if (state.shuffle) return;
+  const n = state.queue[state.index + 1];
+  if (n && !n.src && n.source === "youtube") {
+    L(`/fetch/${encodeURIComponent(n.video_id)}`, { method: "POST" }).then((r) => { n.src = r.src; }).catch(() => {});
+  }
+}
+
+function playList(tracks, i, shuffle = false) {
   state.queue = tracks.slice();
+  state.played = new Set();
+  if (shuffle) { state.shuffle = true; localStorage.setItem("shuffle", "1"); paintModes(); i = Math.floor(Math.random() * tracks.length); }
   play(i);
   openPlayer();
 }
 
-function onYtState(e) {
-  if (current()?.source !== "youtube") return;
-  if (e.data === 1) setPlaying(true);
-  else if (e.data === 2) setPlaying(false);
-  else if (e.data === 0) next();
+function nextIndex() {
+  const n = state.queue.length;
+  if (!n) return -1;
+  if (state.repeat === "one") return state.index;
+  if (state.shuffle) {
+    let pool = state.queue.map((_, i) => i).filter((i) => !state.played.has(state.queue[i]));
+    if (!pool.length) {
+      if (state.repeat !== "all") return -1;
+      state.played = new Set([current()]);
+      pool = state.queue.map((_, i) => i).filter((i) => i !== state.index);
+      if (!pool.length) return state.index;
+    }
+    return pool[Math.floor(Math.random() * pool.length)];
+  }
+  if (state.index + 1 < n) return state.index + 1;
+  return state.repeat === "all" ? 0 : -1;
 }
-function onYtError() { toast("YouTube won't play that one here. Add it to a playlist to hear it."); next(); }
 
-function next() { if (state.index + 1 < state.queue.length) play(state.index + 1); else setPlaying(false); }
+const history_ = [];
+function next(auto = false) {
+  const i = nextIndex();
+  if (i < 0) { setPlaying(false); return; }
+  if (state.index >= 0) history_.push(state.index);
+  play(i);
+}
 function prev() {
-  if (pos() > 4) return seekTo(0);
-  if (state.index > 0) play(state.index - 1);
+  if (audio.currentTime > 4) { audio.currentTime = 0; return; }
+  const back = state.shuffle ? history_.pop() : state.index - 1;
+  if (back != null && back >= 0 && back < state.queue.length) play(back);
+  else audio.currentTime = 0;
 }
-
-const isYt = () => current()?.source === "youtube";
-const pos = () => (isYt() ? (yt?.getCurrentTime?.() ?? 0) : audio.currentTime || 0);
-const dur = () => (isYt() ? (yt?.getDuration?.() ?? 0) : audio.duration || 0);
-function seekTo(s) { if (isYt()) yt?.seekTo?.(s, true); else audio.currentTime = s; }
 function toggle() {
-  if (!current()) return;
-  if (isYt()) { state.playing ? yt?.pauseVideo?.() : yt?.playVideo?.(); }
-  else if (audio.paused) audio.play(); else audio.pause();
+  if (!current() || state.fetching) return;
+  if (audio.paused) audio.play().catch(() => {}); else audio.pause();
 }
 
-audio.addEventListener("play", () => setPlaying(true));
-audio.addEventListener("pause", () => { if (!isYt()) setPlaying(false); });
-audio.addEventListener("ended", next);
-audio.addEventListener("error", () => { if (audio.src) { toast("Couldn't play that song."); } });
+audio.addEventListener("play", () => { if (!state.fetching) setPlaying(true); });
+audio.addEventListener("pause", () => { if (!state.fetching) setPlaying(false); });
+audio.addEventListener("ended", () => { if (!state.fetching) next(true); });
+audio.addEventListener("error", () => {
+  if (state.fetching || !audio.getAttribute("src")) return;
+  toast("Couldn't play that song.");
+  setPlaying(false);
+});
 
 function setPlaying(on) {
   state.playing = on;
@@ -457,98 +562,149 @@ function setPlaying(on) {
   if ("mediaSession" in navigator) navigator.mediaSession.playbackState = on ? "playing" : "paused";
 }
 
+function paintMiniSub() {
+  const t = current();
+  if (!t) return;
+  $("#mini-artist").textContent = state.fetching ? "fetching…" : t.artist || "";
+}
+
 function paintTrack() {
   const t = current();
   if (!t) return;
   $("#mini").hidden = false;
   document.body.classList.add("has-mini");
-  for (const [id, img] of [["mini-art", t.art], ["player-art", t.art]]) {
-    const el = $(`#${id}`);
-    el.classList.toggle("noart", !img);
-    if (img) el.src = img; else el.removeAttribute("src");
-    el.onerror = () => { el.removeAttribute("src"); el.classList.add("noart"); };
-  }
+  setImg($("#mini-art"), t.art);
+  setImg($("#player-art"), t.art);
   $("#mini-title").textContent = $("#player-title").textContent = t.title;
-  $("#mini-artist").textContent = $("#player-artist").textContent = t.artist || "";
-  $("#player-note").textContent = t.source === "youtube" ? "Playing from YouTube while this page is open. Add it to a playlist to keep it." : "";
-  document.body.classList.toggle("yt-playing", t.source === "youtube");
+  $("#player-artist").textContent = [t.artist, t.album].filter(Boolean).join(" · ");
+  paintMiniSub();
   if ("mediaSession" in navigator) {
     navigator.mediaSession.metadata = new MediaMetadata({
       title: t.title, artist: t.artist || "", album: t.album || "",
-      artwork: t.art ? [{ src: new URL(t.art, location.href).href }] : [],
+      artwork: t.art ? [{ src: new URL(t.art, location.href).href, sizes: "512x512" }] : [],
     });
   }
 }
-
-if ("mediaSession" in navigator) {
-  navigator.mediaSession.setActionHandler("play", toggle);
-  navigator.mediaSession.setActionHandler("pause", toggle);
-  navigator.mediaSession.setActionHandler("previoustrack", prev);
-  navigator.mediaSession.setActionHandler("nexttrack", next);
+function hidePlayerUi() {
+  $("#mini").hidden = true;
+  document.body.classList.remove("has-mini");
+  if (!$("#player").hidden) closeTop();
 }
 
-setInterval(() => {
-  const d = dur(), p = pos();
-  if (!current()) return;
+if ("mediaSession" in navigator) {
+  const set = (a, f) => { try { navigator.mediaSession.setActionHandler(a, f); } catch { /* not supported */ } };
+  set("play", toggle);
+  set("pause", toggle);
+  set("previoustrack", prev);
+  set("nexttrack", () => next());
+  set("seekto", (d) => { if (d.seekTime != null) audio.currentTime = d.seekTime; });
+  set("seekbackward", () => { audio.currentTime = Math.max(0, audio.currentTime - 10); });
+  set("seekforward", () => { audio.currentTime = Math.min(audio.duration || 0, audio.currentTime + 10); });
+}
+
+// --- progress, seek, modes, volume -----------------------------------------------------------------------------
+
+let seeking = false;
+function tick() {
+  if (!current() || state.fetching) return;
+  const d = audio.duration, p = audio.currentTime;
   $("#mini-bar").style.width = d ? `${(p / d) * 100}%` : "0";
   if (!$("#player").hidden && !seeking) {
     $("#seek").value = d ? Math.round((p / d) * 1000) : 0;
     $("#t-pos").textContent = fmt(p);
     $("#t-dur").textContent = fmt(d);
   }
-}, 500);
+  if ("mediaSession" in navigator && navigator.mediaSession.setPositionState && isFinite(d) && d > 0) {
+    try { navigator.mediaSession.setPositionState({ duration: d, position: Math.min(p, d), playbackRate: audio.playbackRate }); } catch { /* ignore */ }
+  }
+}
+audio.addEventListener("timeupdate", tick);
+setInterval(tick, 500);
 
-let seeking = false;
-$("#seek").addEventListener("input", () => { seeking = true; $("#t-pos").textContent = fmt((dur() * $("#seek").value) / 1000); });
-$("#seek").addEventListener("change", () => { seekTo((dur() * $("#seek").value) / 1000); seeking = false; });
+$("#seek").addEventListener("input", () => { seeking = true; $("#t-pos").textContent = fmt((audio.duration || 0) * $("#seek").value / 1000); });
+$("#seek").addEventListener("change", () => { if (audio.duration) audio.currentTime = audio.duration * $("#seek").value / 1000; seeking = false; });
+
+function paintModes() {
+  $("#shuffle").classList.toggle("on", state.shuffle);
+  $("#shuffle").setAttribute("aria-pressed", state.shuffle);
+  $("#repeat").classList.toggle("on", state.repeat !== "off");
+  $("#repeat").setAttribute("aria-label", `Repeat: ${state.repeat}`);
+  $("#repeat-one").hidden = state.repeat !== "one";
+}
+$("#shuffle").addEventListener("click", () => { state.shuffle = !state.shuffle; state.played = new Set(current() ? [current()] : []); localStorage.setItem("shuffle", state.shuffle ? "1" : "0"); paintModes(); });
+$("#repeat").addEventListener("click", () => { state.repeat = { off: "all", all: "one", one: "off" }[state.repeat]; localStorage.setItem("repeat", state.repeat); paintModes(); });
+
+const vol = $("#volume");
+vol.value = localStorage.getItem("volume") ?? "100";
+audio.volume = vol.value / 100;
+vol.addEventListener("input", () => { audio.volume = vol.value / 100; localStorage.setItem("volume", vol.value); });
+
 for (const id of ["toggle", "mini-toggle"]) $(`#${id}`).addEventListener("click", toggle);
-$("#next").addEventListener("click", next);
+$("#next").addEventListener("click", () => next());
 $("#prev").addEventListener("click", prev);
 $("#player-add").addEventListener("click", () => current() && openSheet(current()));
+$("#player-playlist").addEventListener("click", () => current() && openSheet(current()));
+$("#player-queue").addEventListener("click", () => { closeAllOverlays(); show("activity"); });
 
-function openPlayer() { $("#player").hidden = false; document.body.classList.add("player-open"); }
-function closePlayer() { $("#player").hidden = true; document.body.classList.remove("player-open"); }
+function openPlayer() {
+  const el = $("#player");
+  if (el.hidden) openOverlay("player", () => { el.hidden = false; }, () => { el.hidden = true; });
+}
 $("#mini-open").addEventListener("click", openPlayer);
-$("#player-close").addEventListener("click", closePlayer);
+$("#player-close").addEventListener("click", closeTop);
 
-// --- navigation ------------------------------------------------------------------------------------------
+// --- tabs ---------------------------------------------------------------------------------------------------------
 
 function show(view) {
   for (const v of document.querySelectorAll(".view")) v.hidden = v.id !== `view-${view}`;
   for (const b of document.querySelectorAll("#nav button")) b.classList.toggle("on", b.dataset.view === view);
-  closeDetail();
   if (view === "playlists") renderPlaylists();
-  if (view === "queue") renderQueue();
+  if (view === "activity") renderActivity();
+  window.scrollTo(0, 0);
 }
 $("#nav").addEventListener("click", (e) => {
   const b = e.target.closest("button[data-view]");
-  if (b) { closePlayer(); show(b.dataset.view); }
+  if (!b) return;
+  closeAllOverlays();
+  show(b.dataset.view);
 });
 
-// --- live updates ---------------------------------------------------------------------------------------------
+// --- live updates -----------------------------------------------------------------------------------------------------
 
-function listenForJobs() {
+function listenForEvents() {
   const es = new EventSource("/events");
   es.onmessage = (m) => {
     let ev;
     try { ev = JSON.parse(m.data); } catch { return; }
-    if (ev.type !== "add") return;
-    const known = state.adds.get(ev.video_id) || {};
-    setAdd(ev.video_id, { status: ev.status, message: ev.message, slug: ev.slug, title: known.title });
-    if (ev.status === "added") toast(ev.message);
-    if (ev.status === "error") toast(`Couldn't add that song: ${ev.message}`);
+    if (ev.type === "add") {
+      const known = state.adds.get(ev.video_id) || {};
+      setAdd(ev.video_id, { status: ev.status, message: ev.message, slug: ev.slug, title: known.title });
+      if (ev.status === "added") { toast(ev.message); if (!$("#view-playlists").hidden) renderPlaylists(); }
+      if (ev.status === "error") toast(`Couldn't add that song: ${ev.message}`);
+    } else if (ev.type === "job") {
+      const known = state.jobs.get(ev.id) || {};
+      const title = known.title && known.title !== "Importing playlist" ? known.title : state.playlists.find((p) => p.slug === ev.slug)?.title || known.title || ev.slug || "Playlist";
+      state.jobs.set(ev.id, { ...known, slug: ev.slug, status: ev.status, current: ev.current ?? known.current, total: ev.total ?? known.total, message: ev.message, title });
+      if (ev.status === "success") toast(ev.message || "Playlist updated");
+      refreshActivity();
+    } else if (ev.type === "playlist" && !$("#view-playlists").hidden) {
+      renderPlaylists();
+    }
   };
 }
 
 async function boot() {
-  try {
-    for (const j of (await api("/adds")).reverse()) {
-      state.adds.set(j.video_id, { status: j.status, message: j.message, slug: j.slug });
-    }
-    renderQueueBadge();
-  } catch { /* the page still works without history */ }
-  listenForJobs();
+  paintModes();
   setPlaying(false);
-  if ("serviceWorker" in navigator) navigator.serviceWorker.register("/listen-sw.js", { scope: "/listen" }).catch(() => {});
+  try {
+    for (const j of (await L("/adds")).reverse()) state.adds.set(j.video_id, { status: j.status, message: j.message, slug: j.slug });
+    state.playlists = await L("/playlists");
+    for (const p of state.playlists) {
+      if (p.active_job) state.jobs.set(p.active_job.id, { slug: p.slug, title: p.title, status: p.active_job.status, current: p.active_job.current, total: p.active_job.total, message: p.active_job.message });
+    }
+    refreshActivity();
+  } catch { /* the page still works without history */ }
+  listenForEvents();
+  if ("serviceWorker" in navigator) navigator.serviceWorker.register("/listen-sw.js", { scope: "/" }).catch(() => {});
 }
 boot();

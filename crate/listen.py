@@ -228,11 +228,15 @@ def album(ref: str) -> dict:
 def playlist_summary(p: db.Playlist) -> dict:
     with db.get_conn() as conn:
         count = len(db.playlist_items_for(conn, p.slug))
+        job = db.latest_active_job(conn, p.slug)
     return {
         "slug": p.slug,
         "title": p.title,
         "track_count": count,
         "local": p.local,
+        "synced": p.synced,
+        "last_checked": views.humanize(p.last_checked),
+        "active_job": job,
         "cover": f"/playlists/{p.slug}/cover" if views.cover_path(p.slug) else None,
     }
 
@@ -296,6 +300,27 @@ def playlist_tracks(slug: str) -> list[dict]:
                 }
             )
     return tracks
+
+
+# --- playing a YouTube song ---------------------------------------------------------
+
+
+def ensure_playable(video_id: str) -> str:
+    """The URL the page's <audio> element can play for a YouTube song. Crate
+    already has it (pool) or fetches it into a small play cache first, so
+    the page never needs YouTube's own player."""
+    if not VIDEO_ID_RE.match(video_id):
+        raise AddError("That isn't a YouTube song id.")
+    with db.get_conn() as conn:
+        row = db.get_pool_track(conn, video_id)
+    if row is not None and Path(row["path"]).exists():
+        return f"/listen/api/file/{video_id}"
+    try:
+        downloader.fetch_audio(video_id)
+    except Exception as exc:  # noqa: BLE001 -- yt-dlp's errors are long; the log keeps them
+        log.warning("play fetch for %s failed: %s", video_id, exc)
+        raise AddError("Couldn't fetch that song from YouTube.") from exc
+    return f"/listen/api/cached/{video_id}"
 
 
 # --- adding ------------------------------------------------------------------------

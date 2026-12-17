@@ -30,7 +30,7 @@ def test_health_reports_a_version(client):
 
 
 def test_index_renders_when_empty(client):
-    resp = client.get("/")
+    resp = client.get("/classic")
     assert resp.status_code == 200
     assert "CRATE" in resp.text
 
@@ -40,7 +40,7 @@ def test_index_renders_with_playlists_and_versioned_assets(client, playlist, poo
     with db.get_conn() as conn:
         db.replace_playlist_items(conn, playlist, [{"source": "pool", "video_id": "v1"}])
 
-    resp = client.get("/")
+    resp = client.get("/classic")
     assert resp.status_code == 200
     assert "Mix" in resp.text
     # Cache-busted so an upgrade can't serve last version's JS to new markup.

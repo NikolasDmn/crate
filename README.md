@@ -383,25 +383,32 @@ crate --version
 
 ## Listen page
 
-`/listen` is a second, phone-first page for listening and quick adds. It is
-an installable web app (add it to your home screen) with a dark, album-art
-layout and a Search / Playlists / Queue bar.
+The app at `/` is one phone-first page for everything: search, listening,
+adding to playlists, and watching downloads. It is installable (add it to the
+home screen) and looks like the classic page, which is still at `/classic`.
 
 - **One search box** over your Jellyfin library and YouTube Music
   (`ytmusicapi`, no account). A song you already own shows once, marked
   "In library", and comes first.
-- **Playing.** Library songs and your crate downloads stream through crate
-  from Jellyfin, so the browser never sees Jellyfin's address or key. YouTube
-  results play in YouTube's own embedded player, which only plays while the
-  page is open. Add the song to a playlist to keep it.
-- **Add to playlist.** The `+` on any song opens your playlists (or makes a
-  new one). A song Jellyfin has is added at once. A YouTube song is queued:
-  crate checks your library by name, otherwise downloads it, checks the
-  audio fingerprint against your library, and adds whichever copy you own.
-  A chip shows queued, checking library, downloading, then added.
-- **Playlists made here** have no YouTube playlist behind them, so they are
-  never synced. Songs added by hand to a synced playlist survive its next
-  sync.
+- **Playing.** Everything plays through a plain audio element, so it keeps
+  going with the screen off and has lock-screen controls. Library songs and
+  crate downloads stream through crate (the Jellyfin key never reaches the
+  browser). A YouTube song is fetched by crate first (a few seconds, shown as
+  "fetching") into a small play cache, then played the same way.
+- **Player.** Big art, seek bar, previous/next, shuffle, repeat, volume
+  (desktop), a queue you can reorder and trim, "play next" and "add to
+  queue" on any song, and Play / Shuffle / Queue all on any album or
+  playlist.
+- **Add to playlist.** The `+` on any song opens its options. A song Jellyfin
+  has is added at once. A YouTube song is queued: crate checks your library
+  by name, otherwise downloads it, checks the audio fingerprint against your
+  library, and adds whichever copy you own. A status chip shows each step.
+- **Playlists tab.** Import a YouTube playlist link, switch auto-sync on or
+  off, check now, remove. Playlists made here have no YouTube playlist behind
+  them, so they are never synced; songs added by hand to a synced playlist
+  survive its next sync.
+- **Activity tab.** Playlist imports and song adds with live progress, plus
+  the play queue.
 
 Login is the reverse proxy's job (for example Authentik forward-auth in
 front of crate), as for the rest of crate.
@@ -413,7 +420,8 @@ plain JSON API: everything the UI does, you can script.
 
 | Method | Path | Description |
 |---|---|---|
-| `GET` | `/` | Renders the web UI (server-side templated with current playlist state). |
+| `GET` | `/` | The listen page (see above). |
+| `GET` | `/classic` | The original single-purpose page (server-side templated with current playlist state). |
 | `GET` | `/events` | Server-Sent Events stream of job/playlist updates. `EventSource`-compatible. |
 | `POST` | `/jobs` | Body `{"url": "..."}`. Kicks off a one-off pull in the background. Returns `{"id": "<job_id>"}`. |
 | `GET` | `/jobs/{job_id}` | Poll a job's status/progress (`pending` / `running` / `done` / `error`, `current`/`total`, `message`). |
@@ -427,7 +435,7 @@ plain JSON API: everything the UI does, you can script.
 | `GET` | `/fingerprint/status` | Progress of the library fingerprint index. |
 | `POST` | `/fingerprint/index` | Look for new library songs to fingerprint now. A no-op if a pass is already running. |
 | `POST` | `/jellyfin/scan` | Manually trigger a Jellyfin library scan. |
-| `GET` | `/listen` | The listen page (see above). Its JSON lives under `/listen/api`: `search?q=`, `album/{ref}`, `playlists` (GET, POST), `playlists/{slug}/tracks`, `playlists/{slug}/add` (body `{"item_id"}` or `{"video_id"}`; a video returns `202` and a job), `adds`, and the proxies `stream/{item_id}`, `art/{item_id}`, `file/{video_id}`, `cover/{video_id}`. |
+| `GET` | `/listen/api/...` | The listen page's own JSON, under `/listen/api`: `search?q=`, `album/{ref}`, `playlists` (GET, POST), `playlists/{slug}/tracks`, `playlists/{slug}/add` (body `{"item_id"}` or `{"video_id"}`; a video returns `202` and a job), `adds`, `fetch/{video_id}` (make a YouTube song playable), and the proxies `stream/{item_id}`, `cached/{video_id}`, `art/{item_id}`, `file/{video_id}`, `cover/{video_id}`. |
 | `GET` | `/health` | Liveness check (includes the running version). Also used by the Docker `HEALTHCHECK`. |
 
 ## Jellyfin integration

@@ -1,8 +1,8 @@
 {
   "name": "crate listen",
   "short_name": "crate",
-  "start_url": "/listen",
-  "scope": "/listen",
+  "start_url": "/",
+  "scope": "/",
   "display": "standalone",
   "background_color": "#0d0c0c",
   "theme_color": "#0d0c0c",

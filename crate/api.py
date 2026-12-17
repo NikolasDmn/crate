@@ -75,7 +75,7 @@ class ReconcileApply(BaseModel):
     video_ids: list[str]
 
 
-@app.get("/", response_class=HTMLResponse)
+@app.get("/classic", response_class=HTMLResponse)
 def index(request: Request):
     with db.get_conn() as conn:
         playlists = db.list_playlists(conn)

@@ -8,12 +8,11 @@ import re
 from pathlib import Path
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
-from fastapi.responses import FileResponse, HTMLResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response, StreamingResponse
 from mutagen.id3 import ID3
 from pydantic import BaseModel
-from starlette.background import BackgroundTask
 
-from . import __version__, db, jellyfin, listen, ytmusic
+from . import __version__, db, downloader, jellyfin, listen, ytmusic
 from .config import settings
 
 router = APIRouter()
@@ -32,11 +31,17 @@ class AddBody(BaseModel):
     video_id: str | None = None
 
 
-@router.get("/listen", response_class=HTMLResponse)
+@router.get("/", response_class=HTMLResponse)
 def page(request: Request):
     from .api import templates
 
     return templates.TemplateResponse(request, "listen.html", {"version": __version__})
+
+
+@router.get("/listen")
+def old_address():
+    # The page used to live here; bookmarks and the installed app still point at it.
+    return RedirectResponse("/", status_code=308)
 
 
 @router.get("/listen-sw.js")
@@ -145,6 +150,15 @@ async def _proxy(request: Request, path: str, params: dict, *, cache: str | None
         await resp.aclose()
         await client.aclose()
 
+    async def body():
+        # Closing in finally: a listener who skips on mid-song drops the
+        # connection, and the upstream one must not be left open.
+        try:
+            async for chunk in resp.aiter_raw():
+                yield chunk
+        finally:
+            await close()
+
     if resp.status_code >= 400:
         await close()
         raise HTTPException(404 if resp.status_code == 404 else 502, "not available")
@@ -156,11 +170,10 @@ async def _proxy(request: Request, path: str, params: dict, *, cache: str | None
     if cache:
         headers["cache-control"] = cache
     return StreamingResponse(
-        resp.aiter_raw(),
+        body(),
         status_code=resp.status_code,
         media_type=resp.headers.get("content-type"),
         headers=headers,
-        background=BackgroundTask(close),
     )
 
 
@@ -192,6 +205,30 @@ def _pool_path(video_id: str) -> Path:
     if path is None or not path.exists():
         raise HTTPException(404, "not in the pool")
     return path
+
+
+_AUDIO_TYPES = {".wav": "audio/wav", ".m4a": "audio/mp4", ".mp4": "audio/mp4", ".webm": "audio/webm",
+                ".opus": "audio/ogg", ".ogg": "audio/ogg", ".mp3": "audio/mpeg"}
+
+
+@router.post("/listen/api/fetch/{video_id}")
+def fetch(video_id: str):
+    """Make a YouTube song playable and say where to play it from. Can take
+    several seconds the first time."""
+    try:
+        return {"src": listen.ensure_playable(video_id)}
+    except listen.AddError as exc:
+        raise HTTPException(502, str(exc))
+
+
+@router.get("/listen/api/cached/{video_id}")
+def cached(video_id: str):
+    if not listen.VIDEO_ID_RE.match(video_id):
+        raise HTTPException(400, "bad video id")
+    path = downloader.cached_audio(video_id)
+    if path is None:
+        raise HTTPException(404, "not fetched yet")
+    return FileResponse(path, media_type=_AUDIO_TYPES.get(path.suffix, "application/octet-stream"))
 
 
 @router.get("/listen/api/file/{video_id}")

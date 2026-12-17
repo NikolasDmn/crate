@@ -8,6 +8,18 @@ All notable changes to this project are documented here. Format follows
 
 ### Added
 
+- **One page for everything, at `/`.** The listen page now holds search,
+  playing, adding to playlists, YouTube playlist import, sync controls and
+  download progress, in the classic page's look. The old page is at
+  `/classic`, and `/listen` redirects to `/`.
+- **Background playback.** YouTube songs no longer use YouTube's embedded
+  player. Crate fetches the audio into a small play cache and plays it
+  through a normal audio element, so music continues with the screen locked
+  and shows lock-screen controls.
+- **A fuller player:** shuffle, repeat, a queue you can reorder and trim,
+  play next / add to queue, volume on desktop, and Play / Shuffle on albums
+  and playlists. The phone's back gesture closes the open sheet instead of
+  leaving the app.
 - **A listen page at `/listen`.** Search your Jellyfin library and YouTube
   Music in one box, play songs, and add them to playlists from your phone.
   Songs you own show once and come first. A YouTube song you add is matched
