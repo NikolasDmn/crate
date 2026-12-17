@@ -124,6 +124,24 @@ def test_get_track_returns_a_plain_track(nd):
     assert (t.item_id, t.path, t.art_id, t.duration_ms) == ("s1", "/music/A/Song.flac", "mf-s1", 180000)
 
 
+def test_get_track_with_a_made_up_path_is_unknown_not_gone(nd):
+    # None would read as "deleted" to the link check, and a made-up path
+    # written into an m3u resolves to nothing.
+    nd(lambda r: ok(song=song(path="A/Album/01 - Song.flac")))
+    with pytest.raises(media.LookupFailed, match="Report Real Path"):
+        media.get_track("s1")
+
+
+def test_requests_send_a_fixed_user_agent(nd):
+    # Navidrome finds the player (and its Report Real Path setting) by user
+    # agent, so it must not change when httpx is upgraded.
+    seen = nd(lambda r: ok(searchResult3={}))
+    media.search_external("Song")
+    assert seen[0].headers["user-agent"] == "crate"
+    _, headers, _ = navidrome.stream_request("s1")
+    assert headers["User-Agent"] == "crate"
+
+
 def test_search_listen_and_album_detail(nd):
     def handler(r):
         if r.url.path.endswith("getAlbum.view"):
