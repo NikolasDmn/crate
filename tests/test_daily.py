@@ -139,3 +139,82 @@ def test_plan_needs_a_user(monkeypatch):
     monkeypatch.setattr(settings, "listenbrainz_user", "")
     with pytest.raises(daily.DailyFailed):
         daily.plan()
+
+
+def _mock_lb(monkeypatch, handler):
+    real = httpx.Client
+    monkeypatch.setattr(
+        httpx, "Client",
+        lambda *a, **kw: real(*a, **{**kw, "transport": httpx.MockTransport(handler)}),
+    )
+
+
+def test_heard_songs_falls_back_when_quarter_is_empty(monkeypatch):
+    asked = []
+
+    def handler(request):
+        rng = request.url.params["range"]
+        asked.append(rng)
+        if rng == "this_year":
+            return httpx.Response(200, json={"payload": {"recordings": [
+                {"artist_name": "A", "track_name": "T", "listen_count": 3}]}})
+        return httpx.Response(204)
+
+    _mock_lb(monkeypatch, handler)
+    assert [s.title for s in daily.heard_songs("u")] == ["T"]
+    assert asked == ["quarter", "this_year"]
+
+
+def test_weekly_playlists_give_recording_mbids(monkeypatch):
+    def handler(request):
+        path = request.url.path
+        if path.endswith("/playlists/createdfor"):
+            return httpx.Response(200, json={"playlists": [
+                {"playlist": {"identifier": "https://listenbrainz.org/playlist/p1"}}]})
+        if path.endswith("/playlist/p1"):
+            return httpx.Response(200, json={"playlist": {"track": [
+                {"identifier": ["https://musicbrainz.org/recording/m1"]},
+                {"identifier": "https://musicbrainz.org/recording/m2"},
+                {"identifier": []},
+            ]}})
+        raise AssertionError(path)
+
+    _mock_lb(monkeypatch, handler)
+    got = daily.weekly_playlists("u")
+    assert [m for m, _ in got] == ["m1", "m2"]
+    assert got[0][1] > got[1][1]
+
+
+def test_radio_candidates_carry_video_ids(monkeypatch):
+    monkeypatch.setattr(daily.ytmusic, "find_video", lambda t, a: "seed")
+    monkeypatch.setattr(daily.ytmusic, "related", lambda v, n: [
+        {"artist": "New", "title": "Song", "video_id": "vid1", "duration_ms": 1000}])
+    out = daily.radio_candidates([song("A", "T", "Rap", 5), song("B", "U", "Rock", 5)], ["Rap"], seeds=2)
+    assert [(s.video_id, s.family) for s in out] == [("vid1", "Rap")]
+
+
+def test_dropped_new_songs_are_replaced_from_the_reserve(monkeypatch):
+    heard, library, recs = _world()
+    (mix,) = daily.build_mixes(heard=heard, library=library, recs=recs, recent=set(), day=date(2026, 12, 18))
+    assert len(mix.reserve) > 0
+    bad = {p.song.title for p in mix.picks if p.kind == "new"}
+    monkeypatch.setattr(settings, "listenbrainz_user", "u")
+    monkeypatch.setattr(daily, "heard_songs", lambda u: heard)
+    monkeypatch.setattr(daily, "lookup", lambda m: {})
+    monkeypatch.setattr(daily, "recommendations", lambda u: [])
+    monkeypatch.setattr(daily, "weekly_playlists", lambda u: [])
+    monkeypatch.setattr(daily, "radio_candidates", lambda h, f: recs)
+    monkeypatch.setattr(daily, "library_songs", lambda: library)
+    monkeypatch.setattr(daily, "recent_keys", lambda u: set())
+    monkeypatch.setattr(daily, "resolve_video", lambda s: None if s.title in bad else f"v-{s.title}")
+    (planned,) = daily.plan(day=date(2026, 12, 18))
+    new = [p for p in planned.picks if p.kind == "new"]
+    assert new and all(p.song.title not in bad for p in new)
+    assert len(planned.picks) >= 45
+
+
+def test_short_mix_is_topped_up_with_library_songs():
+    heard = [song(f"r{i % 40}", f"h{i}", "Rap", 50 - i % 40) for i in range(40)]
+    library = [song(f"r{i % 40}", f"d{i}") for i in range(120)] + [song(h.artist, h.title) for h in heard]
+    (mix,) = daily.build_mixes(heard=heard, library=library, recs=[], recent=set(), day=date(2026, 12, 18))
+    assert len(mix.picks) == 50

@@ -63,6 +63,8 @@ class Song:
     # Set for a song from the library.
     item_id: str | None = None
     server_path: str | None = None
+    # Set when the song came from YouTube Music already, so no search is needed.
+    video_id: str | None = None
 
 
 @dataclass
@@ -79,6 +81,8 @@ class Mix:
     title: str
     family: str
     picks: list[Pick]
+    # Spare new songs, tried in order when a pick has no good YouTube match.
+    reserve: list[Song] = field(default_factory=list)
 
 
 # --- small helpers -------------------------------------------------------------
@@ -147,6 +151,67 @@ def top_recordings(user: str, period: str, limit: int = 300) -> list[Song]:
         if len(rows) < MAX_PAGE:
             break
     return songs[:limit]
+
+
+def heard_songs(user: str, limit: int = 300) -> list[Song]:
+    """Most played songs: the last quarter, or a longer range when
+    ListenBrainz has no quarter stats for this user (it answers 204)."""
+    for period in ("quarter", "this_year", "all_time"):
+        songs = top_recordings(user, period, limit)
+        if songs:
+            return songs
+    return []
+
+
+def weekly_playlists(user: str, limit: int = 3) -> list[tuple[str, float]]:
+    """(recording mbid, score) from the playlists ListenBrainz makes for the
+    user (Weekly Exploration, Weekly Jams), newest first. Earlier songs rank
+    higher."""
+    data = _get(f"/user/{user}/playlists/createdfor")
+    mbids: list[tuple[str, float]] = []
+    for entry in (data.get("playlists") or [])[:limit]:
+        ident = (entry.get("playlist") or {}).get("identifier") or ""
+        playlist_id = ident.rstrip("/").rsplit("/", 1)[-1]
+        if not playlist_id:
+            continue
+        tracks = (_get(f"/playlist/{playlist_id}").get("playlist") or {}).get("track") or []
+        for n, t in enumerate(tracks):
+            ids = t.get("identifier") or []
+            ids = [ids] if isinstance(ids, str) else ids
+            for i in ids:
+                if "/recording/" in i:
+                    mbids.append((i.rsplit("/", 1)[-1], 10.0 - n / 100))
+    return mbids
+
+
+def radio_candidates(heard: list[Song], families: list[str], seeds: int = 6) -> list[Song]:
+    """New songs from YouTube Music's radio, seeded from the most played
+    songs of each genre. They already have a video id. A seed that can't be
+    found or a radio that fails is skipped."""
+    out: list[Song] = []
+    for family in families:
+        top = sorted((s for s in heard if s.family == family), key=lambda s: -s.plays)[:seeds]
+        for seed in top:
+            try:
+                vid = ytmusic.find_video(seed.title, seed.artist)
+                if not vid:
+                    continue
+                for n, t in enumerate(ytmusic.related(vid, 25)):
+                    if not t.get("artist") or not t.get("title"):
+                        continue
+                    out.append(
+                        Song(
+                            artist=t["artist"],
+                            title=t["title"],
+                            duration_ms=t.get("duration_ms"),
+                            video_id=t["video_id"],
+                            family=family,
+                            score=1.0 - n / 100,
+                        )
+                    )
+            except ytmusic.SearchFailed as exc:
+                log.warning("radio seeded from %r failed: %s", seed.title, exc)
+    return out
 
 
 def recent_keys(user: str, days: int = 7) -> set[tuple[str, str]]:
@@ -316,17 +381,22 @@ def build_mixes(
             ),
             key=lambda s: -s.score,
         )
-        new = _take(new_pool[: want_new * 3], want_new, 2, used, rng)
+        new = _take(new_pool, want_new, 2, used, rng)
+        reserve = _take(new_pool, want_new * 5, 2, used, rng)
 
-        # Short on new songs or library songs: fill with more known ones.
+        # Short on any part: fill with more known songs, then more library
+        # songs, so a mix reaches its size.
         short = size - len(known) - len(lib) - len(new)
         if short > 0:
             known += _take(known_pool, short, 2, used, rng)
+        short = size - len(known) - len(lib) - len(new)
+        if short > 0:
+            lib += _take(lib_pool, short, 3, used, rng)
 
         picks = [Pick("known", s) for s in known[:1]]
         rest = [Pick("known", s) for s in known[1:]] + [Pick("library", s) for s in lib] + [Pick("new", s) for s in new]
         rng.shuffle(rest)
-        mixes.append(Mix(slug=f"daily-mix-{n}", title=f"Daily Mix {n} - {family}", family=family, picks=picks + rest))
+        mixes.append(Mix(slug=f"daily-mix-{n}", title=f"Daily Mix {n} - {family}", family=family, picks=picks + rest, reserve=reserve))
     return mixes
 
 
@@ -381,16 +451,25 @@ def plan(*, day: date | None = None, resolve: bool = True, size: int = 50) -> li
     if not user:
         raise DailyFailed("Set LISTENBRAINZ_USER to use daily mixes")
 
-    heard = top_recordings(user, "quarter")
+    heard = heard_songs(user)
     tagged = lookup([s.mbid for s in heard if s.mbid])
     for s in heard:
         if s.mbid in tagged:
             s.tags, s.family = tagged[s.mbid].tags, tagged[s.mbid].family
     rec_rows = recommendations(user)
-    recs = list(lookup([m for m, _ in rec_rows]).values())
-    scores = dict(rec_rows)
+    try:
+        rec_rows += weekly_playlists(user)
+    except DailyFailed as exc:
+        log.warning("weekly playlists unavailable: %s", exc)
+    scores: dict[str, float] = {}
+    for mbid, score in rec_rows:
+        scores[mbid] = max(score, scores.get(mbid, 0.0))
+    recs = list(lookup(list(scores)).values())
     for s in recs:
         s.score = scores.get(s.mbid or "", 0.0)
+    # Recommendations alone leave the new-song slots short once the songs
+    # already heard or owned are filtered out, so top up from YouTube's radio.
+    recs += radio_candidates(heard, pick_buckets(heard, settings.daily_max_mixes))
 
     mixes = build_mixes(
         heard=heard,
@@ -404,15 +483,19 @@ def plan(*, day: date | None = None, resolve: bool = True, size: int = 50) -> li
     )
     if resolve:
         for mix in mixes:
+            spare = list(mix.reserve)
             kept: list[Pick] = []
             for pick in mix.picks:
                 if pick.kind == "new":
-                    try:
-                        pick.video_id = resolve_video(pick.song)
-                    except ytmusic.SearchFailed as exc:
-                        raise DailyFailed(f"YouTube Music search failed: {exc}") from exc
+                    while True:
+                        try:
+                            pick.video_id = pick.song.video_id or resolve_video(pick.song)
+                        except ytmusic.SearchFailed as exc:
+                            raise DailyFailed(f"YouTube Music search failed: {exc}") from exc
+                        if pick.video_id or not spare:
+                            break
+                        pick = Pick("new", spare.pop(0))
                     if not pick.video_id:
-                        pick.note = "no good YouTube match, dropped"
                         continue
                 kept.append(pick)
             mix.picks = kept

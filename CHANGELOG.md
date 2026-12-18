@@ -8,6 +8,12 @@ All notable changes to this project are documented here. Format follows
 
 ### Fixed
 
+- Daily mixes: when ListenBrainz has no quarter stats the mix uses this
+  year's, then all-time listening. New-song slots are filled from
+  ListenBrainz's weekly playlists and YouTube Music's radio as well as its
+  recommendations, and a mix that is still short is topped up with library
+  songs.
+
 - `PRUNE_REMOVED` keeps a song that is on any playlist the music server has
   that crate doesn't manage, and deletes nothing if the server's playlists
   can't be read.
