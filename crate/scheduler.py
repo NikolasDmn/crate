@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 
 from apscheduler.schedulers.background import BackgroundScheduler
 
-from . import db, fingerprint, jobs, lidarr, maloja, media, upgrade_requests, upgrades
+from . import daily, db, fingerprint, jobs, lidarr, maloja, media, upgrade_requests, upgrades
 from .config import settings
 
 log = logging.getLogger(__name__)
@@ -61,6 +61,13 @@ def _local_timezone():
         return get_localzone()
     except Exception:  # noqa: BLE001 -- fall back to UTC
         return timezone.utc
+
+
+def _run_daily() -> None:
+    try:
+        daily.run()
+    except Exception:  # noqa: BLE001 -- a failed refresh must never take the scheduler down
+        log.exception("daily mixes failed")
 
 
 def _fingerprinting_possible() -> bool:
@@ -121,6 +128,19 @@ def start() -> BackgroundScheduler:
             _follow_requests, "interval", minutes=15, id="flac_requests",
             max_instances=1, coalesce=True,
         )
+
+    if settings.daily_enabled and settings.listenbrainz_user:
+        from apscheduler.triggers.cron import CronTrigger
+
+        hour, _, minute = settings.daily_time.partition(":")
+        _scheduler.add_job(
+            _run_daily,
+            CronTrigger(hour=int(hour), minute=int(minute or 0), timezone=settings.daily_timezone),
+            id="daily_mixes",
+            max_instances=1,
+            coalesce=True,
+        )
+        log.info("daily mixes at %s %s", settings.daily_time, settings.daily_timezone)
     _scheduler.start()
     log.info(
         "scheduler started: polling every %.1f min for playlists due (default interval %.1fh)",

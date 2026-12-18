@@ -129,6 +129,11 @@ class Settings(BaseSettings):
     daily_max_mixes: int = 3
     # New songs downloaded per day, shared by all mixes.
     daily_new_per_day: int = 15
+    # Build the mixes every day at this local time. Only when
+    # LISTENBRAINZ_USER is set.
+    daily_enabled: bool = True
+    daily_time: str = "05:00"
+    daily_timezone: str = "Europe/Amsterdam"
 
     log_level: str = "INFO"
 
