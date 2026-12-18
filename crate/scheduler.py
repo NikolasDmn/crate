@@ -1,11 +1,11 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from apscheduler.schedulers.background import BackgroundScheduler
 
-from . import db, fingerprint, jobs, media
+from . import db, fingerprint, jobs, maloja, media, upgrades
 from .config import settings
 
 log = logging.getLogger(__name__)
@@ -38,6 +38,22 @@ def _index_library() -> None:
         fingerprint.index_library()
     except Exception:  # noqa: BLE001 -- indexing must never take the scheduler down
         log.exception("fingerprint index run failed")
+
+
+def _upgrade_picks() -> None:
+    try:
+        upgrades.run_daily()
+    except Exception:  # noqa: BLE001 -- a bad refresh must never take the scheduler down
+        log.exception("upgrade picks run failed")
+
+
+def _local_timezone():
+    try:
+        from tzlocal import get_localzone
+
+        return get_localzone()
+    except Exception:  # noqa: BLE001 -- fall back to UTC
+        return timezone.utc
 
 
 def _fingerprinting_possible() -> bool:
@@ -73,6 +89,25 @@ def start() -> BackgroundScheduler:
             max_instances=1,
             coalesce=True,
             next_run_time=datetime.now(timezone.utc),
+        )
+    if maloja.configured():
+        # Daily at the configured local hour, plus once on start so the page
+        # isn't empty until tomorrow.
+        _scheduler.add_job(
+            _upgrade_picks,
+            "cron",
+            hour=settings.upgrades_hour,
+            minute=0,
+            timezone=_local_timezone(),
+            id="upgrade_picks",
+            max_instances=1,
+            coalesce=True,
+        )
+        _scheduler.add_job(
+            _upgrade_picks,
+            "date",
+            run_date=datetime.now(timezone.utc) + timedelta(seconds=30),
+            id="upgrade_picks_start",
         )
     _scheduler.start()
     log.info(

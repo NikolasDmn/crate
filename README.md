@@ -289,6 +289,11 @@ silently skipped if unconfigured.
 | `PRUNE_REMOVED` | `false` | If `true`, a pool file that no playlist references any more is deleted on the next sync. Turns on crate's own bookkeeping, not on any match. |
 | `YTDLP_AUTO_UPDATE` | `true` | Whether the container upgrades yt-dlp on start and periodically thereafter. See [Keeping yt-dlp current](#keeping-yt-dlp-current). Docker only — read by the entrypoint, not by `config.py`. |
 | `YTDLP_UPDATE_INTERVAL_HOURS` | `24` | How often the running container re-checks for a newer yt-dlp. Ignored when `YTDLP_AUTO_UPDATE` is off. |
+| `MALOJA_URL`, `MALOJA_API_KEY` | `""` | Your Maloja server, for [FLAC upgrade picks](#flac-upgrade-picks). Unset turns the feature off. |
+| `UPGRADES_THRESHOLD` | `10` | All-time plays before a song is offered as an upgrade. |
+| `UPGRADES_QUEUE_SIZE` | `5` | How many songs "Today's upgrade picks" shows. |
+| `UPGRADES_HOUR` | `6` | Local hour of the daily refresh. |
+| `UPGRADES_DIGEST`, `DISCORD_WEBHOOK_URL`, `PUBLIC_URL` | `true`, `""`, `""` | One Discord message a day when new songs reach the threshold. `PUBLIC_URL` adds a link to crate. |
 | `LOG_LEVEL` | `INFO` | Standard Python logging level. |
 
 ## Keeping yt-dlp current
@@ -447,6 +452,28 @@ home screen) and looks like the classic page, which is still at `/classic`.
 Login is the reverse proxy's job (for example Authentik forward-auth in
 front of crate), as for the rest of crate.
 
+### FLAC upgrade picks
+
+If you scrobble to [Maloja](https://github.com/krateng/maloja), crate can show
+which songs you play most that it only has as an MP3 (the YouTube downloads).
+Set `MALOJA_URL` (and `MALOJA_API_KEY` if it needs one). Crate reads play
+counts through Maloja's HTTP API, never its database file.
+
+- Once a day (and shortly after start) crate matches Maloja's plays to its own
+  songs by title, artist and, when Maloja has one, duration. A song with
+  `UPGRADES_THRESHOLD` plays or more is a candidate. Songs your library
+  already has, in any format, are left out.
+- Score is plays in the last 90 days, doubled, plus all-time plays. The
+  Playlists tab shows the top five as "Today's upgrade picks", with the plays,
+  when you last played it and its current quality. Every other candidate is in
+  a list below.
+- **Not now** hides a song until its plays grow by half. **Never** hides it
+  for good; it stays under "Hidden" and can be brought back.
+- With `DISCORD_WEBHOOK_URL` set, crate sends at most one message a day with the
+  top three, and only when something new reached the threshold.
+
+This only reads and records your choices. It never changes a file.
+
 ## HTTP API reference
 
 The same FastAPI app (`crate/api.py`) that serves the web UI also exposes a
@@ -469,7 +496,7 @@ plain JSON API: everything the UI does, you can script.
 | `GET` | `/fingerprint/status` | Progress of the library fingerprint index. |
 | `POST` | `/fingerprint/index` | Look for new library songs to fingerprint now. A no-op if a pass is already running. |
 | `POST` | `/jellyfin/scan` | Manually trigger a Jellyfin library scan. |
-| `GET` | `/listen/api/...` | The listen page's own JSON, under `/listen/api`: `search?q=`, `album/{ref}`, `playlists` (GET, POST), `playlists/{slug}/tracks`, `playlists/{slug}/recommendations?refresh=`, `playlists/{slug}/add` (body `{"item_id"}` or `{"video_id"}`; a video returns `202` and a job), `adds`, `fetch/{video_id}` (make a YouTube song playable), and the proxies `stream/{item_id}`, `cached/{video_id}`, `art/{item_id}`, `file/{video_id}`, `cover/{video_id}`. |
+| `GET` | `/listen/api/...` | The listen page's own JSON, under `/listen/api`: `search?q=`, `album/{ref}`, `playlists` (GET, POST), `playlists/{slug}/tracks`, `playlists/{slug}/recommendations?refresh=`, `upgrades` (GET; POST `upgrades/refresh`, `upgrades/{video_id}/snooze`, `/ignore`, `/restore`), `playlists/{slug}/add` (body `{"item_id"}` or `{"video_id"}`; a video returns `202` and a job), `adds`, `fetch/{video_id}` (make a YouTube song playable), and the proxies `stream/{item_id}`, `cached/{video_id}`, `art/{item_id}`, `file/{video_id}`, `cover/{video_id}`. |
 | `GET` | `/health` | Liveness check (includes the running version). Also used by the Docker `HEALTHCHECK`. |
 
 ## Jellyfin integration

@@ -92,6 +92,22 @@ class Settings(BaseSettings):
     # How often to look for new library items to fingerprint.
     fingerprint_index_interval_hours: float = 24.0
 
+    # FLAC upgrade picks (see crate/upgrades.py). Off until MALOJA_URL is set.
+    # Plays come from Maloja's HTTP API, never its database file.
+    maloja_url: str = ""
+    maloja_api_key: str = ""
+    # All-time plays a pool song needs before it is offered as an upgrade.
+    upgrades_threshold: int = 10
+    # How many picks "Today's upgrade picks" shows.
+    upgrades_queue_size: int = 5
+    # Local hour the picks refresh each day.
+    upgrades_hour: int = 6
+    # One Discord message a day when new songs cross the threshold. Needs
+    # DISCORD_WEBHOOK_URL; PUBLIC_URL (where you open crate) adds a link.
+    upgrades_digest: bool = True
+    discord_webhook_url: str = ""
+    public_url: str = ""
+
     @property
     def external_library_id_list(self) -> list[str]:
         return [s.strip() for s in self.external_library_ids.split(",") if s.strip()]

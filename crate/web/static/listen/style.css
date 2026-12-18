@@ -271,3 +271,12 @@ body.fetching .mini-progress i { width: 100% !important; animation: pulse 1s eas
   .grid { grid-template-columns: repeat(5, 1fr); }
   .detail > * { max-width: 900px; }
 }
+
+/* FLAC upgrade picks */
+.upgrades { margin: 0 0 1.4rem; }
+.upgrades h2 { font-size: .8rem; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); margin: 1rem 0 .2rem; }
+.upgrades details { margin-top: .6rem; }
+.upgrades summary { color: var(--muted); font-size: .76rem; letter-spacing: .04em; text-transform: uppercase; padding: .6rem 0; min-height: 44px; cursor: pointer; }
+.upgrade { flex-wrap: wrap; }
+.upgrade-actions { display: flex; flex-basis: 100%; justify-content: flex-end; }
+.upgrade .row-text span { white-space: normal; }

@@ -17,6 +17,11 @@ All notable changes to this project are documented here. Format follows
 
 ### Added
 
+- **FLAC upgrade picks.** With `MALOJA_URL` set, the Playlists tab shows
+  "Today's upgrade picks": the songs you play most that crate only has as an
+  MP3, ranked by recent and all-time plays from Maloja. Mark each Not now or
+  Never, and get one Discord message a day when new songs qualify. Read-only
+  for now: it records your choices and never touches a file.
 - **Navidrome support.** Set `MEDIA_SERVER=navidrome` to use Navidrome instead
   of Jellyfin for search, playing, scans, playlists and library matching.
   Jellyfin stays the default. Playlist m3u files now also carry a
