@@ -141,6 +141,31 @@ CREATE TABLE IF NOT EXISTS pool_fingerprints (
     fingerprint BLOB NOT NULL
 );
 
+-- FLAC upgrade picks: songs you play a lot that exist only as crate's MP3
+-- copy. One row per pool song that ever crossed the play threshold; the
+-- status is what you decided about it (see crate/upgrades.py).
+CREATE TABLE IF NOT EXISTS wants (
+    video_id             TEXT PRIMARY KEY,
+    plays_at_last_prompt INTEGER NOT NULL DEFAULT 0,
+    status               TEXT NOT NULL DEFAULT 'candidate',
+    snooze_until_plays   INTEGER,
+    requested_at         TEXT,
+    lidarr_artist_id     INTEGER,
+    lidarr_album_id      INTEGER,
+    mbid_recording       TEXT,
+    note                 TEXT,
+    updated_at           TEXT NOT NULL
+);
+
+-- Play counts from the scrobble server, rebuilt on every refresh. A cache:
+-- losing it only means waiting for the next refresh.
+CREATE TABLE IF NOT EXISTS play_counts (
+    video_id    TEXT PRIMARY KEY,
+    plays_all   INTEGER NOT NULL,
+    plays_90d   INTEGER NOT NULL,
+    last_played INTEGER
+);
+
 -- Small persistent key/value store for crate's own bookkeeping (schema
 -- version, migration state).
 CREATE TABLE IF NOT EXISTS meta (
@@ -793,5 +818,58 @@ def recent_add_jobs(conn: sqlite3.Connection, limit: int = 30) -> list[dict]:
     rows = conn.execute(
         "SELECT * FROM jobs WHERE url LIKE ? ORDER BY created_at DESC LIMIT ?",
         (f"{ADD_JOB_PREFIX}%", limit),
+    ).fetchall()
+    return [dict(r) for r in rows]
+
+
+# --- FLAC upgrade picks -----------------------------------------------------
+
+
+def replace_play_counts(conn: sqlite3.Connection, rows: list[dict]) -> None:
+    conn.execute("DELETE FROM play_counts")
+    conn.executemany(
+        "INSERT INTO play_counts (video_id, plays_all, plays_90d, last_played) "
+        "VALUES (:video_id, :plays_all, :plays_90d, :last_played)",
+        rows,
+    )
+
+
+def get_want(conn: sqlite3.Connection, video_id: str) -> Optional[dict]:
+    row = conn.execute("SELECT * FROM wants WHERE video_id = ?", (video_id,)).fetchone()
+    return dict(row) if row else None
+
+
+def insert_want(conn: sqlite3.Connection, video_id: str, plays: int) -> None:
+    conn.execute(
+        "INSERT INTO wants (video_id, plays_at_last_prompt, status, updated_at) "
+        "VALUES (?, ?, 'candidate', ?)",
+        (video_id, plays, _now()),
+    )
+
+
+def update_want(conn: sqlite3.Connection, video_id: str, **fields) -> None:
+    allowed = {
+        "plays_at_last_prompt", "status", "snooze_until_plays", "requested_at",
+        "lidarr_artist_id", "lidarr_album_id", "mbid_recording", "note",
+    }
+    bad = set(fields) - allowed
+    if bad:
+        raise ValueError(f"unknown wants columns: {sorted(bad)}")
+    fields["updated_at"] = _now()
+    cols = ", ".join(f"{k} = ?" for k in fields)
+    conn.execute(f"UPDATE wants SET {cols} WHERE video_id = ?", (*fields.values(), video_id))
+
+
+def wants_with_plays(conn: sqlite3.Connection) -> list[dict]:
+    """Every want that still has a pool file and no library link, with its
+    play counts. A reclaimed song (video_links) is already covered by a
+    library file, so it can't be an upgrade candidate any more."""
+    rows = conn.execute(
+        "SELECT w.*, p.path, p.title, p.artist, p.duration_ms, "
+        "       c.plays_all, c.plays_90d, c.last_played "
+        "FROM wants w "
+        "JOIN pool_tracks p ON p.video_id = w.video_id "
+        "JOIN play_counts c ON c.video_id = w.video_id "
+        "WHERE w.video_id NOT IN (SELECT video_id FROM video_links)"
     ).fetchall()
     return [dict(r) for r in rows]

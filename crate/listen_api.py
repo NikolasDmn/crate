@@ -20,7 +20,7 @@ from fastapi.responses import (
 from mutagen.id3 import ID3
 from pydantic import BaseModel
 
-from . import __version__, db, downloader, listen, media, ytmusic
+from . import __version__, db, downloader, listen, maloja, media, upgrades, ytmusic
 
 log = logging.getLogger(__name__)
 router = APIRouter()
@@ -170,6 +170,46 @@ def add(slug: str, body: AddBody, background_tasks: BackgroundTasks):
         media_type="application/json",
         status_code=202,
     )
+
+
+@router.get("/listen/api/upgrades")
+def upgrade_picks():
+    """Songs you play a lot that are only MP3 here (the daily picks card)."""
+    return upgrades.overview()
+
+
+@router.post("/listen/api/upgrades/refresh")
+def upgrade_refresh():
+    try:
+        upgrades.refresh()
+    except maloja.MalojaError as exc:
+        raise HTTPException(502, str(exc))
+    return upgrades.overview()
+
+
+def _decide(action, video_id: str):
+    if not listen.VIDEO_ID_RE.match(video_id):
+        raise HTTPException(400, "bad video id")
+    try:
+        action(video_id)
+    except upgrades.UnknownSong:
+        raise HTTPException(404, "not an upgrade candidate")
+    return upgrades.overview()
+
+
+@router.post("/listen/api/upgrades/{video_id}/snooze")
+def upgrade_snooze(video_id: str):
+    return _decide(upgrades.snooze, video_id)
+
+
+@router.post("/listen/api/upgrades/{video_id}/ignore")
+def upgrade_ignore(video_id: str):
+    return _decide(upgrades.ignore, video_id)
+
+
+@router.post("/listen/api/upgrades/{video_id}/restore")
+def upgrade_restore(video_id: str):
+    return _decide(upgrades.restore, video_id)
 
 
 @router.get("/listen/api/adds")

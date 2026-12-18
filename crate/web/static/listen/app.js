@@ -316,6 +316,63 @@ async function renderPlaylists() {
   refreshActivity();
 }
 
+// --- FLAC upgrade picks (top of the playlists tab) ------------------------------------------------------
+
+const ago = (d) => (d == null ? "" : d === 0 ? "today" : d === 1 ? "yesterday" : `${d}d ago`);
+
+function upgradeRow(u, buttons) {
+  const facts = [`${u.plays_all} plays`, u.last_played_days != null ? `last ${ago(u.last_played_days)}` : "", u.quality]
+    .filter(Boolean).join(", ");
+  return h("li", { class: "row upgrade" },
+    h("span", { class: "row-main static" }, art(u.art),
+      h("span", { class: "row-text" }, h("b", {}, u.title), h("span", {}, u.artist || ""), h("span", {}, facts))),
+    h("span", { class: "upgrade-actions" }, buttons));
+}
+
+async function decideUpgrade(u, action) {
+  try {
+    renderUpgrades(await L(`/upgrades/${u.video_id}/${action}`, { method: "POST" }));
+  } catch (err) { toast(err.message); }
+}
+
+function renderUpgrades(data) {
+  const box = $("#upgrades");
+  if (!data || !data.enabled) { box.hidden = true; return; }
+  box.hidden = false;
+  const decide = (u) => [
+    h("button", { class: "ghost", onclick: () => decideUpgrade(u, "snooze") }, "Not now"),
+    h("button", { class: "ghost", onclick: () => decideUpgrade(u, "ignore") }, "Never"),
+  ];
+  const parts = [h("h2", {}, "Today's upgrade picks")];
+  if (data.picks.length) {
+    parts.push(h("p", { class: "hint" }, "You play these a lot, and crate only has them as MP3."));
+    parts.push(h("ul", { class: "rows" }, data.picks.map((u) => upgradeRow(u, decide(u)))));
+  } else {
+    parts.push(h("p", { class: "hint" }, data.refreshed_at
+      ? `Nothing to upgrade right now. A song shows up here after ${data.threshold} plays.`
+      : "Waiting for the first look at your play counts."));
+  }
+  if (data.candidates.length) {
+    parts.push(h("details", {}, h("summary", {}, `All candidates (${data.candidates.length})`),
+      h("ul", { class: "rows" }, data.candidates.map((u) => upgradeRow(u, decide(u))))));
+  }
+  const back = (u) => [h("button", { class: "ghost", onclick: () => decideUpgrade(u, "restore") }, "Bring back")];
+  if (data.snoozed.length) {
+    parts.push(h("details", {}, h("summary", {}, `Not now (${data.snoozed.length})`),
+      h("ul", { class: "rows" }, data.snoozed.map((u) => upgradeRow(u, back(u))))));
+  }
+  if (data.hidden.length) {
+    parts.push(h("details", {}, h("summary", {}, `Hidden (${data.hidden.length})`),
+      h("ul", { class: "rows" }, data.hidden.map((u) => upgradeRow(u, back(u))))));
+  }
+  box.replaceChildren(...parts);
+}
+
+async function loadUpgrades() {
+  try { renderUpgrades(await L("/upgrades")); }
+  catch { $("#upgrades").hidden = true; }
+}
+
 async function newPlaylistFromTab() {
   const name = prompt("Name for the new playlist");
   if (!name) return;
@@ -751,7 +808,7 @@ $("#player-close").addEventListener("click", closeTop);
 function show(view) {
   for (const v of document.querySelectorAll(".view")) v.hidden = v.id !== `view-${view}`;
   for (const b of document.querySelectorAll("#nav button")) b.classList.toggle("on", b.dataset.view === view);
-  if (view === "playlists") renderPlaylists();
+  if (view === "playlists") { renderPlaylists(); loadUpgrades(); }
   if (view === "activity") renderActivity();
   window.scrollTo(0, 0);
 }

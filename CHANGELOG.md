@@ -21,6 +21,12 @@ All notable changes to this project are documented here. Format follows
 
 ### Added
 
+- **FLAC upgrade picks.** With `MALOJA_URL` set, the Playlists tab shows
+  "Today's upgrade picks": the songs you play most that crate only has as an
+  MP3, ranked by recent and all-time plays from Maloja. Mark each Not now or
+  Never, and get one Discord message a day when new songs qualify. Read-only
+  for now: it records your choices and never touches a file.
+
 - **`crate daily preview`** shows the daily mixes crate would build from
   ListenBrainz (about half songs you know, a quarter library songs you
   hardly play, a quarter new songs), plus what a prune would delete. It
