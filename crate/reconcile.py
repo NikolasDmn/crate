@@ -5,11 +5,12 @@ deciding two recordings are the same. v0.2 did exactly that automatically,
 from a title+artist string match, and wiped a playlist. So the shape here is
 deliberately different:
 
-* **Never automatic on its own.** Nothing in `scheduler.py` or the sync path
-  may import this module. It runs from an explicit user action, with one
-  exception: after you press Get FLAC on an upgrade pick, `reconcile_one`
-  may finish that one song once its FLAC arrives (see upgrades.py), and only
-  when the audio fingerprint confirms it is the same recording.
+* **Automatic only for the safest case.** Nothing in `scheduler.py` or the
+  sync path may import this module. The one automatic use is
+  `reconcile_one` (via upgrade_requests.auto_swap and Get FLAC): it swaps a
+  pool song for a **lossless** library copy, and only when the audio
+  fingerprint confirms it is the same recording. Everything else is a
+  user action on the reconcile page.
 * **Preview and apply are separate**, and apply re-derives the plan and
   refuses to run if it no longer matches the token the user was shown.
 * **Stricter evidence than skip-download.** A tighter duration bound, plus

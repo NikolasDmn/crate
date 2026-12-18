@@ -119,6 +119,11 @@ class Settings(BaseSettings):
     upgrades_max_requests: int = 3
     upgrades_give_up_days: int = 7
 
+    # Swap a pool MP3 for a lossless library copy by itself, when the audio
+    # fingerprint confirms it is the same recording. Runs this often.
+    auto_swap_enabled: bool = True
+    auto_swap_interval_hours: float = 24.0
+
     @property
     def external_library_id_list(self) -> list[str]:
         return [s.strip() for s in self.external_library_ids.split(",") if s.strip()]

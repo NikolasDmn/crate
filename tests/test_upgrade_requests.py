@@ -420,3 +420,52 @@ def test_the_scheduler_follows_requests_only_with_lidarr(music_root, monkeypatch
         assert sched.get_job("flac_requests") is not None
     finally:
         scheduler.shutdown()
+
+
+# --- swapping without being asked -----------------------------------------------------------------------
+
+
+def test_auto_swap_swaps_what_reconcile_calls_clean_and_leaves_the_rest(want, pool_track, monkeypatch):
+    pool_track("other000001", "Other", "Artist", 200000)
+    pool_track("busy0000001", "Busy", "Artist", 200000)
+    monkeypatch.setattr(fingerprint, "index_status", lambda: {"state": "idle"})
+    with db.get_conn() as conn:
+        db.update_want(conn, VID, status="candidate")
+        db.insert_want(conn, "busy0000001", 30)
+        db.update_want(conn, "busy0000001", status="searching")
+    calls = []
+    outcomes = {VID: ("applied", ""), "other000001": ("held", "audio match isn't confirmed")}
+
+    def fake(vid):
+        calls.append(vid)
+        return outcomes[vid]
+
+    monkeypatch.setattr(reconcile, "reconcile_one", fake)
+    result = ur.auto_swap(delay_seconds=0)
+    assert result == {"swapped": 1, "held": 1}
+    assert sorted(calls) == sorted([VID, "other000001"])  # the request in flight is left to its own follow-up
+    assert state()["status"] == "done"
+
+
+def test_auto_swap_waits_for_the_library_index(want, monkeypatch):
+    monkeypatch.setattr(fingerprint, "index_status", lambda: {"state": "indexing"})
+    monkeypatch.setattr(reconcile, "reconcile_one", lambda vid: pytest.fail("must not run"))
+    assert "still running" in ur.auto_swap(delay_seconds=0)["skipped"]
+
+
+def test_auto_swap_is_scheduled_only_with_fingerprints_and_can_be_turned_off(music_root, monkeypatch):
+    from crate import scheduler
+
+    monkeypatch.setattr(scheduler, "_fingerprinting_possible", lambda: True)
+    monkeypatch.setattr(scheduler, "_scheduler", None)
+    sched = scheduler.start()
+    try:
+        assert sched.get_job("auto_swap") is not None
+    finally:
+        scheduler.shutdown()
+    monkeypatch.setattr(settings, "auto_swap_enabled", False)
+    sched = scheduler.start()
+    try:
+        assert sched.get_job("auto_swap") is None
+    finally:
+        scheduler.shutdown()

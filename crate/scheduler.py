@@ -54,6 +54,13 @@ def _follow_requests() -> None:
         log.exception("following FLAC requests failed")
 
 
+def _auto_swap() -> None:
+    try:
+        upgrade_requests.auto_swap()
+    except Exception:  # noqa: BLE001
+        log.exception("auto swap failed")
+
+
 def _local_timezone():
     try:
         from tzlocal import get_localzone
@@ -122,6 +129,17 @@ def start() -> BackgroundScheduler:
             "date",
             run_date=datetime.now(timezone.utc) + timedelta(seconds=30),
             id="upgrade_picks_start",
+        )
+    if settings.auto_swap_enabled and _fingerprinting_possible():
+        # Later than the index's own first run, so it has a head start.
+        _scheduler.add_job(
+            _auto_swap,
+            "interval",
+            hours=settings.auto_swap_interval_hours,
+            id="auto_swap",
+            max_instances=1,
+            coalesce=True,
+            next_run_time=datetime.now(timezone.utc) + timedelta(minutes=30),
         )
     if lidarr.configured():
         _scheduler.add_job(

@@ -296,6 +296,7 @@ silently skipped if unconfigured.
 | `MALOJA_URL`, `MALOJA_API_KEY` | `""` | Your Maloja server, for [FLAC upgrade picks](#flac-upgrade-picks). Unset turns the feature off. |
 | `UPGRADES_THRESHOLD` | `10` | All-time plays before a song is offered as an upgrade. |
 | `UPGRADES_QUEUE_SIZE` | `5` | How many songs "Today's upgrade picks" shows. |
+| `AUTO_SWAP_ENABLED`, `AUTO_SWAP_INTERVAL_HOURS` | `true`, `24` | Swap crate's MP3 for a lossless copy in your library by itself. See [Automatic swap to a better copy](#automatic-swap-to-a-better-copy). |
 | `LIDARR_URL`, `LIDARR_API_KEY` | `""` | Your Lidarr server. Setting both turns on **Get FLAC** on upgrade picks. |
 | `LIDARR_QUALITY_PROFILE`, `LIDARR_METADATA_PROFILE` | `Lossless`, `Standard` | Names of the Lidarr profiles used for the albums crate asks for. |
 | `LIDARR_ROOT_FOLDER` | `""` | Where Lidarr puts new artists. Blank uses Lidarr's first root folder. |
@@ -613,6 +614,17 @@ immediately before an irreversible step.
 There is deliberately no confirmation delay and no per-run cap: those
 bound an *unattended* delete, and this one isn't. You are looking at the
 diff when you press the button.
+
+### Automatic swap to a better copy
+
+Once a day crate looks at every song it downloaded. If your library now has a
+**lossless** copy (FLAC and the like) and the audio fingerprint confirms it is
+the same recording, crate swaps it in by itself: playlists point at your copy,
+Jellyfin must prove it serves it, and only then is crate's MP3 deleted. Same
+checks and rollback as `reconcile`. Anything less sure (a lossy copy, a name
+match without the audio agreeing) is left for you on the reconcile page.
+Needs the [fingerprint](#fingerprint-matching) setup. Turn it off with
+`AUTO_SWAP_ENABLED=false`.
 
 ### Fingerprint matching
 
