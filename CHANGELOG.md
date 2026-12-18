@@ -27,6 +27,12 @@ All notable changes to this project are documented here. Format follows
   Never, and get one Discord message a day when new songs qualify. Read-only
   for now: it records your choices and never touches a file.
 
+- **Daily mixes.** With `LISTENBRAINZ_USER` set, crate builds up to 3 genre
+  playlists (`daily-mix-1` ...) every day at 05:00 and also with
+  `crate daily run`. They are normal crate playlists, so the usual sync, m3u
+  and prune apply: a song that drops out of a mix and is on no other playlist
+  is deleted when `PRUNE_REMOVED` is on. Songs you add to a mix by hand stay.
+
 - **`crate daily preview`** shows the daily mixes crate would build from
   ListenBrainz (about half songs you know, a quarter library songs you
   hardly play, a quarter new songs), plus what a prune would delete. It

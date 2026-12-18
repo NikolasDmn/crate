@@ -197,25 +197,10 @@ def probe_playlist(url: str) -> PlaylistInfo:
     return PlaylistInfo(yt_id=yt_id, title=title, url=url)
 
 
-def download_new_tracks(url: str, on_progress: Optional[ProgressCallback] = None) -> BatchResult:
-    """Download every track from `url` that isn't already in the pool.
-
-    Downloads land in the flat pool, not a per-playlist folder, and are
-    gated by ONE global download archive. That is what makes a song shared
-    across N playlists get fetched exactly once -- it is a structural
-    property of the layout, not a duplicate check that can mis-fire.
-
-    Idempotent, so sync checks reuse this exact function. If given,
-    on_progress(current, total, title) fires once per track as its raw
-    download completes (ahead of audio-extraction/tagging).
-
-    Caller must hold pool_lock().
-    """
+def _download_opts(on_progress: Optional[ProgressCallback]) -> dict:
     pool_dir = settings.pool_dir
     pool_dir.mkdir(parents=True, exist_ok=True)
     archive_path = settings.archive_path
-    previously_archived = _read_archive_ids(archive_path)
-
     quality = settings.audio_quality.lower().rstrip("k")
 
     def _hook(d: dict) -> None:
@@ -226,7 +211,7 @@ def download_new_tracks(url: str, on_progress: Optional[ProgressCallback] = None
         current = info.get("playlist_index") or 1
         on_progress(current, total, info.get("title") or "")
 
-    opts = {
+    return {
         "quiet": True,
         "no_warnings": True,
         "ignoreerrors": True,
@@ -250,20 +235,8 @@ def download_new_tracks(url: str, on_progress: Optional[ProgressCallback] = None
         "postprocessor_args": {},
     }
 
-    with yt_dlp.YoutubeDL(opts) as ydl:
-        info = ydl.extract_info(url, download=True)
 
-    if info is None:
-        # A lone already-archived video (not a playlist) makes yt-dlp return
-        # None entirely rather than a dict with a skipped entry -- there's
-        # nothing to inspect, so fall back to a cheap flat probe just to
-        # count this correctly as skipped vs failed.
-        flat_ids = _flat_entry_ids(url)
-        skipped = sum(1 for vid in flat_ids if vid in previously_archived)
-        failed = len(flat_ids) - skipped
-        return BatchResult(tracks=[], skipped=skipped, failed=failed)
-
-    entries = info.get("entries") if "entries" in info else [info]
+def _batch_from_entries(entries: list, previously_archived: set[str]) -> BatchResult:
     tracks: list[DownloadedTrack] = []
     skipped = 0
     failed = 0
@@ -299,6 +272,58 @@ def download_new_tracks(url: str, on_progress: Optional[ProgressCallback] = None
             )
         )
     return BatchResult(tracks=tracks, skipped=skipped, failed=failed)
+
+
+def download_new_tracks(url: str, on_progress: Optional[ProgressCallback] = None) -> BatchResult:
+    """Download every track from `url` that isn't already in the pool.
+
+    Downloads land in the flat pool, not a per-playlist folder, and are
+    gated by ONE global download archive. That is what makes a song shared
+    across N playlists get fetched exactly once -- it is a structural
+    property of the layout, not a duplicate check that can mis-fire.
+
+    Idempotent, so sync checks reuse this exact function. If given,
+    on_progress(current, total, title) fires once per track as its raw
+    download completes (ahead of audio-extraction/tagging).
+
+    Caller must hold pool_lock().
+    """
+    previously_archived = _read_archive_ids(settings.archive_path)
+
+    with yt_dlp.YoutubeDL(_download_opts(on_progress)) as ydl:
+        info = ydl.extract_info(url, download=True)
+
+    if info is None:
+        # A lone already-archived video (not a playlist) makes yt-dlp return
+        # None entirely rather than a dict with a skipped entry -- there's
+        # nothing to inspect, so fall back to a cheap flat probe just to
+        # count this correctly as skipped vs failed.
+        flat_ids = _flat_entry_ids(url)
+        skipped = sum(1 for vid in flat_ids if vid in previously_archived)
+        failed = len(flat_ids) - skipped
+        return BatchResult(tracks=[], skipped=skipped, failed=failed)
+
+    entries = info.get("entries") if "entries" in info else [info]
+    return _batch_from_entries(entries or [], previously_archived)
+
+
+def download_videos(video_ids: list[str], on_progress: Optional[ProgressCallback] = None) -> BatchResult:
+    """Download these videos if they are not in the pool already. Same
+    archive, same files and same caller duties as download_new_tracks, for a
+    list of ids instead of one playlist url.
+
+    Caller must hold pool_lock().
+    """
+    previously_archived = _read_archive_ids(settings.archive_path)
+    entries: list = []
+    with yt_dlp.YoutubeDL(_download_opts(on_progress)) as ydl:
+        for vid in video_ids:
+            info = ydl.extract_info(f"https://music.youtube.com/watch?v={vid}", download=True)
+            if info is None:
+                # Already in the archive (yt-dlp returns nothing), or failed.
+                info = {"id": vid} if vid in previously_archived else None
+            entries.append(info)
+    return _batch_from_entries(entries, previously_archived)
 
 
 _CACHE_KEEP = 60
