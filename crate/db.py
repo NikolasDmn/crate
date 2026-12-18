@@ -154,7 +154,11 @@ CREATE TABLE IF NOT EXISTS wants (
     lidarr_album_id      INTEGER,
     mbid_recording       TEXT,
     note                 TEXT,
-    updated_at           TEXT NOT NULL
+    updated_at           TEXT NOT NULL,
+    -- What MusicBrainz said it is, so the page can show it and link to it.
+    mb_artist_id         TEXT,
+    mb_release_group_id  TEXT,
+    album_title          TEXT
 );
 
 -- Play counts from the scrobble server, rebuilt on every refresh. A cache:
@@ -201,6 +205,10 @@ def init_db() -> None:
         for col in ("current", "total"):
             if col not in existing_cols:
                 conn.execute(f"ALTER TABLE jobs ADD COLUMN {col} INTEGER")
+        want_cols = {row["name"] for row in conn.execute("PRAGMA table_info(wants)")}
+        for col in ("mb_artist_id", "mb_release_group_id", "album_title"):
+            if col not in want_cols:
+                conn.execute(f"ALTER TABLE wants ADD COLUMN {col} TEXT")
         item_cols = {row["name"] for row in conn.execute("PRAGMA table_info(playlist_items)")}
         if "manual" not in item_cols:
             conn.execute("ALTER TABLE playlist_items ADD COLUMN manual INTEGER NOT NULL DEFAULT 0")
@@ -851,6 +859,7 @@ def update_want(conn: sqlite3.Connection, video_id: str, **fields) -> None:
     allowed = {
         "plays_at_last_prompt", "status", "snooze_until_plays", "requested_at",
         "lidarr_artist_id", "lidarr_album_id", "mbid_recording", "note",
+        "mb_artist_id", "mb_release_group_id", "album_title",
     }
     bad = set(fields) - allowed
     if bad:
@@ -872,4 +881,10 @@ def wants_with_plays(conn: sqlite3.Connection) -> list[dict]:
         "JOIN play_counts c ON c.video_id = w.video_id "
         "WHERE w.video_id NOT IN (SELECT video_id FROM video_links)"
     ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def wants_in_status(conn: sqlite3.Connection, *statuses: str) -> list[dict]:
+    marks = ", ".join("?" for _ in statuses)
+    rows = conn.execute(f"SELECT * FROM wants WHERE status IN ({marks})", statuses).fetchall()
     return [dict(r) for r in rows]

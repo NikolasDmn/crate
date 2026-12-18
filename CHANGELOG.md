@@ -21,11 +21,15 @@ All notable changes to this project are documented here. Format follows
 
 ### Added
 
+- **Get FLAC on upgrade picks.** With `LIDARR_URL` and `LIDARR_API_KEY` set,
+  a pick can be sent to Lidarr: crate finds the album on MusicBrainz, asks
+  Lidarr for just that album as lossless, follows it, and swaps the song for
+  the FLAC when it arrives, but only when the audio fingerprint confirms it.
+  Anything else is held and shown on the page.
 - **FLAC upgrade picks.** With `MALOJA_URL` set, the Playlists tab shows
   "Today's upgrade picks": the songs you play most that crate only has as an
   MP3, ranked by recent and all-time plays from Maloja. Mark each Not now or
-  Never, and get one Discord message a day when new songs qualify. Read-only
-  for now: it records your choices and never touches a file.
+  Never, and get one Discord message a day when new songs qualify.
 
 - **Daily mixes.** With `LISTENBRAINZ_USER` set, crate builds up to 3 genre
   playlists (`daily-mix-1` ...) every day at 05:00 and also with

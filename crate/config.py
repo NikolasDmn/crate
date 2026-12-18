@@ -108,6 +108,17 @@ class Settings(BaseSettings):
     discord_webhook_url: str = ""
     public_url: str = ""
 
+    # Lidarr, for Get FLAC on an upgrade pick. Off until both are set.
+    lidarr_url: str = ""
+    lidarr_api_key: str = ""
+    lidarr_quality_profile: str = "Lossless"
+    lidarr_metadata_profile: str = "Standard"
+    # Blank uses Lidarr's first root folder.
+    lidarr_root_folder: str = ""
+    # Lidarr requests running at once, and how long one may find nothing.
+    upgrades_max_requests: int = 3
+    upgrades_give_up_days: int = 7
+
     @property
     def external_library_id_list(self) -> list[str]:
         return [s.strip() for s in self.external_library_ids.split(",") if s.strip()]

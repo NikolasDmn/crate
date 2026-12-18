@@ -296,6 +296,11 @@ silently skipped if unconfigured.
 | `MALOJA_URL`, `MALOJA_API_KEY` | `""` | Your Maloja server, for [FLAC upgrade picks](#flac-upgrade-picks). Unset turns the feature off. |
 | `UPGRADES_THRESHOLD` | `10` | All-time plays before a song is offered as an upgrade. |
 | `UPGRADES_QUEUE_SIZE` | `5` | How many songs "Today's upgrade picks" shows. |
+| `LIDARR_URL`, `LIDARR_API_KEY` | `""` | Your Lidarr server. Setting both turns on **Get FLAC** on upgrade picks. |
+| `LIDARR_QUALITY_PROFILE`, `LIDARR_METADATA_PROFILE` | `Lossless`, `Standard` | Names of the Lidarr profiles used for the albums crate asks for. |
+| `LIDARR_ROOT_FOLDER` | `""` | Where Lidarr puts new artists. Blank uses Lidarr's first root folder. |
+| `UPGRADES_MAX_REQUESTS` | `3` | Get FLAC requests running at once. |
+| `UPGRADES_GIVE_UP_DAYS` | `7` | Days Lidarr may find nothing before the song is marked "needs you". |
 | `UPGRADES_HOUR` | `6` | Local hour of the daily refresh. |
 | `UPGRADES_DIGEST`, `DISCORD_WEBHOOK_URL`, `PUBLIC_URL` | `true`, `""`, `""` | One Discord message a day when new songs reach the threshold. `PUBLIC_URL` adds a link to crate. |
 | `LOG_LEVEL` | `INFO` | Standard Python logging level. |
@@ -476,7 +481,27 @@ counts through Maloja's HTTP API, never its database file.
 - With `DISCORD_WEBHOOK_URL` set, crate sends at most one message a day with the
   top three, and only when something new reached the threshold.
 
-This only reads and records your choices. It never changes a file.
+**Get FLAC.** With `LIDARR_URL` and `LIDARR_API_KEY` set, each pick has a Get
+FLAC button. Crate then:
+
+1. finds the song on MusicBrainz (title, artist and length must agree). If it
+   isn't sure, it shows the album it found and waits for you to say yes;
+2. adds the artist to Lidarr **unmonitored** if Lidarr doesn't have them, marks
+   only that one album as wanted, with the lossless profile, and starts a
+   search. Lidarr gets the whole album, not one track;
+3. checks Lidarr every 15 minutes. If nothing is found after
+   `UPGRADES_GIVE_UP_DAYS` days, the song is marked "needs you" with links to
+   MusicBrainz and Lidarr;
+4. when the album is imported, rescans the music server, fingerprints the new
+   files and swaps the song for the FLAC with the same checks and rollback as
+   `reconcile`. This happens by itself only when the audio fingerprint
+   confirms it is the same recording and the library copy is lossless.
+   Otherwise the song is held and shows why. Crate deletes its MP3 only at
+   that point, after the server has proven it serves the FLAC.
+
+The FLAC requests list on the Playlists tab shows each step, and any failure
+(no MusicBrainz match, album not found in Lidarr, nothing downloaded, swap
+held). At most `UPGRADES_MAX_REQUESTS` run at once.
 
 ## HTTP API reference
 
@@ -500,7 +525,7 @@ plain JSON API: everything the UI does, you can script.
 | `GET` | `/fingerprint/status` | Progress of the library fingerprint index. |
 | `POST` | `/fingerprint/index` | Look for new library songs to fingerprint now. A no-op if a pass is already running. |
 | `POST` | `/jellyfin/scan` | Manually trigger a Jellyfin library scan. |
-| `GET` | `/listen/api/...` | The listen page's own JSON, under `/listen/api`: `search?q=`, `album/{ref}`, `playlists` (GET, POST), `playlists/{slug}/tracks`, `playlists/{slug}/recommendations?refresh=`, `upgrades` (GET; POST `upgrades/refresh`, `upgrades/{video_id}/snooze`, `/ignore`, `/restore`), `playlists/{slug}/add` (body `{"item_id"}` or `{"video_id"}`; a video returns `202` and a job), `adds`, `fetch/{video_id}` (make a YouTube song playable), and the proxies `stream/{item_id}`, `cached/{video_id}`, `art/{item_id}`, `file/{video_id}`, `cover/{video_id}`. |
+| `GET` | `/listen/api/...` | The listen page's own JSON, under `/listen/api`: `search?q=`, `album/{ref}`, `playlists` (GET, POST), `playlists/{slug}/tracks`, `playlists/{slug}/recommendations?refresh=`, `upgrades` (GET; POST `upgrades/refresh`, `upgrades/{video_id}/snooze`, `/ignore`, `/restore`, `/get`, `/confirm` with `{"accept": true}`, `/retry`), `playlists/{slug}/add` (body `{"item_id"}` or `{"video_id"}`; a video returns `202` and a job), `adds`, `fetch/{video_id}` (make a YouTube song playable), and the proxies `stream/{item_id}`, `cached/{video_id}`, `art/{item_id}`, `file/{video_id}`, `cover/{video_id}`. |
 | `GET` | `/health` | Liveness check (includes the running version). Also used by the Docker `HEALTHCHECK`. |
 
 ## Jellyfin integration
