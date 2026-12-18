@@ -13,7 +13,7 @@ logging.basicConfig(level=settings.log_level)
 app = typer.Typer(help="crate -- YouTube playlist -> Jellyfin automation")
 sync_app = typer.Typer(help="Manage per-playlist sync state")
 app.add_typer(sync_app, name="sync")
-daily_app = typer.Typer(help="Daily mixes from ListenBrainz (read-only preview)")
+daily_app = typer.Typer(help="Daily mixes from ListenBrainz")
 app.add_typer(daily_app, name="daily")
 
 
@@ -372,6 +372,20 @@ def daily_preview(
             typer.echo(f"  {row['path']}")
     except media.LookupFailed as exc:
         typer.echo(f"\nCan't check what a prune would delete: {exc}")
+
+
+@daily_app.command("run")
+def daily_run() -> None:
+    """Build today's mixes now: write the playlists, download the new songs, prune."""
+    try:
+        results = daily.run()
+    except daily.DailyFailed as exc:
+        typer.secho(f"Failed: {exc}", fg=typer.colors.RED)
+        raise typer.Exit(1)
+    if not results:
+        typer.echo("No mixes: not enough listening history with genre tags.")
+    for slug, text in results.items():
+        typer.echo(f"{slug}: {text}")
 
 
 if __name__ == "__main__":

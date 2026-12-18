@@ -41,6 +41,7 @@ def test_buckets_need_a_tenth_of_listening_and_cap_at_three():
 def _world():
     heard = [song(f"rapper{i % 40}", f"hit{i}", "Rap", 100 - i) for i in range(80)]
     library = [song(f"rapper{i % 40}", f"deep{i}", None) for i in range(60)]
+    library += [song(h.artist, h.title) for h in heard]  # the library has what he plays
     library += [song("rapper1", "hit1")]  # already heard: not a barely-played pick
     library += [song("stranger", "x")]  # artist outside the bucket
     recs = [song(f"new{i}", f"t{i}", "Rap", score=50 - i) for i in range(60)]

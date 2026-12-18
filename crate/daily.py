@@ -62,6 +62,7 @@ class Song:
     family: str | None = None
     # Set for a song from the library.
     item_id: str | None = None
+    server_path: str | None = None
 
 
 @dataclass
@@ -263,7 +264,8 @@ def build_mixes(
         return []
 
     heard_keys = {key(s.artist, s.title) for s in heard}
-    library_keys = {key(s.artist, s.title) for s in library}
+    library_by_key = {key(s.artist, s.title): s for s in library}
+    library_keys = set(library_by_key)
     artist_family: dict[str, str] = {}
     for s in sorted(heard, key=lambda s: -s.plays):
         if s.family:
@@ -279,11 +281,22 @@ def build_mixes(
         want_new = min(size - want_known - want_lib, new_budget)
 
         # Favorites first, so skip what was on in the last week and keep the
-        # most played.
-        known_pool = sorted(
-            (s for s in heard if s.family == family and key(s.artist, s.title) not in recent),
-            key=lambda s: -s.plays,
-        )[: want_known * 3]
+        # most played. Only songs the library has: a mix is made of files
+        # crate can point at, and a heard song with no copy would need a
+        # download that isn't counted in the daily cap.
+        known_pool = [
+            library_by_key[key(s.artist, s.title)]
+            for s in sorted(
+                (
+                    s
+                    for s in heard
+                    if s.family == family
+                    and key(s.artist, s.title) in library_by_key
+                    and key(s.artist, s.title) not in recent
+                ),
+                key=lambda s: -s.plays,
+            )[: want_known * 4]
+        ]
         known = _take(known_pool, want_known, 2, used, rng)
 
         lib_pool = [
@@ -349,7 +362,13 @@ def resolve_video(song: Song) -> str | None:
 
 def library_songs() -> list[Song]:
     return [
-        Song(artist=c.artist or "", title=c.title, duration_ms=c.duration_ms, item_id=c.item_id)
+        Song(
+            artist=c.artist or "",
+            title=c.title,
+            duration_ms=c.duration_ms,
+            item_id=c.item_id,
+            server_path=c.server_path,
+        )
         for c in media.list_external_audio()
         if c.artist and c.title
     ]
@@ -398,3 +417,60 @@ def plan(*, day: date | None = None, resolve: bool = True, size: int = 50) -> li
                 kept.append(pick)
             mix.picks = kept
     return mixes
+
+
+# --- writing the mixes ---------------------------------------------------------
+
+
+def refresh(mixes: list[Mix]) -> dict[str, str]:
+    """Write each mix as a crate playlist, download its new songs, then drop
+    the playlists of mixes that no longer exist and prune. Returns
+    {slug: result text}. One mix failing doesn't stop the others, and
+    nothing is pruned unless every mix was written."""
+    from . import core, db
+
+    results: dict[str, str] = {}
+    ok = True
+    for mix in mixes:
+        items = [
+            core.GeneratedItem(
+                title=p.song.title,
+                artist=p.song.artist,
+                duration_ms=p.song.duration_ms,
+                video_id=p.video_id if p.kind == "new" else None,
+                item_id=p.song.item_id if p.kind != "new" else None,
+                server_path=p.song.server_path if p.kind != "new" else None,
+            )
+            for p in mix.picks
+            if p.kind != "new" or p.video_id
+        ]
+        result = core.pull_generated(mix.slug, mix.title, items)
+        if result.error:
+            ok = False
+        results[mix.slug] = result.error or f"{result.added} downloaded, {result.skipped} already had"
+
+    if ok:
+        keep = {m.slug for m in mixes}
+        with db.get_conn() as conn:
+            stale = [
+                p.slug
+                for p in db.list_playlists(conn)
+                if p.local and p.slug.startswith("daily-mix-") and p.slug not in keep
+            ]
+        for slug in stale:
+            core.remove_playlist(slug, purge=False)
+            results[slug] = "removed"
+        if settings.prune_removed:
+            core._gc_orphan_pool_tracks()
+    return results
+
+
+def run() -> dict[str, str]:
+    """The daily job: plan, then write."""
+    mixes = plan(resolve=True)
+    if not mixes:
+        log.warning("daily mixes: not enough listening history, nothing written")
+        return {}
+    results = refresh(mixes)
+    log.info("daily mixes done: %s", results)
+    return results

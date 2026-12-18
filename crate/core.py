@@ -11,10 +11,13 @@ from typing import Callable, Optional
 from . import db, m3u, matching, media, replaygain
 from .config import settings
 from .downloader import (
+    BatchResult,
+    PlaylistEntry,
     ProgressCallback,
     _read_archive_ids,
     add_to_archive,
     download_new_tracks,
+    download_videos,
     list_playlist_entries,
     pool_lock,
     probe_playlist,
@@ -459,6 +462,113 @@ def _gc_orphan_pool_tracks() -> int:
             removed += 1
             log.info("pruned orphaned pool track %s (%s)", row["video_id"], row["path"])
     return removed
+
+
+@dataclass
+class GeneratedItem:
+    """One song of a generated playlist: a library song (item_id) or a
+    YouTube video to download (video_id)."""
+
+    title: str
+    artist: str | None = None
+    duration_ms: int | None = None
+    video_id: str | None = None
+    item_id: str | None = None
+    server_path: str | None = None
+
+
+def pull_generated(
+    slug: str, title: str, items: list[GeneratedItem], *, on_progress: Optional[ProgressCallback] = None
+) -> RunResult:
+    """Make `slug` hold exactly `items`, in order, plus any songs added by
+    hand. Like pull_playlist, but the list comes from the caller and not from
+    a YouTube playlist, so the playlist is local (never synced from a url).
+
+    Library songs are linked. A video is linked to the user's own copy if the
+    library has it, and downloaded otherwise. Pruning is left to the caller,
+    so a song moving between two generated playlists isn't deleted on the way.
+    """
+    _require_migrated()
+    with db.get_conn() as conn:
+        existing = db.get_playlist_by_slug(conn, slug)
+        if existing is None:
+            db.create_local_playlist(conn, slug=slug, title=title)
+        elif existing.title != title:
+            conn.execute("UPDATE playlists SET title = ? WHERE slug = ?", (title, slug))
+
+    with _lock_for(slug):
+        with db.get_conn() as conn:
+            run_id = db.start_run(conn, slug)
+        batch = BatchResult(tracks=[], skipped=0, failed=0)
+        try:
+            entries = [
+                PlaylistEntry(
+                    video_id=i.video_id,
+                    title=i.title,
+                    index=n,
+                    duration_ms=i.duration_ms,
+                    artist=i.artist,
+                )
+                for n, i in enumerate(items, start=1)
+                if i.video_id
+            ]
+            # Same rule as a synced playlist: the user's own copy wins.
+            external = _resolve_from_library(entries)
+            with pool_lock():
+                for video_id in external:
+                    add_to_archive(video_id)
+                with db.get_conn() as conn:
+                    wanted = [
+                        e.video_id
+                        for e in entries
+                        if e.video_id not in external and db.get_pool_track(conn, e.video_id) is None
+                    ]
+                batch = download_videos(wanted, on_progress=on_progress)
+                for track in batch.tracks:
+                    apply_basic_tags(track)
+                    enrich_with_musicbrainz(track)
+                    mark_pool_track(track.path, track.video_id)
+                replaygain.apply_replaygain([t.path for t in batch.tracks])
+                _record_pool_tracks(batch.tracks)
+
+            with db.get_conn() as conn:
+                members = []
+                for i in items:
+                    if i.item_id:
+                        external_id = db.upsert_external_track(
+                            conn,
+                            server_item_id=i.item_id,
+                            server_path=i.server_path or "",
+                            title=i.title,
+                            artist=i.artist,
+                            duration_ms=i.duration_ms,
+                        )
+                        members.append({"source": "external", "external_id": external_id})
+                    elif i.video_id and db.get_pool_track(conn, i.video_id) is not None:
+                        members.append({"source": "pool", "video_id": i.video_id})
+                    elif i.video_id and i.video_id in external:
+                        members.append({"source": "external", "external_id": external[i.video_id]})
+                listed = {(m["source"], m.get("video_id"), m.get("external_id")) for m in members}
+                for kept in db.manual_playlist_items(conn, slug):
+                    if (kept["source"], kept.get("video_id"), kept.get("external_id")) not in listed:
+                        members.append(kept)
+                db.replace_playlist_items(conn, slug, members)
+                paths = [Path(r["path"]) for r in db.playlist_items_for(conn, slug) if r["path"]]
+            write_playlist_cover(slug, paths)
+            m3u.regenerate(slug)
+            media.trigger_scan()
+        except Exception as exc:  # noqa: BLE001 -- surfaced via run log
+            log.exception("generated playlist %s failed", slug)
+            with db.get_conn() as conn:
+                db.finish_run(conn, run_id, error=str(exc))
+            return RunResult(slug=slug, title=title, added=0, error=str(exc))
+        with db.get_conn() as conn:
+            db.finish_run(
+                conn, run_id, added=len(batch.tracks), skipped=batch.skipped, failed=batch.failed
+            )
+    return RunResult(
+        slug=slug, title=title, added=len(batch.tracks), skipped=batch.skipped, failed=batch.failed
+    )
 
 
 def _resolve_slug(conn, yt_id: str, title: str) -> str:
