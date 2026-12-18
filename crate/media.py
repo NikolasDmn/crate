@@ -107,6 +107,12 @@ class MediaServer(Protocol):
     def playlist_item_ids(self, playlist_id: str) -> list[str]:
         """Song ids the server currently resolves for a playlist."""
 
+    def other_playlist_filenames(self, crate_slugs: set[str]) -> set[str]:
+        """File names of every song on any playlist that crate does not
+        manage (crate's own are the ones named in `crate_slugs`). Used to
+        keep a pool file that someone put on a playlist by hand. All or
+        nothing: a partial listing raises."""
+
     def search_listen(self, term: str, limit: int = 12) -> dict[str, list]:
         """{"songs": [Track], "albums": [Album], "artists": [Artist]},
         across everything the server has."""
@@ -170,6 +176,10 @@ def find_playlist_for_slug(slug: str) -> str | None:
 
 def playlist_item_ids(playlist_id: str) -> list[str]:
     return backend().playlist_item_ids(playlist_id)
+
+
+def other_playlist_filenames(crate_slugs: set[str]) -> set[str]:
+    return backend().other_playlist_filenames(crate_slugs)
 
 
 def search_listen(term: str, limit: int = 12) -> dict[str, list]:
