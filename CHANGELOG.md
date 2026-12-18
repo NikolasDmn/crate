@@ -21,6 +21,10 @@ All notable changes to this project are documented here. Format follows
 
 ### Added
 
+- **Automatic swap to a better copy.** Once a day, a song crate downloaded
+  is swapped for a lossless copy in your library when the audio fingerprint
+  confirms it is the same recording. The MP3 is deleted only after the server
+  proves it serves the replacement. `AUTO_SWAP_ENABLED=false` turns it off.
 - **Get FLAC on upgrade picks.** With `LIDARR_URL` and `LIDARR_API_KEY` set,
   a pick can be sent to Lidarr: crate finds the album on MusicBrainz, asks
   Lidarr for just that album as lossless, follows it, and swaps the song for

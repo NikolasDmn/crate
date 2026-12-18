@@ -333,3 +333,38 @@ def poll() -> None:
             log.warning("couldn't check the request for %s: %s", vid, exc)
         except Exception:  # noqa: BLE001 -- one bad request must not stop the rest
             log.exception("checking the request for %s failed", vid)
+
+
+# --- swapping without being asked --------------------------------------------------------------------
+
+
+def auto_swap(*, delay_seconds: float = 0.2) -> dict:
+    """Swap every pool song the library now has a clearly better copy of.
+
+    "Better" means lossless, and "the same" means the audio fingerprint
+    agrees (reconcile_one's rule). Anything less sure is left for the manual
+    reconcile page. Skipped while the library index is still being built:
+    songs missing from a half-built index would just look unmatched.
+    """
+    if fingerprint.index_status().get("state") in ("listing", "indexing"):
+        return {"skipped": "the fingerprint index is still running"}
+    with db.get_conn() as conn:
+        pool = db.list_pool_tracks(conn)
+        busy = {w["video_id"] for w in db.wants_in_status(conn, REQUESTED, SEARCHING, FETCHED)}
+    swapped = held = 0
+    for row in pool:
+        vid = row["video_id"]
+        if vid in busy:
+            continue
+        outcome, detail = reconcile.reconcile_one(vid)
+        if outcome == "applied":
+            swapped += 1
+            with db.get_conn() as conn:
+                if db.get_want(conn, vid):
+                    db.update_want(conn, vid, status=DONE, note="Swapped for a better library copy")
+        elif outcome == "held":
+            held += 1
+            log.info("auto swap: %r left alone: %s", row["title"], detail)
+        time.sleep(delay_seconds)
+    log.info("auto swap: %d swapped, %d left for a person to look at", swapped, held)
+    return {"swapped": swapped, "held": held}
