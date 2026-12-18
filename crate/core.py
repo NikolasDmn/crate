@@ -410,6 +410,25 @@ def _sync_membership(slug: str, entries: list, external: dict[str, int] | None =
     return len(items)
 
 
+def find_orphans() -> tuple[list, list]:
+    """(orphans, kept): pool rows no crate playlist references, split into
+    those a prune would delete and those it keeps because the server has them
+    on a playlist crate does not manage. Raises media.LookupFailed if the
+    server is configured but can't be asked."""
+    with db.get_conn() as conn:
+        orphans = [
+            row
+            for row in db.list_pool_tracks(conn)
+            if not db.playlists_referencing_video(conn, row["video_id"])
+        ]
+        slugs = {p.slug for p in db.list_playlists(conn)}
+    if not orphans or not media.is_configured():
+        return orphans, []
+    protected = media.other_playlist_filenames(slugs)
+    kept = [r for r in orphans if Path(r["path"]).name in protected]
+    return [r for r in orphans if r not in kept], kept
+
+
 def _gc_orphan_pool_tracks() -> int:
     """Delete pool files that no playlist references any more.
 
@@ -418,15 +437,20 @@ def _gc_orphan_pool_tracks() -> int:
     than on any judgement about whether two songs are the same. That makes
     it categorically safer than v0.2's reconcile, which deleted based on a
     fuzzy title match. Still gated behind PRUNE_REMOVED, default off.
+
+    One more rule: a file that sits on any playlist crate does not manage
+    (made in Jellyfin or a client) is kept. If the server can't be asked,
+    nothing is deleted this time.
     """
     removed = 0
     with pool_lock():
-        with db.get_conn() as conn:
-            orphans = [
-                row
-                for row in db.list_pool_tracks(conn)
-                if not db.playlists_referencing_video(conn, row["video_id"])
-            ]
+        try:
+            orphans, kept = find_orphans()
+        except media.LookupFailed as exc:
+            log.warning("prune skipped, can't read the server's playlists: %s", exc)
+            return 0
+        for row in kept:
+            log.info("kept pool track %s, it is on a playlist crate doesn't manage", row["video_id"])
         for row in orphans:
             Path(row["path"]).unlink(missing_ok=True)
             remove_from_archive(row["video_id"])

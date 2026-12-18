@@ -5,7 +5,7 @@ import sys
 
 import typer
 
-from . import __version__, core, db, m3u, migration
+from . import __version__, core, daily, db, m3u, media, migration
 from .config import settings
 
 logging.basicConfig(level=settings.log_level)
@@ -13,6 +13,8 @@ logging.basicConfig(level=settings.log_level)
 app = typer.Typer(help="crate -- YouTube playlist -> Jellyfin automation")
 sync_app = typer.Typer(help="Manage per-playlist sync state")
 app.add_typer(sync_app, name="sync")
+daily_app = typer.Typer(help="Daily mixes from ListenBrainz (read-only preview)")
+app.add_typer(daily_app, name="daily")
 
 
 def _print_version(value: bool) -> None:
@@ -340,6 +342,36 @@ def history(playlist_name: str, limit: int = 20) -> None:
             typer.echo(
                 f"{when} -- added {run['added']}, skipped {run['skipped']}, failed {run['failed']}"
             )
+
+
+@daily_app.command("preview")
+def daily_preview(
+    resolve: bool = typer.Option(True, "--resolve/--no-resolve", help="Look up YouTube videos for the new songs"),
+) -> None:
+    """Show today's mixes and the pool files a prune would delete. Changes nothing."""
+    try:
+        mixes = daily.plan(resolve=resolve)
+    except daily.DailyFailed as exc:
+        typer.secho(f"Failed: {exc}", fg=typer.colors.RED)
+        raise typer.Exit(1)
+    if not mixes:
+        typer.echo("No mixes: not enough listening history with genre tags.")
+    for mix in mixes:
+        counts = {k: sum(1 for p in mix.picks if p.kind == k) for k in ("known", "library", "new")}
+        typer.secho(
+            f"{mix.title} ({mix.slug}): {counts['known']} known, {counts['library']} library, {counts['new']} new",
+            bold=True,
+        )
+        for p in mix.picks:
+            extra = f"  https://music.youtube.com/watch?v={p.video_id}" if p.video_id else ""
+            typer.echo(f"  [{p.kind:7}] {p.song.artist} - {p.song.title}{extra}")
+    try:
+        orphans, kept = core.find_orphans()
+        typer.echo(f"\nA prune would delete {len(orphans)} pool file(s); {len(kept)} kept by other playlists.")
+        for row in orphans[:20]:
+            typer.echo(f"  {row['path']}")
+    except media.LookupFailed as exc:
+        typer.echo(f"\nCan't check what a prune would delete: {exc}")
 
 
 if __name__ == "__main__":

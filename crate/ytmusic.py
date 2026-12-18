@@ -171,3 +171,11 @@ def find_video(title: str, artist: str | None) -> str | None:
     except Exception as exc:  # noqa: BLE001
         raise SearchFailed(str(exc)) from exc
     return hits[0].get("videoId") if hits else None
+
+
+def search_songs(query: str, limit: int = 5) -> list[dict]:
+    """Raw song hits for a query, best first. Raises SearchFailed."""
+    try:
+        return _yt().search(query, filter="songs", limit=limit)
+    except Exception as exc:  # noqa: BLE001
+        raise SearchFailed(str(exc)) from exc

@@ -8,6 +8,10 @@ All notable changes to this project are documented here. Format follows
 
 ### Fixed
 
+- `PRUNE_REMOVED` keeps a song that is on any playlist the music server has
+  that crate doesn't manage, and deletes nothing if the server's playlists
+  can't be read.
+
 - Library albums on the listen page open again (broken since the music
   server refactor).
 - Navidrome: adding a song whose path Navidrome makes up (Report Real Path
@@ -22,6 +26,12 @@ All notable changes to this project are documented here. Format follows
   MP3, ranked by recent and all-time plays from Maloja. Mark each Not now or
   Never, and get one Discord message a day when new songs qualify. Read-only
   for now: it records your choices and never touches a file.
+
+- **`crate daily preview`** shows the daily mixes crate would build from
+  ListenBrainz (about half songs you know, a quarter library songs you
+  hardly play, a quarter new songs), plus what a prune would delete. It
+  changes nothing. Set `LISTENBRAINZ_USER`.
+
 - **Navidrome support.** Set `MEDIA_SERVER=navidrome` to use Navidrome instead
   of Jellyfin for search, playing, scans, playlists and library matching.
   Jellyfin stays the default. Playlist m3u files now also carry a
