@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 
 from apscheduler.schedulers.background import BackgroundScheduler
 
-from . import db, fingerprint, jobs, maloja, media, upgrades
+from . import db, fingerprint, jobs, lidarr, maloja, media, upgrade_requests, upgrades
 from .config import settings
 
 log = logging.getLogger(__name__)
@@ -45,6 +45,13 @@ def _upgrade_picks() -> None:
         upgrades.run_daily()
     except Exception:  # noqa: BLE001 -- a bad refresh must never take the scheduler down
         log.exception("upgrade picks run failed")
+
+
+def _follow_requests() -> None:
+    try:
+        upgrade_requests.poll()
+    except Exception:  # noqa: BLE001
+        log.exception("following FLAC requests failed")
 
 
 def _local_timezone():
@@ -108,6 +115,11 @@ def start() -> BackgroundScheduler:
             "date",
             run_date=datetime.now(timezone.utc) + timedelta(seconds=30),
             id="upgrade_picks_start",
+        )
+    if lidarr.configured():
+        _scheduler.add_job(
+            _follow_requests, "interval", minutes=15, id="flac_requests",
+            max_instances=1, coalesce=True,
         )
     _scheduler.start()
     log.info(

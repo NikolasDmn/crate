@@ -20,7 +20,7 @@ from fastapi.responses import (
 from mutagen.id3 import ID3
 from pydantic import BaseModel
 
-from . import __version__, db, downloader, listen, maloja, media, upgrades, ytmusic
+from . import __version__, db, downloader, listen, maloja, media, upgrade_requests, upgrades, ytmusic
 
 log = logging.getLogger(__name__)
 router = APIRouter()
@@ -194,6 +194,8 @@ def _decide(action, video_id: str):
         action(video_id)
     except upgrades.UnknownSong:
         raise HTTPException(404, "not an upgrade candidate")
+    except upgrades.Busy as exc:
+        raise HTTPException(409, str(exc))
     return upgrades.overview()
 
 
@@ -210,6 +212,44 @@ def upgrade_ignore(video_id: str):
 @router.post("/listen/api/upgrades/{video_id}/restore")
 def upgrade_restore(video_id: str):
     return _decide(upgrades.restore, video_id)
+
+
+class Confirm(BaseModel):
+    accept: bool
+
+
+def _request_action(video_id: str, action):
+    if not listen.VIDEO_ID_RE.match(video_id):
+        raise HTTPException(400, "bad video id")
+    try:
+        action()
+    except upgrades.UnknownSong:
+        raise HTTPException(404, "not an upgrade candidate")
+    except upgrade_requests.RequestRefused as exc:
+        raise HTTPException(409, str(exc))
+
+
+@router.post("/listen/api/upgrades/{video_id}/get")
+def upgrade_get(video_id: str, background_tasks: BackgroundTasks):
+    """Get FLAC: ask Lidarr for the song's album. The lookup runs in the
+    background; the page follows the song's status."""
+    _request_action(video_id, lambda: upgrade_requests.start(video_id))
+    background_tasks.add_task(upgrade_requests.run, video_id)
+    return upgrades.overview()
+
+
+@router.post("/listen/api/upgrades/{video_id}/confirm")
+def upgrade_confirm(video_id: str, body: Confirm, background_tasks: BackgroundTasks):
+    _request_action(video_id, lambda: upgrade_requests.confirm(video_id, body.accept))
+    if body.accept:
+        background_tasks.add_task(upgrade_requests.run, video_id, confirmed=True)
+    return upgrades.overview()
+
+
+@router.post("/listen/api/upgrades/{video_id}/retry")
+def upgrade_retry(video_id: str):
+    _request_action(video_id, lambda: upgrade_requests.retry(video_id))
+    return upgrades.overview()
 
 
 @router.get("/listen/api/adds")

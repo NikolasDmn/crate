@@ -1,0 +1,17 @@
+{"recording-list": [
+  {"id": "rec-greatest-hits", "ext:score": "100", "title": "One More Time", "length": "320000",
+   "artist-credit": [{"artist": {"id": "artist-dp", "name": "Daft Punk"}}],
+   "release-list": [
+     {"id": "r1", "title": "Greatest Hits", "status": "Official", "date": "2000-01-01",
+      "release-group": {"id": "rg-hits", "title": "Greatest Hits", "primary-type": "Album", "secondary-type-list": ["Compilation"]}},
+     {"id": "r2", "title": "Discovery", "status": "Official", "date": "2001-03-12",
+      "release-group": {"id": "rg-discovery", "title": "Discovery", "primary-type": "Album"}},
+     {"id": "r3", "title": "One More Time", "status": "Official", "date": "2000-11-13",
+      "release-group": {"id": "rg-single", "title": "One More Time", "primary-type": "Single"}}]},
+  {"id": "rec-live", "ext:score": "100", "title": "One More Time (Live)", "length": "400000",
+   "artist-credit": [{"artist": {"id": "artist-dp", "name": "Daft Punk"}}],
+   "release-list": [{"id": "r4", "title": "Alive", "release-group": {"id": "rg-alive", "title": "Alive", "primary-type": "Album", "secondary-type-list": ["Live"]}}]},
+  {"id": "rec-cover", "ext:score": "95", "title": "One More Time", "length": "300000",
+   "artist-credit": [{"artist": {"id": "artist-other", "name": "Cover Band"}}],
+   "release-list": [{"id": "r5", "title": "Covers", "release-group": {"id": "rg-covers", "title": "Covers", "primary-type": "Album"}}]}
+]}

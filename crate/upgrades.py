@@ -19,7 +19,7 @@ from typing import Optional
 
 import httpx
 
-from . import db, maloja, matching, tagging
+from . import db, lidarr, maloja, matching, tagging
 from .config import settings
 
 log = logging.getLogger(__name__)
@@ -205,6 +205,8 @@ def _view(w: dict, now: float) -> dict:
         "status": w["status"],
         "snooze_until_plays": w["snooze_until_plays"],
         "note": w["note"],
+        "album": w["album_title"],
+        "links": mb_links(w),
         "art": f"/listen/api/cover/{w['video_id']}",
     }
 
@@ -216,9 +218,15 @@ def overview(*, now: Optional[float] = None) -> dict:
         refreshed = db.get_meta(conn, "upgrades_refreshed_at")
     ranked = sorted(wants, key=lambda w: score(w["plays_all"], w["plays_90d"]), reverse=True)
     open_ = [w for w in ranked if w["status"] == CANDIDATE]
+    # Songs with a Get FLAC request, the ones needing a person first.
+    order = {"confirm": 0, "needs_manual": 1, "requested": 2, "searching": 2, "fetched": 2, "done": 3}
+    requests = sorted((w for w in ranked if w["status"] in order), key=lambda w: order[w["status"]])
+    done = [w for w in requests if w["status"] == "done"][:10]
+    requests = [w for w in requests if w["status"] != "done"] + done
     return {
         "enabled": maloja.configured(),
-        "can_request": False,
+        "can_request": lidarr.configured(),
+        "requests": [_view(w, now) for w in requests],
         "refreshed_at": refreshed,
         "threshold": settings.upgrades_threshold,
         "picks": [_view(w, now) for w in open_[: settings.upgrades_queue_size]],
@@ -235,6 +243,10 @@ class UnknownSong(KeyError):
     pass
 
 
+class Busy(Exception):
+    """The song has a Get FLAC request going, so it can't be hidden or snoozed."""
+
+
 def _counts(conn, video_id: str) -> int:
     row = conn.execute("SELECT plays_all FROM play_counts WHERE video_id = ?", (video_id,)).fetchone()
     return row["plays_all"] if row else 0
@@ -247,10 +259,17 @@ def _require(conn, video_id: str) -> dict:
     return want
 
 
+def _require_open(conn, video_id: str) -> dict:
+    want = _require(conn, video_id)
+    if want["status"] not in (CANDIDATE, SNOOZED, IGNORED):
+        raise Busy(f"This song has a request ({want['status']})")
+    return want
+
+
 def snooze(video_id: str) -> None:
     """Not now: come back once plays have grown by half."""
     with db.get_conn() as conn:
-        _require(conn, video_id)
+        _require_open(conn, video_id)
         plays = _counts(conn, video_id)
         db.update_want(conn, video_id, status=SNOOZED, plays_at_last_prompt=plays,
                        snooze_until_plays=math.ceil(plays * SNOOZE_GROWTH))
@@ -258,13 +277,13 @@ def snooze(video_id: str) -> None:
 
 def ignore(video_id: str) -> None:
     with db.get_conn() as conn:
-        _require(conn, video_id)
+        _require_open(conn, video_id)
         db.update_want(conn, video_id, status=IGNORED)
 
 
 def restore(video_id: str) -> None:
     with db.get_conn() as conn:
-        _require(conn, video_id)
+        _require_open(conn, video_id)
         db.update_want(conn, video_id, status=CANDIDATE, snooze_until_plays=None,
                        plays_at_last_prompt=_counts(conn, video_id))
 
@@ -308,3 +327,18 @@ def run_daily() -> None:
         log.warning("upgrade picks not refreshed: %s", exc)
         return
     digest(result["new"])
+
+
+def mb_links(want: dict) -> dict:
+    links = {}
+    if want.get("mbid_recording"):
+        links["musicbrainz"] = f"https://musicbrainz.org/recording/{want['mbid_recording']}"
+    if settings.lidarr_url and want.get("mb_artist_id"):
+        base = settings.lidarr_url.rstrip("/")
+        links["lidarr"] = (
+            f"{base}/album/{want['mb_release_group_id']}"
+            if want.get("mb_release_group_id") else f"{base}/artist/{want['mb_artist_id']}"
+        )
+    return links
+
+

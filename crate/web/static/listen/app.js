@@ -335,15 +335,55 @@ async function decideUpgrade(u, action) {
   } catch (err) { toast(err.message); }
 }
 
+const REQUEST_TEXT = { requested: "Looking up", confirm: "Check match", searching: "Searching", fetched: "Downloaded", done: "Swapped", needs_manual: "Needs you" };
+const REQUEST_CHIP = { requested: "downloading", searching: "downloading", fetched: "downloading", done: "added", needs_manual: "error", confirm: "queued" };
+
+async function sendUpgrade(u, action, body) {
+  try {
+    renderUpgrades(await L(`/upgrades/${u.video_id}/${action}`, { method: "POST", body }));
+  } catch (err) { toast(err.message); }
+}
+
+function requestRow(u) {
+  const links = Object.entries(u.links || {}).map(([k, href]) =>
+    h("a", { class: "ghost", href, target: "_blank", rel: "noopener" }, k === "lidarr" ? "Lidarr" : "MusicBrainz"));
+  let buttons = [];
+  if (u.status === "confirm") {
+    buttons = [h("button", { class: "ghost", onclick: () => sendUpgrade(u, "confirm", { accept: true }) }, "Yes, get it"),
+      h("button", { class: "ghost", onclick: () => sendUpgrade(u, "confirm", { accept: false }) }, "No")];
+  } else if (u.status === "needs_manual") {
+    buttons = [h("button", { class: "ghost", onclick: () => sendUpgrade(u, "get") }, "Try again"),
+      h("button", { class: "ghost", onclick: () => sendUpgrade(u, "retry") }, "Back to list"), ...links];
+  } else if (u.status !== "done") {
+    buttons = links;
+  }
+  const row = upgradeRow(u, buttons);
+  row.querySelector(".row-text").append(
+    h("span", { class: `chip chip-${REQUEST_CHIP[u.status]}` }, REQUEST_TEXT[u.status] || u.status),
+    u.note ? h("span", {}, u.note) : null);
+  return row;
+}
+
+let upgradeTimer;
 function renderUpgrades(data) {
   const box = $("#upgrades");
+  clearTimeout(upgradeTimer);
   if (!data || !data.enabled) { box.hidden = true; return; }
   box.hidden = false;
+  // While a request is running, look again every so often.
+  if (data.requests.some((u) => ["requested", "searching", "fetched"].includes(u.status))) {
+    upgradeTimer = setTimeout(() => { if (!$("#view-playlists").hidden) loadUpgrades(); }, 15000);
+  }
   const decide = (u) => [
+    data.can_request ? h("button", { class: "ghost on", onclick: () => sendUpgrade(u, "get") }, "Get FLAC") : null,
     h("button", { class: "ghost", onclick: () => decideUpgrade(u, "snooze") }, "Not now"),
     h("button", { class: "ghost", onclick: () => decideUpgrade(u, "ignore") }, "Never"),
   ];
-  const parts = [h("h2", {}, "Today's upgrade picks")];
+  const parts = [];
+  if (data.requests.length) {
+    parts.push(h("h2", {}, "FLAC requests"), h("ul", { class: "rows" }, data.requests.map(requestRow)));
+  }
+  parts.push(h("h2", {}, "Today's upgrade picks"));
   if (data.picks.length) {
     parts.push(h("p", { class: "hint" }, "You play these a lot, and crate only has them as MP3."));
     parts.push(h("ul", { class: "rows" }, data.picks.map((u) => upgradeRow(u, decide(u)))));

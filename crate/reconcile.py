@@ -5,8 +5,11 @@ deciding two recordings are the same. v0.2 did exactly that automatically,
 from a title+artist string match, and wiped a playlist. So the shape here is
 deliberately different:
 
-* **Never automatic.** Nothing in `scheduler.py` or the sync path may import
-  this module. It runs only from an explicit user action.
+* **Never automatic on its own.** Nothing in `scheduler.py` or the sync path
+  may import this module. It runs from an explicit user action, with one
+  exception: after you press Get FLAC on an upgrade pick, `reconcile_one`
+  may finish that one song once its FLAC arrives (see upgrades.py), and only
+  when the audio fingerprint confirms it is the same recording.
 * **Preview and apply are separate**, and apply re-derives the plan and
   refuses to run if it no longer matches the token the user was shown.
 * **Stricter evidence than skip-download.** A tighter duration bound, plus
@@ -102,6 +105,66 @@ def _owns(pool_path: Path, video_id: str) -> tuple[bool, str]:
     return True, "owned"
 
 
+def _proposal_for(row: dict, use_fp: bool) -> tuple[Optional[Proposal], int]:
+    """The reclaim proposal for one pool song, or None when the library has
+    no match. The int is 1 when the library lookup itself failed."""
+    failed = 0
+    pool_path = Path(row["path"])
+    match, method, detail = None, None, None
+    try:
+        candidates = media.search_external(row["title"] or pool_path.stem)
+    except media.LookupFailed as exc:
+        failed = 1
+        log.warning("reconcile: lookup failed for %r: %s", row["title"], exc)
+        candidates = []
+
+    for cand in candidates:
+        verdict = matching.compare(
+            title_a=row["title"],
+            artist_a=row["artist"],
+            duration_a=row["duration_ms"],
+            title_b=cand.title,
+            artist_b=cand.artist,
+            duration_b=cand.duration_ms,
+            tolerance_ms=DELETE_TOLERANCE_MS,
+        )
+        if verdict.matched:
+            match, method, detail = cand, "metadata", verdict.reason
+            break
+
+    if use_fp:
+        match, method, detail = _check_with_fingerprint(row, pool_path, match, method, detail)
+    if match is None:
+        return None, failed
+
+    pool_quality = tagging.read_audio_quality(pool_path)
+    owned, why = _owns(pool_path, row["video_id"])
+    with db.get_conn() as conn:
+        playlists = db.playlists_referencing_video(conn, row["video_id"])
+
+    blocked = None if owned else f"not crate's to delete: {why}"
+
+    proposal = Proposal(
+        video_id=row["video_id"],
+        pool_path=str(pool_path),
+        title=row["title"] or pool_path.stem,
+        artist=row["artist"],
+        duration_ms=row["duration_ms"],
+        server_item_id=match.item_id,
+        server_path=match.server_path,
+        server_container=match.container,
+        pool_container=pool_quality[0],
+        pool_bitrate_kbps=pool_quality[1],
+        playlists=playlists,
+        bytes_reclaimed=pool_path.stat().st_size if pool_path.exists() else 0,
+        ready=blocked is None,
+        blocked_reason=blocked,
+        match_method=method,
+        match_detail=detail,
+    )
+    return proposal, failed
+
+
 def preview() -> dict:
     """Compute what could be reclaimed. Mutates nothing except the cached
     fingerprints of pool files.
@@ -119,61 +182,10 @@ def preview() -> dict:
     use_fp = _fingerprints_usable()
 
     for row in pool:
-        pool_path = Path(row["path"])
-        match, method, detail = None, None, None
-        try:
-            candidates = media.search_external(row["title"] or pool_path.stem)
-        except media.LookupFailed as exc:
-            failures += 1
-            log.warning("reconcile: lookup failed for %r: %s", row["title"], exc)
-            candidates = []
-
-        for cand in candidates:
-            verdict = matching.compare(
-                title_a=row["title"],
-                artist_a=row["artist"],
-                duration_a=row["duration_ms"],
-                title_b=cand.title,
-                artist_b=cand.artist,
-                duration_b=cand.duration_ms,
-                tolerance_ms=DELETE_TOLERANCE_MS,
-            )
-            if verdict.matched:
-                match, method, detail = cand, "metadata", verdict.reason
-                break
-
-        if use_fp:
-            match, method, detail = _check_with_fingerprint(row, pool_path, match, method, detail)
-        if match is None:
-            continue
-
-        pool_quality = tagging.read_audio_quality(pool_path)
-        owned, why = _owns(pool_path, row["video_id"])
-        with db.get_conn() as conn:
-            playlists = db.playlists_referencing_video(conn, row["video_id"])
-
-        blocked = None if owned else f"not crate's to delete: {why}"
-
-        proposals.append(
-            Proposal(
-                video_id=row["video_id"],
-                pool_path=str(pool_path),
-                title=row["title"] or pool_path.stem,
-                artist=row["artist"],
-                duration_ms=row["duration_ms"],
-                server_item_id=match.item_id,
-                server_path=match.server_path,
-                server_container=match.container,
-                pool_container=pool_quality[0],
-                pool_bitrate_kbps=pool_quality[1],
-                playlists=playlists,
-                bytes_reclaimed=pool_path.stat().st_size if pool_path.exists() else 0,
-                ready=blocked is None,
-                blocked_reason=blocked,
-                match_method=method,
-                match_detail=detail,
-            )
-        )
+        proposal, failed = _proposal_for(row, use_fp)
+        failures += failed
+        if proposal is not None:
+            proposals.append(proposal)
 
     proposals.sort(key=lambda p: (not p.ready, p.title.lower()))
     ready = [p for p in proposals if p.ready]
@@ -187,6 +199,39 @@ def preview() -> dict:
         "fingerprint_index": {**fingerprint.index_status(), "enabled": settings.fingerprint_enabled and fingerprint.available()},
         "plan_token": _token(proposals),
     }
+
+
+LOSSLESS = {"flac", "alac", "wav", "ape", "wv", "aiff", "aif"}
+
+
+def reconcile_one(video_id: str) -> tuple[str, str]:
+    """Swap one pool song for its lossless library copy, but only when the
+    fingerprint says it is the same recording. Returns (outcome, detail):
+    "applied", "gone" (already reclaimed), "missing" (the library has no
+    match yet), or "held" (a person should look; nothing was changed).
+
+    The same checks and rollback as apply(): _apply_one proves the server
+    serves the replacement before the pool file is deleted."""
+    with db.get_conn() as conn:
+        row = db.get_pool_track(conn, video_id)
+    if row is None:
+        return "gone", "no pool copy any more"
+    proposal, _ = _proposal_for(row, _fingerprints_usable())
+    if proposal is None:
+        return "missing", "the library doesn't have it yet"
+    if not proposal.ready:
+        return "held", proposal.blocked_reason or "not ready"
+    container = (proposal.server_container or "").lower()
+    if container not in LOSSLESS:
+        return "held", f"the library copy is {container or 'not lossless'}, not lossless"
+    if not (proposal.match_method == "fingerprint" or "audio agrees" in (proposal.match_detail or "")):
+        return "held", f"the audio match isn't confirmed ({proposal.match_detail})"
+    try:
+        _apply_one(asdict(proposal))
+    except Exception as exc:  # noqa: BLE001 -- _apply_one has already rolled back
+        log.exception("reconcile: could not swap %s", video_id)
+        return "held", f"the swap failed and was rolled back: {exc}"
+    return "applied", proposal.match_detail or ""
 
 
 def _fingerprints_usable() -> bool:
