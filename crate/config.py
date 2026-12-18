@@ -96,6 +96,13 @@ class Settings(BaseSettings):
     def external_library_id_list(self) -> list[str]:
         return [s.strip() for s in self.external_library_ids.split(",") if s.strip()]
 
+    # Daily mixes (see crate/daily.py). Needs the ListenBrainz user name;
+    # their listens and recommendations are public, so no token is needed.
+    listenbrainz_user: str = ""
+    daily_max_mixes: int = 3
+    # New songs downloaded per day, shared by all mixes.
+    daily_new_per_day: int = 15
+
     log_level: str = "INFO"
 
     @property

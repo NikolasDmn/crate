@@ -242,6 +242,23 @@ def playlist_item_ids(playlist_id: str) -> list[str]:
     return [e["id"] for e in (body.get("playlist") or {}).get("entry") or [] if e.get("id")]
 
 
+def other_playlist_filenames(crate_slugs: set[str]) -> set[str]:
+    """File names of the songs on every playlist crate does not manage.
+    Crate's own playlists are matched by name, as in find_playlist_for_slug."""
+    with db.get_conn() as conn:
+        crate_names = set(crate_slugs) | {p.title for p in db.list_playlists(conn)}
+    names: set[str] = set()
+    body = _get("getPlaylists.view", timeout=20.0)
+    for item in (body.get("playlists") or {}).get("playlist") or []:
+        if item.get("name") in crate_names or not item.get("id"):
+            continue
+        detail = _get("getPlaylist.view", {"id": item["id"]}, timeout=20.0)
+        for entry in (detail.get("playlist") or {}).get("entry") or []:
+            if entry.get("path"):
+                names.add(entry["path"].replace("\\", "/").rsplit("/", 1)[-1])
+    return names
+
+
 def trigger_scan() -> None:
     """Best effort: Navidrome rescans on its own schedule anyway."""
     if not scan_configured():

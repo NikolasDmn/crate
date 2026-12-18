@@ -210,6 +210,55 @@ def playlist_item_ids(playlist_item_id: str) -> list[str]:
         raise LookupFailed(f"Jellyfin returned unparseable JSON: {exc}") from exc
 
 
+def other_playlist_filenames(crate_slugs: set[str]) -> set[str]:
+    """File names of the songs on every playlist crate does not manage.
+
+    Crate's own playlists are skipped on purpose: they are .m3u files that
+    Jellyfin re-reads late, so a song just dropped from one would still show
+    there and never get pruned. Everything else (playlists made in Jellyfin
+    or any client) counts. Names, not paths, for the same reason as
+    find_playlist_for_slug.
+    """
+    if not is_configured():
+        raise LookupFailed("Jellyfin not configured")
+    data = _get_json(
+        "/Items",
+        {
+            "userId": settings.jellyfin_user_id,
+            "IncludeItemTypes": "Playlist",
+            "Recursive": "true",
+            "Fields": "Path",
+            "Limit": 1000,
+        },
+        timeout=30.0,
+    )
+    names: set[str] = set()
+    for pl in data.get("Items", []):
+        path = pl.get("Path") or ""
+        if path.lower().endswith(".m3u") and Path(path).stem in crate_slugs:
+            continue
+        start = 0
+        while True:
+            page = _get_json(
+                f"/Playlists/{pl['Id']}/Items",
+                {
+                    "userId": settings.jellyfin_user_id,
+                    "Fields": "Path",
+                    "StartIndex": start,
+                    "Limit": 1000,
+                },
+                timeout=30.0,
+            )
+            items = page.get("Items", [])
+            for item in items:
+                if item.get("Path"):
+                    names.add(Path(item["Path"]).name)
+            start += len(items)
+            if not items or start >= page.get("TotalRecordCount", start):
+                break
+    return names
+
+
 def find_playlist_for_slug(slug: str) -> str | None:
     """The Jellyfin playlist item backed by <slug>.m3u, if it's indexed yet.
 

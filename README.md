@@ -286,7 +286,10 @@ silently skipped if unconfigured.
 | `MUSICBRAINZ_LOOKUP` | `true` | Best-effort metadata enrichment. Rate-limited, never blocks a download. |
 | `MUSICBRAINZ_CONTACT` | `crate-app (no-contact-configured)` | Contact string MusicBrainz asks automated clients for. |
 | `MUSICBRAINZ_TIMEOUT_SECONDS` | `5.0` | Per-lookup timeout. |
-| `PRUNE_REMOVED` | `false` | If `true`, a pool file that no playlist references any more is deleted on the next sync. Turns on crate's own bookkeeping, not on any match. |
+| `PRUNE_REMOVED` | `false` | If `true`, a pool file that no playlist references any more is deleted on the next sync. A file that is on any playlist on your music server that crate doesn't manage is kept, and if the server can't be asked nothing is deleted. |
+| `LISTENBRAINZ_USER` | `""` | Your ListenBrainz user name, for `crate daily preview` (daily mixes). Your listens must be public; no token is needed. |
+| `DAILY_MAX_MIXES` | `3` | Most daily mixes (one per genre). |
+| `DAILY_NEW_PER_DAY` | `15` | Most new songs picked per day, shared by all mixes. |
 | `YTDLP_AUTO_UPDATE` | `true` | Whether the container upgrades yt-dlp on start and periodically thereafter. See [Keeping yt-dlp current](#keeping-yt-dlp-current). Docker only — read by the entrypoint, not by `config.py`. |
 | `YTDLP_UPDATE_INTERVAL_HOURS` | `24` | How often the running container re-checks for a newer yt-dlp. Ignored when `YTDLP_AUTO_UPDATE` is off. |
 | `LOG_LEVEL` | `INFO` | Standard Python logging level. |
