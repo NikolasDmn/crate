@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import sqlite3
 import uuid
 from contextlib import contextmanager
@@ -19,6 +20,15 @@ CREATE TABLE IF NOT EXISTS playlists (
     interval_hours  REAL,
     last_checked    TEXT,
     created_at      TEXT NOT NULL
+);
+
+-- A playlist crate keeps natively on the media server: the server's id for
+-- it, and the song ids crate last put there (so anything else found on it
+-- later is something somebody added).
+CREATE TABLE IF NOT EXISTS native_playlists (
+    slug        TEXT PRIMARY KEY,
+    server_id   TEXT NOT NULL,
+    last_ids    TEXT NOT NULL DEFAULT '[]'
 );
 
 CREATE TABLE IF NOT EXISTS jobs (
@@ -308,6 +318,31 @@ def create_local_playlist(conn: sqlite3.Connection, *, slug: str, title: str) ->
         (yt_id, slug, title, _now()),
     )
     return get_playlist_by_yt_id(conn, yt_id)  # type: ignore[return-value]
+
+
+def get_native_playlist(conn: sqlite3.Connection, slug: str) -> Optional[dict]:
+    row = conn.execute(
+        "SELECT server_id, last_ids FROM native_playlists WHERE slug = ?", (slug,)
+    ).fetchone()
+    if row is None:
+        return None
+    return {"server_id": row["server_id"], "last_ids": json.loads(row["last_ids"])}
+
+
+def set_native_playlist(conn: sqlite3.Connection, slug: str, server_id: str, ids: list[str]) -> None:
+    conn.execute(
+        "INSERT INTO native_playlists (slug, server_id, last_ids) VALUES (?, ?, ?) "
+        "ON CONFLICT(slug) DO UPDATE SET server_id = excluded.server_id, last_ids = excluded.last_ids",
+        (slug, server_id, json.dumps(ids)),
+    )
+
+
+def delete_native_playlist(conn: sqlite3.Connection, slug: str) -> None:
+    conn.execute("DELETE FROM native_playlists WHERE slug = ?", (slug,))
+
+
+def native_server_ids(conn: sqlite3.Connection) -> set[str]:
+    return {r["server_id"] for r in conn.execute("SELECT server_id FROM native_playlists")}
 
 
 def slug_exists(conn: sqlite3.Connection, slug: str) -> bool:

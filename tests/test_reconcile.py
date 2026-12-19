@@ -182,6 +182,7 @@ class TestVerificationIsNamespaceIndependent:
         monkeypatch.setattr(settings, "jellyfin_url", "http://jf.example")
         monkeypatch.setattr(settings, "jellyfin_api_key", "k")
         monkeypatch.setattr(settings, "jellyfin_user_id", "u")
+        monkeypatch.setattr(settings, "jellyfin_native_playlists", False)
 
         # The server reports its OWN namespace, which differs from crate's.
         def handler(request):

@@ -4,7 +4,7 @@ import logging
 import os
 from pathlib import Path
 
-from . import db
+from . import db, media
 from .config import settings
 
 log = logging.getLogger(__name__)
@@ -55,6 +55,8 @@ def regenerate(slug: str) -> Path:
 
     with db.get_conn() as conn:
         playlist = db.get_playlist_by_slug(conn, slug)
+    if media.native_playlists():
+        return _push_native(slug, (playlist.title if playlist else slug).strip(), rows, m3u_path)
     # Navidrome names an imported playlist from this line (Jellyfin ignores
     # it). It goes second: Jellyfin's BOM sits on the first line.
     lines = ["#EXTM3U", f"#PLAYLIST:{(playlist.title if playlist else slug).strip()}".replace("\n", " ")]
@@ -74,10 +76,25 @@ def regenerate(slug: str) -> Path:
     return m3u_path
 
 
+def _push_native(slug: str, title: str, rows: list[dict], m3u_path: Path) -> Path:
+    """Keep the playlist on the media server itself. The .m3u is removed so
+    the server doesn't also list a second, read-only copy. A failed push is
+    logged and retried by the next sync rather than failing the caller."""
+    m3u_path.unlink(missing_ok=True)
+    try:
+        media.sync_playlist(slug, title, rows)
+    except media.LookupFailed:
+        log.exception("could not update the %s playlist on the media server", slug)
+    return m3u_path
+
+
 def read_entries(slug: str) -> list[str]:
     """The non-comment lines of a playlist's m3u as written on disk. Used by
     reconcile to confirm a rewrite actually landed before anything is
     deleted."""
+    if media.native_playlists():
+        with db.get_conn() as conn:
+            return [r["path"] for r in db.playlist_items_for(conn, slug) if r["path"]]
     path = settings.m3u_path(slug)
     if not path.exists():
         return []
@@ -95,9 +112,16 @@ def rewrite_missing_bom() -> int:
         slugs = [p.slug for p in db.list_playlists(conn)]
     fixed = 0
     for slug in slugs:
-        path = settings.m3u_path(slug)
-        if path.exists() and path.read_bytes()[:3] == BOM:
-            continue
+        if media.native_playlists():
+            # Nothing to re-encode; this is also how an existing playlist
+            # moves to the server the first time.
+            with db.get_conn() as conn:
+                if db.get_native_playlist(conn, slug) is not None:
+                    continue
+        else:
+            path = settings.m3u_path(slug)
+            if path.exists() and path.read_bytes()[:3] == BOM:
+                continue
         try:
             regenerate(slug)
             fixed += 1
