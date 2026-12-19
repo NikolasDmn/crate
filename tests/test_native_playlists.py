@@ -155,3 +155,43 @@ def test_removing_a_playlist_deletes_it_on_the_server(jf, playlist, pool_track):
     assert jf.playlists == {}
     with db.get_conn() as conn:
         assert db.get_native_playlist(conn, "mix") is None
+
+
+def _setup_with_manual_add(jf, pool_track):
+    mine = pool_track(video_id="a", title="Mine")
+    jf.songs.update(s1=f"/media/pool/{mine.name}", s3="/media/lib/x.flac")
+    with db.get_conn() as conn:
+        _put(conn, "mix", [{"source": "pool", "video_id": "a"}])
+    m3u.regenerate("mix")
+    jf.playlists["pl1"].append("s3")
+    assert core.adopt_server_additions("mix") == 1
+    m3u.regenerate("mix")
+    assert jf.playlists["pl1"] == ["s1", "s3"]
+
+
+def test_removing_a_hand_added_song_in_jellyfin_drops_it(jf, playlist, pool_track):
+    _setup_with_manual_add(jf, pool_track)
+    jf.playlists["pl1"].remove("s3")  # taken off in the app
+    core.adopt_server_additions("mix")
+    core._sync_membership("mix", [])
+    m3u.regenerate("mix")
+    assert "s3" not in jf.playlists["pl1"]
+
+
+def test_removing_a_synced_song_in_jellyfin_does_not_stick(jf, playlist, pool_track):
+    _setup_with_manual_add(jf, pool_track)
+    jf.playlists["pl1"].remove("s1")
+    core.adopt_server_additions("mix")
+    m3u.regenerate("mix")
+    assert jf.playlists["pl1"] == ["s1", "s3"]  # source song and the add both still there
+
+
+def test_half_finished_update_is_not_read_as_removals(jf, playlist, pool_track):
+    _setup_with_manual_add(jf, pool_track)
+    with db.get_conn() as conn:
+        rec = db.get_native_playlist(conn, "mix")
+        db.set_native_playlist(conn, "mix", rec["server_id"], rec["last_ids"], settled=False)
+    jf.playlists["pl1"] = []  # an update died after clearing
+    core.adopt_server_additions("mix")
+    with db.get_conn() as conn:
+        assert len(db.manual_playlist_items(conn, "mix")) == 1

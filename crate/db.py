@@ -28,7 +28,8 @@ CREATE TABLE IF NOT EXISTS playlists (
 CREATE TABLE IF NOT EXISTS native_playlists (
     slug        TEXT PRIMARY KEY,
     server_id   TEXT NOT NULL,
-    last_ids    TEXT NOT NULL DEFAULT '[]'
+    last_ids    TEXT NOT NULL DEFAULT '[]',
+    settled     INTEGER NOT NULL DEFAULT 1
 );
 
 CREATE TABLE IF NOT EXISTS jobs (
@@ -219,6 +220,9 @@ def init_db() -> None:
         for col in ("mb_artist_id", "mb_release_group_id", "album_title"):
             if col not in want_cols:
                 conn.execute(f"ALTER TABLE wants ADD COLUMN {col} TEXT")
+        native_cols = {row["name"] for row in conn.execute("PRAGMA table_info(native_playlists)")}
+        if "settled" not in native_cols:
+            conn.execute("ALTER TABLE native_playlists ADD COLUMN settled INTEGER NOT NULL DEFAULT 1")
         item_cols = {row["name"] for row in conn.execute("PRAGMA table_info(playlist_items)")}
         if "manual" not in item_cols:
             conn.execute("ALTER TABLE playlist_items ADD COLUMN manual INTEGER NOT NULL DEFAULT 0")
@@ -321,20 +325,41 @@ def create_local_playlist(conn: sqlite3.Connection, *, slug: str, title: str) ->
 
 
 def get_native_playlist(conn: sqlite3.Connection, slug: str) -> Optional[dict]:
+    """`settled` is False while an update is half done: the server's playlist
+    may then lack songs crate meant to put there."""
     row = conn.execute(
-        "SELECT server_id, last_ids FROM native_playlists WHERE slug = ?", (slug,)
+        "SELECT server_id, last_ids, settled FROM native_playlists WHERE slug = ?", (slug,)
     ).fetchone()
     if row is None:
         return None
-    return {"server_id": row["server_id"], "last_ids": json.loads(row["last_ids"])}
+    return {
+        "server_id": row["server_id"],
+        "last_ids": json.loads(row["last_ids"]),
+        "settled": bool(row["settled"]),
+    }
 
 
-def set_native_playlist(conn: sqlite3.Connection, slug: str, server_id: str, ids: list[str]) -> None:
+def set_native_playlist(
+    conn: sqlite3.Connection, slug: str, server_id: str, ids: list[str], *, settled: bool = True
+) -> None:
     conn.execute(
-        "INSERT INTO native_playlists (slug, server_id, last_ids) VALUES (?, ?, ?) "
-        "ON CONFLICT(slug) DO UPDATE SET server_id = excluded.server_id, last_ids = excluded.last_ids",
-        (slug, server_id, json.dumps(ids)),
+        "INSERT INTO native_playlists (slug, server_id, last_ids, settled) VALUES (?, ?, ?, ?) "
+        "ON CONFLICT(slug) DO UPDATE SET server_id = excluded.server_id, "
+        "last_ids = excluded.last_ids, settled = excluded.settled",
+        (slug, server_id, json.dumps(ids), int(settled)),
     )
+
+
+def remove_manual_playlist_item(conn: sqlite3.Connection, slug: str, item: dict) -> bool:
+    """Drop one hand-added entry (never a synced one). Positions are left as
+    they are; the next replace_playlist_items renumbers."""
+    cur = conn.execute(
+        "DELETE FROM playlist_items WHERE slug = ? AND manual = 1 AND "
+        "((? IS NOT NULL AND video_id = ?) OR (? IS NOT NULL AND external_id = ?))",
+        (slug, item.get("video_id"), item.get("video_id"),
+         item.get("external_id"), item.get("external_id")),
+    )
+    return cur.rowcount > 0
 
 
 def delete_native_playlist(conn: sqlite3.Connection, slug: str) -> None:

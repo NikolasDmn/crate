@@ -404,9 +404,10 @@ def adopt_server_additions(slug: str) -> int:
     if not media.is_configured():
         return 0
     native = media.native_playlists()
+    removed: list = []
     try:
         if native:
-            candidates = media.native_additions(slug)
+            candidates, removed = media.native_changes(slug)
         else:
             m3u_path = settings.m3u_path(slug)
             if not m3u_path.exists() or time.time() - m3u_path.stat().st_mtime < _ADOPT_SETTLE_SECONDS:
@@ -436,6 +437,27 @@ def adopt_server_additions(slug: str) -> int:
     except Exception:  # noqa: BLE001 -- adoption must never break a sync
         log.exception("checking %s for songs added on the server failed", slug)
         return 0
+
+    dropped = 0
+    if removed:
+        # Songs somebody took off in Jellyfin. Only hand-added ones are
+        # dropped here; a song from the source comes back on the next sync.
+        with db.get_conn() as conn:
+            for track in removed:
+                match = _POOL_ID_RE.search(Path(track.path).stem)
+                if match and db.get_pool_track(conn, match.group(1)) is not None:
+                    item = {"video_id": match.group(1)}
+                else:
+                    row = conn.execute(
+                        "SELECT id FROM external_tracks WHERE server_item_id = ?", (track.item_id,)
+                    ).fetchone()
+                    if row is None:
+                        continue
+                    item = {"external_id": row["id"]}
+                if db.remove_manual_playlist_item(conn, slug, item):
+                    dropped += 1
+        if dropped:
+            log.info("dropped %d hand-added song(s) removed from %s on the media server", dropped, slug)
 
     added = 0
     with db.get_conn() as conn:

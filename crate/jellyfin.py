@@ -583,6 +583,7 @@ def sync_playlist(slug: str, title: str, rows: list[dict]) -> None:
     with db.get_conn() as conn:
         record = db.get_native_playlist(conn, slug)
     playlist_id = record["server_id"] if record else None
+    old_ids = record["last_ids"] if record else []
     current: list[dict] = []
     if playlist_id:
         try:
@@ -602,10 +603,16 @@ def sync_playlist(slug: str, title: str, rows: list[dict]) -> None:
             },
         )
         playlist_id = resp.json()["Id"]
+        with db.get_conn() as conn:
+            db.set_native_playlist(conn, slug, playlist_id, [], settled=False)
         rest = ids[_IDS_PER_CALL:]
     elif [c["id"] for c in current] == ids:
         rest = []
     else:
+        # Half-way through, the server's list is not what crate meant to put
+        # there; flag it so nobody reads that as someone removing songs.
+        with db.get_conn() as conn:
+            db.set_native_playlist(conn, slug, playlist_id, old_ids, settled=False)
         entries = [c["entry"] for c in current if c["entry"]]
         for i in range(0, len(entries), _IDS_PER_CALL):
             _send(
@@ -624,22 +631,22 @@ def sync_playlist(slug: str, title: str, rows: list[dict]) -> None:
         db.set_native_playlist(conn, slug, playlist_id, ids)
 
 
-def native_additions(slug: str) -> list[Track]:
-    """Songs on crate's native playlist that crate didn't put there, i.e.
-    somebody added them in Jellyfin."""
+def native_changes(slug: str) -> tuple[list[Track], list[Track]]:
+    """(added, removed) since crate last updated the playlist: songs somebody
+    put on it in Jellyfin, and songs crate put there that somebody took off.
+    Removals are only reported when the last update finished, because a
+    half-done one leaves songs missing that nobody removed."""
     with db.get_conn() as conn:
         record = db.get_native_playlist(conn, slug)
     if record is None:
-        return []
-    ours = set(record["last_ids"])
-    extras = []
-    for entry in _playlist_entries(record["server_id"]):
-        if entry["id"] in ours:
-            continue
-        track = get_track(entry["id"])
-        if track is not None:
-            extras.append(track)
-    return extras
+        return [], []
+    ours = record["last_ids"]
+    now = [e["id"] for e in _playlist_entries(record["server_id"])]
+    added = [t for t in (get_track(i) for i in now if i not in set(ours)) if t is not None]
+    removed = []
+    if record["settled"]:
+        removed = [t for t in (get_track(i) for i in ours if i not in set(now)) if t is not None]
+    return added, removed
 
 
 def delete_native_playlist(slug: str) -> None:

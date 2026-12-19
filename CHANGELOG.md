@@ -14,7 +14,8 @@ All notable changes to this project are documented here. Format follows
   every sync and are never pruned; only songs from the source playlist are
   removed. Existing playlists move over on the next start or sync, and their
   `.m3u` files are removed. Set `JELLYFIN_NATIVE_PLAYLISTS=false` to keep the
-  old behaviour.
+  old behaviour. A hand-added song taken off the playlist in Jellyfin is
+  dropped from crate too; a song from the source comes back on the next sync.
 
 ### Fixed
 
