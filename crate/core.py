@@ -388,39 +388,48 @@ def backfill_pool_markers() -> int:
 def adopt_server_additions(slug: str) -> int:
     """Keep songs someone added to a crate playlist on the media server.
 
-    Crate rebuilds a playlist's m3u from its own database, so a song added
-    in Jellyfin would be wiped on the next sync. Before that rebuild, ask the
+    Crate rebuilds a playlist from its own database, so a song added on the
+    server would be wiped on the next sync. Before that rebuild, ask the
     server what the playlist holds, and record anything crate didn't write
     as a hand-added (manual) item. Manual items survive syncs and keep the
     song's file out of a prune.
 
-    Best effort: if the server can't be asked, the playlist hasn't been
-    indexed, or crate rewrote the m3u a moment ago (the server may still show
+    A native playlist is compared with the songs crate last put on it. For an
+    .m3u playlist (Navidrome, or native playlists off) the server's list is
+    compared with crate's own. Best effort: if the server can't be asked, the
+    playlist hasn't been indexed, or crate rewrote the m3u a moment ago (the server may still show
     the old one, which would look like additions that are really songs the
     source just dropped), nothing is adopted. Returns how many were added.
     """
     if not media.is_configured():
         return 0
-    m3u_path = settings.m3u_path(slug)
+    native = media.native_playlists()
     try:
-        if not m3u_path.exists() or time.time() - m3u_path.stat().st_mtime < _ADOPT_SETTLE_SECONDS:
-            return 0
-        playlist_id = media.find_playlist_for_slug(slug)
-        if not playlist_id:
-            return 0
-        item_ids = media.playlist_item_ids(playlist_id)
+        if native:
+            candidates = media.native_additions(slug)
+        else:
+            m3u_path = settings.m3u_path(slug)
+            if not m3u_path.exists() or time.time() - m3u_path.stat().st_mtime < _ADOPT_SETTLE_SECONDS:
+                return 0
+            playlist_id = media.find_playlist_for_slug(slug)
+            if not playlist_id:
+                return 0
+            candidates = []
+            with db.get_conn() as conn:
+                known = {r["server_item_id"] for r in db.playlist_items_for(conn, slug)}
+            for item_id in media.playlist_item_ids(playlist_id):
+                if item_id not in known:
+                    track = media.get_track(item_id)
+                    if track is not None:
+                        candidates.append(track)
         with db.get_conn() as conn:
             rows = db.playlist_items_for(conn, slug)
             known_ids = {r["server_item_id"] for r in rows if r.get("server_item_id")}
             known_names = {Path(r["path"]).name for r in rows if r.get("path")}
-        extras = []
-        for item_id in item_ids:
-            if item_id in known_ids:
-                continue
-            track = media.get_track(item_id)
-            if track is None or Path(track.path).name in known_names:
-                continue
-            extras.append(track)
+        extras = [
+            t for t in candidates
+            if t.item_id not in known_ids and Path(t.path).name not in known_names
+        ]
     except media.LookupFailed as exc:
         log.warning("couldn't check %s for songs added on the server: %s", slug, exc)
         return 0
@@ -797,6 +806,10 @@ def remove_playlist(slug: str, *, purge: bool = False) -> int:
         db.delete_playlist(conn, slug)
 
     settings.m3u_path(slug).unlink(missing_ok=True)
+    try:
+        media.delete_native_playlist(slug)
+    except media.LookupFailed:
+        log.warning("couldn't remove %s's playlist from the media server", slug)
     settings.cover_path(slug).unlink(missing_ok=True)
 
     removed = _gc_orphan_pool_tracks() if purge else 0

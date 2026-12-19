@@ -200,3 +200,25 @@ async def open_art(item_id: str, range_header: str | None):
 
 def stream_request(item_id: str) -> tuple[str, dict, dict]:
     return backend().stream_request(item_id)
+
+
+# Native playlists: a backend that can keep playlists itself (Jellyfin) offers
+# these; others keep reading crate's .m3u files.
+
+
+def native_playlists() -> bool:
+    fn = getattr(backend(), "native_playlists", None)
+    return bool(fn and fn())
+
+
+def sync_playlist(slug: str, title: str, rows: list[dict]) -> None:
+    backend().sync_playlist(slug, title, rows)
+
+
+def native_additions(slug: str) -> list[Track]:
+    return backend().native_additions(slug)
+
+
+def delete_native_playlist(slug: str) -> None:
+    if native_playlists():
+        backend().delete_native_playlist(slug)

@@ -270,6 +270,7 @@ silently skipped if unconfigured.
 | `JELLYFIN_URL` | `""` | Base URL of your Jellyfin server. Leave unset to disable Jellyfin integration entirely. |
 | `JELLYFIN_API_KEY` | `""` | Jellyfin API key (Dashboard → API Keys). |
 | `JELLYFIN_USER_ID` | `""` | A Jellyfin user id. Required for library matching (the search endpoint is user-scoped). Scanning works without it. |
+| `JELLYFIN_NATIVE_PLAYLISTS` | `true` | Keep crate's playlists as real Jellyfin playlists (made through the API) instead of `.m3u` files. Jellyfin can't edit an `.m3u` playlist, so this is what lets you add songs to one in the app; they stay through syncs and are never pruned. Crate removes its old `.m3u` for a playlist the first time it moves it. Set `false` to go back to `.m3u` files. Navidrome always uses `.m3u`. |
 | `JELLYFIN_LIBRARY_ID` | `""` | Library id to scope rescans to. Unset triggers a full refresh: slower, zero setup. |
 | `EXTERNAL_LIBRARY_IDS` | `""` | Comma-separated ids of the libraries holding **your own** music. Every candidate lookup is scoped to these server-side, which is what makes it impossible for crate to match its own files. Blank disables library matching entirely. |
 | `MATCH_DURATION_TOLERANCE_MS` | `3000` | How far two durations may differ and still count as the same recording. `reconcile` uses a tighter 2s bound internally. |

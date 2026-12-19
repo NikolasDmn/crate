@@ -51,11 +51,12 @@ def test_prune_without_a_server_still_works(music_root, pool_track, monkeypatch)
     assert not path.exists()
 
 
-def test_jellyfin_lists_foreign_playlists_only(monkeypatch):
+def test_jellyfin_lists_foreign_playlists_only(music_root, monkeypatch):
     monkeypatch.setattr(settings, "media_server", "jellyfin")
     monkeypatch.setattr(settings, "jellyfin_url", "http://jf.example")
     monkeypatch.setattr(settings, "jellyfin_api_key", "k")
     monkeypatch.setattr(settings, "jellyfin_user_id", "u")
+    monkeypatch.setattr(settings, "jellyfin_native_playlists", False)
 
     def handler(request: httpx.Request) -> httpx.Response:
         path = request.url.path

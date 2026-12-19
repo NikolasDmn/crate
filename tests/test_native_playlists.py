@@ -1,0 +1,157 @@
+"""Crate keeps its playlists as real Jellyfin playlists, so songs added in
+Jellyfin can stay, and only songs from the source are ever removed."""
+
+from __future__ import annotations
+
+import json
+
+import httpx
+import pytest
+
+from crate import core, db, jellyfin, m3u, media
+from crate.config import settings
+
+
+class FakeJellyfin:
+    """Just enough of the Jellyfin API: a song library and playlists."""
+
+    def __init__(self):
+        self.songs = {}  # id -> path
+        self.playlists = {}  # id -> list of item ids
+        self.created = 0
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        path, q = request.url.path, dict(request.url.params)
+        if request.method == "GET" and path == "/Items":
+            if q.get("IncludeItemTypes") == "Audio":
+                items = [{"Id": i, "Path": p, "Name": "t"} for i, p in self.songs.items()]
+                return httpx.Response(200, json={"Items": items, "TotalRecordCount": len(items)})
+            return httpx.Response(200, json={"Items": [], "TotalRecordCount": 0})
+        if request.method == "GET" and path.startswith("/Items/") and path.count("/") == 2:
+            i = path.split("/")[2]
+            return httpx.Response(200, json={"Id": i, "Type": "Audio", "Path": self.songs[i], "Name": "t"})
+        if path.startswith("/Users/") and request.method == "GET":
+            i = path.split("/")[-1]
+            return httpx.Response(200, json={"Id": i, "Type": "Audio", "Path": self.songs[i], "Name": "t"})
+        if request.method == "POST" and path == "/Playlists":
+            body = json.loads(request.content)
+            self.created += 1
+            pid = f"pl{self.created}"
+            self.playlists[pid] = list(body["Ids"])
+            return httpx.Response(200, json={"Id": pid})
+        if request.method == "POST" and path == "/Library/Refresh":
+            return httpx.Response(204)
+        parts = path.strip("/").split("/")
+        if parts[0] == "Playlists" and parts[-1] == "Items":
+            pid = parts[1]
+            if pid not in self.playlists:
+                return httpx.Response(404)
+            if request.method == "GET":
+                items = [{"Id": i, "PlaylistItemId": f"e-{i}"} for i in self.playlists[pid]]
+                return httpx.Response(200, json={"Items": items, "TotalRecordCount": len(items)})
+            if request.method == "DELETE":
+                gone = {e[2:] for e in q["entryIds"].split(",")}
+                self.playlists[pid] = [i for i in self.playlists[pid] if i not in gone]
+                return httpx.Response(204)
+            if request.method == "POST":
+                self.playlists[pid] += q["ids"].split(",")
+                return httpx.Response(204)
+        if request.method == "DELETE" and parts[0] == "Items":
+            self.playlists.pop(parts[1], None)
+            return httpx.Response(204)
+        raise AssertionError(f"unexpected {request.method} {request.url}")
+
+
+@pytest.fixture
+def jf(monkeypatch, music_root):
+    fake = FakeJellyfin()
+    monkeypatch.setattr(settings, "media_server", "jellyfin")
+    monkeypatch.setattr(settings, "jellyfin_url", "http://jf.example")
+    monkeypatch.setattr(settings, "jellyfin_api_key", "k")
+    monkeypatch.setattr(settings, "jellyfin_user_id", "u")
+    monkeypatch.setattr(settings, "jellyfin_native_playlists", True)
+    real = httpx.Client
+    monkeypatch.setattr(
+        httpx, "Client",
+        lambda *a, **kw: real(*a, **{**kw, "transport": httpx.MockTransport(fake.handler)}),
+    )
+    jellyfin._NAME_IDS.update(at=0.0, ids={})
+    return fake
+
+
+def _put(conn, slug, items):
+    db.replace_playlist_items(conn, slug, items)
+
+
+def test_playlist_is_created_on_the_server_and_no_m3u_is_left(jf, playlist, pool_track):
+    song = pool_track(video_id="a", title="Mine")
+    jf.songs["s1"] = f"/media/music-misc/pool/{song.name}"
+    with db.get_conn() as conn:
+        _put(conn, "mix", [{"source": "pool", "video_id": "a"}])
+    m3u.regenerate("mix")
+    assert jf.playlists == {"pl1": ["s1"]}
+    assert not settings.m3u_path("mix").exists()
+
+
+def test_added_in_jellyfin_survives_sync_and_prune(jf, playlist, pool_track):
+    mine = pool_track(video_id="a", title="Mine")
+    other = pool_track(video_id="b", title="Other")
+    jf.songs.update(s1=f"/media/pool/{mine.name}", s2=f"/media/pool/{other.name}", s3="/media/lib/x.flac")
+    with db.get_conn() as conn:
+        _put(conn, "mix", [{"source": "pool", "video_id": "a"}])
+    m3u.regenerate("mix")
+
+    jf.playlists["pl1"] += ["s2", "s3"]  # someone adds two songs in the app
+
+    assert core.adopt_server_additions("mix") == 2
+    core._sync_membership("mix", [])  # the source now lists nothing
+    m3u.regenerate("mix")
+    with db.get_conn() as conn:
+        rows = db.playlist_items_for(conn, "mix")
+    assert {r["path"] for r in rows} == {str(other), "/media/lib/x.flac"}
+    assert jf.playlists["pl1"] == ["s2", "s3"]  # the source's song is gone, the adds stay
+    assert core._gc_orphan_pool_tracks() == 1  # only "Mine" is pruned
+    assert other.exists() and not mine.exists()
+
+
+def test_unchanged_playlist_is_not_touched(jf, playlist, pool_track):
+    song = pool_track(video_id="a", title="Mine")
+    jf.songs["s1"] = f"/media/pool/{song.name}"
+    with db.get_conn() as conn:
+        _put(conn, "mix", [{"source": "pool", "video_id": "a"}])
+    m3u.regenerate("mix")
+    jf.playlists["pl1"].append("zzz")  # sentinel: a rewrite would wipe it
+    jf.songs["zzz"] = "/x/zzz.mp3"
+    jf.playlists["pl1"].remove("zzz")
+    m3u.regenerate("mix")
+    assert jf.created == 1 and jf.playlists["pl1"] == ["s1"]
+
+
+def test_crate_playlists_do_not_count_as_foreign_for_prune(jf, playlist):
+    with db.get_conn() as conn:
+        db.set_native_playlist(conn, "mix", "pl1", ["s1"])
+    jf.playlists["pl1"] = ["s1"]
+    orig = jellyfin._get_json
+
+    def fake_get(path, params, timeout=15.0):
+        if path == "/Items":
+            return {"Items": [{"Id": "pl1", "Path": "/config/playlists/x/playlist.xml"}]}
+        raise AssertionError("crate's own playlist must not be read")
+
+    jellyfin._get_json = fake_get
+    try:
+        assert jellyfin.other_playlist_filenames({"mix"}) == set()
+    finally:
+        jellyfin._get_json = orig
+
+
+def test_removing_a_playlist_deletes_it_on_the_server(jf, playlist, pool_track):
+    song = pool_track(video_id="a", title="Mine")
+    jf.songs["s1"] = f"/media/pool/{song.name}"
+    with db.get_conn() as conn:
+        _put(conn, "mix", [{"source": "pool", "video_id": "a"}])
+    m3u.regenerate("mix")
+    core.remove_playlist("mix")
+    assert jf.playlists == {}
+    with db.get_conn() as conn:
+        assert db.get_native_playlist(conn, "mix") is None

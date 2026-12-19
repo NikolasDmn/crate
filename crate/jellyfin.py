@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import logging
+import time
 from pathlib import Path
 
 import httpx
 
+from . import db
 from .config import settings
 from .media import Album, Artist, Candidate, LookupFailed, Track
 
@@ -232,10 +234,14 @@ def other_playlist_filenames(crate_slugs: set[str]) -> set[str]:
         },
         timeout=30.0,
     )
+    with db.get_conn() as conn:
+        crate_native = db.native_server_ids(conn)
     names: set[str] = set()
     for pl in data.get("Items", []):
         path = pl.get("Path") or ""
         if path.lower().endswith(".m3u") and Path(path).stem in crate_slugs:
+            continue
+        if pl.get("Id") in crate_native:
             continue
         start = 0
         while True:
@@ -270,6 +276,10 @@ def find_playlist_for_slug(slug: str) -> str | None:
     """
     if not is_configured():
         raise LookupFailed("Jellyfin not configured")
+    if native_playlists():
+        with db.get_conn() as conn:
+            record = db.get_native_playlist(conn, slug)
+        return record["server_id"] if record else None
     base = settings.jellyfin_url.rstrip("/")
     try:
         with httpx.Client(timeout=20.0) as client:
@@ -458,3 +468,186 @@ async def _open_proxy(path: str, params: dict | None, range_header: str | None):
         await client.aclose()
         raise LookupFailed(f"Jellyfin request failed: {exc}") from exc
     return resp, client
+
+
+# --- native playlists ---------------------------------------------------------
+#
+# Jellyfin can't edit a playlist that is an .m3u file, so crate keeps its
+# playlists as real Jellyfin playlists and talks to them through the API.
+
+_IDS_PER_CALL = 100
+_PUBLISH_WAIT_SECONDS = 90
+_NAME_IDS: dict = {"at": 0.0, "ids": {}}
+
+
+def native_playlists() -> bool:
+    return settings.jellyfin_native_playlists and is_configured()
+
+
+def _send(method: str, path: str, *, params: dict | None = None, json_body: dict | None = None) -> httpx.Response:
+    url = f"{settings.jellyfin_url.rstrip('/')}{path}"
+    try:
+        with httpx.Client(timeout=30.0) as client:
+            resp = client.request(method, url, headers=_auth_headers(), params=params, json=json_body)
+        resp.raise_for_status()
+        return resp
+    except httpx.HTTPError as exc:
+        raise LookupFailed(f"Jellyfin request failed: {exc}") from exc
+
+
+def _audio_ids_by_name(*, fresh: bool = False) -> dict[str, str]:
+    """File name -> item id for every song the server has. Names, not paths,
+    because the two sides mount the files at different places. Cached for a
+    moment so a run of playlist updates asks once."""
+    if not fresh and time.monotonic() - _NAME_IDS["at"] < 30:
+        return _NAME_IDS["ids"]
+    ids: dict[str, str] = {}
+    start = 0
+    while True:
+        page = _get_json(
+            "/Items",
+            {
+                "userId": settings.jellyfin_user_id,
+                "IncludeItemTypes": "Audio",
+                "Recursive": "true",
+                "Fields": "Path",
+                "StartIndex": start,
+                "Limit": 5000,
+            },
+            timeout=60.0,
+        )
+        items = page.get("Items", [])
+        for item in items:
+            if item.get("Path"):
+                ids[Path(item["Path"]).name] = item["Id"]
+        start += len(items)
+        if not items or start >= page.get("TotalRecordCount", start):
+            break
+    _NAME_IDS.update(at=time.monotonic(), ids=ids)
+    return ids
+
+
+def _playlist_entries(playlist_id: str) -> list[dict]:
+    """(item id, entry id) for each row of a playlist, in order. Raises
+    LookupFailed; a 404 means the playlist is gone."""
+    out: list[dict] = []
+    start = 0
+    while True:
+        page = _get_json(
+            f"/Playlists/{playlist_id}/Items",
+            {"userId": settings.jellyfin_user_id, "StartIndex": start, "Limit": 1000},
+            timeout=30.0,
+        )
+        items = page.get("Items", [])
+        out.extend({"id": i["Id"], "entry": i.get("PlaylistItemId")} for i in items if i.get("Id"))
+        start += len(items)
+        if not items or start >= page.get("TotalRecordCount", start):
+            return out
+
+
+def _resolve_ids(rows: list[dict]) -> tuple[list[str], list[dict]]:
+    """Server ids for a playlist's rows, in order, plus the pool rows the
+    server doesn't know yet."""
+    by_name = _audio_ids_by_name()
+    ids: list[str] = []
+    missing: list[dict] = []
+    for row in rows:
+        if row["source"] == "external":
+            item_id = row.get("server_item_id")
+        else:
+            item_id = by_name.get(Path(row["path"]).name) if row.get("path") else None
+        if item_id:
+            if item_id not in ids:
+                ids.append(item_id)
+        elif row["source"] == "pool":
+            missing.append(row)
+    return ids, missing
+
+
+def sync_playlist(slug: str, title: str, rows: list[dict]) -> None:
+    """Make the server's playlist for `slug` hold exactly `rows`, in order,
+    creating it the first time. Songs crate just downloaded may not be in the
+    library yet: a scan is started and we wait a little for them. Songs still
+    unknown after that are left out until the next update."""
+    ids, missing = _resolve_ids(rows)
+    if missing:
+        trigger_scan()
+        deadline = time.monotonic() + _PUBLISH_WAIT_SECONDS
+        while missing and time.monotonic() < deadline:
+            time.sleep(5)
+            _audio_ids_by_name(fresh=True)
+            ids, missing = _resolve_ids(rows)
+        if missing:
+            log.warning("%s: %d song(s) not in Jellyfin yet, left out for now", slug, len(missing))
+
+    with db.get_conn() as conn:
+        record = db.get_native_playlist(conn, slug)
+    playlist_id = record["server_id"] if record else None
+    current: list[dict] = []
+    if playlist_id:
+        try:
+            current = _playlist_entries(playlist_id)
+        except LookupFailed:
+            playlist_id = None  # deleted on the server: make it again
+
+    if playlist_id is None:
+        resp = _send(
+            "POST",
+            "/Playlists",
+            json_body={
+                "Name": title,
+                "Ids": ids[:_IDS_PER_CALL],
+                "UserId": settings.jellyfin_user_id,
+                "MediaType": "Audio",
+            },
+        )
+        playlist_id = resp.json()["Id"]
+        rest = ids[_IDS_PER_CALL:]
+    elif [c["id"] for c in current] == ids:
+        rest = []
+    else:
+        entries = [c["entry"] for c in current if c["entry"]]
+        for i in range(0, len(entries), _IDS_PER_CALL):
+            _send(
+                "DELETE",
+                f"/Playlists/{playlist_id}/Items",
+                params={"entryIds": ",".join(entries[i : i + _IDS_PER_CALL])},
+            )
+        rest = ids
+    for i in range(0, len(rest), _IDS_PER_CALL):
+        _send(
+            "POST",
+            f"/Playlists/{playlist_id}/Items",
+            params={"ids": ",".join(rest[i : i + _IDS_PER_CALL]), "userId": settings.jellyfin_user_id},
+        )
+    with db.get_conn() as conn:
+        db.set_native_playlist(conn, slug, playlist_id, ids)
+
+
+def native_additions(slug: str) -> list[Track]:
+    """Songs on crate's native playlist that crate didn't put there, i.e.
+    somebody added them in Jellyfin."""
+    with db.get_conn() as conn:
+        record = db.get_native_playlist(conn, slug)
+    if record is None:
+        return []
+    ours = set(record["last_ids"])
+    extras = []
+    for entry in _playlist_entries(record["server_id"]):
+        if entry["id"] in ours:
+            continue
+        track = get_track(entry["id"])
+        if track is not None:
+            extras.append(track)
+    return extras
+
+
+def delete_native_playlist(slug: str) -> None:
+    with db.get_conn() as conn:
+        record = db.get_native_playlist(conn, slug)
+        db.delete_native_playlist(conn, slug)
+    if record is not None:
+        try:
+            _send("DELETE", f"/Items/{record['server_id']}")
+        except LookupFailed as exc:
+            log.warning("couldn't delete %s's Jellyfin playlist: %s", slug, exc)

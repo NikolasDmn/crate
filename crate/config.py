@@ -24,6 +24,10 @@ class Settings(BaseSettings):
     jellyfin_user_id: str = ""
     # Library (or item) id to scope scans to; if unset, a full library refresh is triggered.
     jellyfin_library_id: str = ""
+    # Keep crate's playlists as real Jellyfin playlists (made and updated
+    # through the API) instead of .m3u files. Jellyfin can't edit an .m3u
+    # playlist, so this is what lets songs be added to one from the app.
+    jellyfin_native_playlists: bool = True
     # Remote-path-mapping pair (same idea as Sonarr/Radarr), for when
     # Jellyfin mounts the same storage at a different in-container path than
     # crate's MUSIC_ROOT. DIAGNOSTICS ONLY as of v3 -- both v0.2 data-loss
