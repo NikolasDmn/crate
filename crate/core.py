@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import re
 import threading
+import time
 from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
@@ -37,6 +38,8 @@ from .tagging import (
 
 # The "[video_id]" suffix pool filenames carry, used to cross-check a file
 # against its DB row before claiming ownership of it.
+# A playlist file crate wrote this recently may not be re-read by the server yet.
+_ADOPT_SETTLE_SECONDS = 60
 _POOL_ID_RE = re.compile(r"\[([^\[\]]+)\]$")
 
 log = logging.getLogger(__name__)
@@ -382,6 +385,72 @@ def backfill_pool_markers() -> int:
     return stamped
 
 
+def adopt_server_additions(slug: str) -> int:
+    """Keep songs someone added to a crate playlist on the media server.
+
+    Crate rebuilds a playlist's m3u from its own database, so a song added
+    in Jellyfin would be wiped on the next sync. Before that rebuild, ask the
+    server what the playlist holds, and record anything crate didn't write
+    as a hand-added (manual) item. Manual items survive syncs and keep the
+    song's file out of a prune.
+
+    Best effort: if the server can't be asked, the playlist hasn't been
+    indexed, or crate rewrote the m3u a moment ago (the server may still show
+    the old one, which would look like additions that are really songs the
+    source just dropped), nothing is adopted. Returns how many were added.
+    """
+    if not media.is_configured():
+        return 0
+    m3u_path = settings.m3u_path(slug)
+    try:
+        if not m3u_path.exists() or time.time() - m3u_path.stat().st_mtime < _ADOPT_SETTLE_SECONDS:
+            return 0
+        playlist_id = media.find_playlist_for_slug(slug)
+        if not playlist_id:
+            return 0
+        item_ids = media.playlist_item_ids(playlist_id)
+        with db.get_conn() as conn:
+            rows = db.playlist_items_for(conn, slug)
+            known_ids = {r["server_item_id"] for r in rows if r.get("server_item_id")}
+            known_names = {Path(r["path"]).name for r in rows if r.get("path")}
+        extras = []
+        for item_id in item_ids:
+            if item_id in known_ids:
+                continue
+            track = media.get_track(item_id)
+            if track is None or Path(track.path).name in known_names:
+                continue
+            extras.append(track)
+    except media.LookupFailed as exc:
+        log.warning("couldn't check %s for songs added on the server: %s", slug, exc)
+        return 0
+    except Exception:  # noqa: BLE001 -- adoption must never break a sync
+        log.exception("checking %s for songs added on the server failed", slug)
+        return 0
+
+    added = 0
+    with db.get_conn() as conn:
+        for track in extras:
+            match = _POOL_ID_RE.search(Path(track.path).stem)
+            if match and db.get_pool_track(conn, match.group(1)) is not None:
+                item = {"source": "pool", "video_id": match.group(1)}
+            else:
+                external_id = db.upsert_external_track(
+                    conn,
+                    server_item_id=track.item_id,
+                    server_path=track.path,
+                    title=track.title,
+                    artist=track.artist,
+                    duration_ms=track.duration_ms,
+                )
+                item = {"source": "external", "external_id": external_id}
+            if db.append_playlist_item(conn, slug, item):
+                added += 1
+    if added:
+        log.info("kept %d song(s) added to %s on the media server", added, slug)
+    return added
+
+
 def _sync_membership(slug: str, entries: list, external: dict[str, int] | None = None) -> int:
     """Rebuild a playlist's membership from the live source playlist order.
 
@@ -531,6 +600,7 @@ def pull_generated(
                 replaygain.apply_replaygain([t.path for t in batch.tracks])
                 _record_pool_tracks(batch.tracks)
 
+            adopt_server_additions(slug)
             with db.get_conn() as conn:
                 members = []
                 for i in items:
@@ -651,6 +721,7 @@ def pull_playlist(
                 replaygain.apply_replaygain([t.path for t in batch.tracks])
                 _record_pool_tracks(batch.tracks)
 
+            adopt_server_additions(slug)
             _sync_membership(slug, entries, external)
             if settings.prune_removed:
                 _gc_orphan_pool_tracks()
