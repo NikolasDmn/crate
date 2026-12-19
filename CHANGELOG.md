@@ -8,6 +8,10 @@ All notable changes to this project are documented here. Format follows
 
 ### Fixed
 
+- Songs you add to a synced playlist in Jellyfin (or Navidrome) now stay.
+  Before each sync crate asks the server what the playlist holds and keeps
+  anything it didn't write as a hand-added song, so a sync only removes songs
+  that came from the source playlist, and a prune never deletes a kept one.
 - Daily mixes: when ListenBrainz has no quarter stats the mix uses this
   year's, then all-time listening. New-song slots are filled from
   ListenBrainz's weekly playlists and YouTube Music's radio as well as its

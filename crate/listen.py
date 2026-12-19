@@ -490,6 +490,9 @@ def _append(slug: str, item: dict) -> bool:
         with db.get_conn() as conn:
             if db.get_playlist_by_slug(conn, slug) is None:
                 raise AddError("That playlist is gone.")
+        # The m3u is rewritten below; keep what was added on the server first.
+        core.adopt_server_additions(slug)
+        with db.get_conn() as conn:
             added = db.append_playlist_item(conn, slug, item)
         if added:
             _finish_playlist(slug)

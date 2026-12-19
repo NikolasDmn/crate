@@ -450,7 +450,7 @@ home screen) and looks like the classic page, which is still at `/classic`.
 - **Playlists tab.** Import a YouTube playlist link, switch auto-sync on or
   off, check now, remove. Playlists made here have no YouTube playlist behind
   them, so they are never synced; songs added by hand to a synced playlist
-  survive its next sync.
+  (here, or in Jellyfin or Navidrome) survive its next sync.
 - **Recommended.** On a playlist, the Recommended button asks YouTube Music
   what plays after a sample of its songs, ranks songs several of them agree
   on first, and drops what is already in the playlist. Songs you own are
