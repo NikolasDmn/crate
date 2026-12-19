@@ -215,8 +215,8 @@ def sync_playlist(slug: str, title: str, rows: list[dict]) -> None:
     backend().sync_playlist(slug, title, rows)
 
 
-def native_additions(slug: str) -> list[Track]:
-    return backend().native_additions(slug)
+def native_changes(slug: str) -> tuple[list[Track], list[Track]]:
+    return backend().native_changes(slug)
 
 
 def delete_native_playlist(slug: str) -> None:
