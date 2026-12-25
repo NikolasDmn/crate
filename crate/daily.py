@@ -538,7 +538,7 @@ def refresh(mixes: list[Mix]) -> dict[str, str]:
             stale = [
                 p.slug
                 for p in db.list_playlists(conn)
-                if p.local and p.slug.startswith("daily-mix-") and p.slug not in keep
+                if p.local and not p.owner and p.slug.startswith("daily-mix-") and p.slug not in keep
             ]
         for slug in stale:
             core.remove_playlist(slug, purge=False)

@@ -6,9 +6,9 @@ from pathlib import Path
 
 import httpx
 
-from . import db
+from . import __version__, accounts, db
 from .config import settings
-from .media import Album, Artist, Candidate, LookupFailed, Track
+from .media import Account, Album, Artist, Candidate, LookupFailed, Track
 
 log = logging.getLogger(__name__)
 
@@ -18,6 +18,74 @@ def _auth_headers() -> dict[str, str]:
     authorization is switched back on; the Authorization header works on
     every version."""
     return {"Authorization": f'MediaBrowser Token="{settings.jellyfin_api_key}"'}
+
+
+# --- accounts ------------------------------------------------------------------
+
+
+def _account(user: dict) -> Account:
+    policy = user.get("Policy") or {}
+    return Account(id=user["Id"], name=user.get("Name") or "", admin=bool(policy.get("IsAdministrator")))
+
+
+def list_accounts(include_disabled: bool = False) -> list[Account]:
+    users = _get_json("/Users", {})
+    return [
+        _account(u)
+        for u in users
+        if u.get("Id") and (include_disabled or not (u.get("Policy") or {}).get("IsDisabled"))
+    ]
+
+
+def sign_in(name: str, password: str, private_ids) -> Account | None:
+    """Check a password with Jellyfin. The token it hands back is only used
+    here, to hide this person's older crate playlists (the API key can't
+    change an existing playlist), and is logged out again."""
+    base = settings.jellyfin_url.rstrip("/")
+    client_id = f'MediaBrowser Client="crate", Device="crate", DeviceId="crate-login", Version="{__version__}"'
+    try:
+        with httpx.Client(timeout=15.0) as client:
+            resp = client.post(
+                f"{base}/Users/AuthenticateByName",
+                headers={"Authorization": client_id},
+                json={"Username": name, "Pw": password},
+            )
+            if resp.status_code in (400, 401, 403):
+                return None
+            resp.raise_for_status()
+            body = resp.json()
+            account = _account(body["User"])
+            headers = {"Authorization": f'{client_id}, Token="{body["AccessToken"]}"'}
+            try:
+                for playlist_id in private_ids(account):
+                    done = client.post(
+                        f"{base}/Playlists/{playlist_id}", headers=headers, json={"IsPublic": False}
+                    )
+                    if done.status_code >= 400:
+                        log.warning("couldn't make playlist %s private (%s)", playlist_id, done.status_code)
+            finally:
+                client.post(f"{base}/Sessions/Logout", headers=headers)
+    except (httpx.HTTPError, ValueError, KeyError) as exc:
+        # The request carries the password: log the kind of failure only.
+        raise LookupFailed(f"Jellyfin sign-in failed: {type(exc).__name__}") from None
+    return account
+
+
+def _user_for_slug(slug: str) -> str:
+    """The Jellyfin user a crate playlist belongs to."""
+    with db.get_conn() as conn:
+        playlist = db.get_playlist_by_slug(conn, slug)
+    return (playlist.owner if playlist else "") or settings.jellyfin_user_id
+
+
+def _user_for_playlist(playlist_id: str) -> str:
+    with db.get_conn() as conn:
+        row = conn.execute(
+            "SELECT p.owner FROM native_playlists n JOIN playlists p ON p.slug = n.slug "
+            "WHERE n.server_id = ?",
+            (playlist_id,),
+        ).fetchone()
+    return (row["owner"] if row else "") or settings.jellyfin_user_id
 
 
 def scan_configured() -> bool:
@@ -202,7 +270,7 @@ def playlist_item_ids(playlist_item_id: str) -> list[str]:
             resp = client.get(
                 f"{base}/Playlists/{playlist_item_id}/Items",
                 headers=_auth_headers(),
-                params={"userId": settings.jellyfin_user_id, "Limit": 2000},
+                params={"userId": _user_for_playlist(playlist_item_id), "Limit": 2000},
             )
         resp.raise_for_status()
         return [i["Id"] for i in resp.json().get("Items", []) if i.get("Id")]
@@ -223,45 +291,45 @@ def other_playlist_filenames(crate_slugs: set[str]) -> set[str]:
     """
     if not is_configured():
         raise LookupFailed("Jellyfin not configured")
-    data = _get_json(
-        "/Items",
-        {
-            "userId": settings.jellyfin_user_id,
-            "IncludeItemTypes": "Playlist",
-            "Recursive": "true",
-            "Fields": "Path",
-            "Limit": 1000,
-        },
-        timeout=30.0,
-    )
     with db.get_conn() as conn:
         crate_native = db.native_server_ids(conn)
     names: set[str] = set()
-    for pl in data.get("Items", []):
-        path = pl.get("Path") or ""
-        if path.lower().endswith(".m3u") and Path(path).stem in crate_slugs:
-            continue
-        if pl.get("Id") in crate_native:
-            continue
-        start = 0
-        while True:
-            page = _get_json(
-                f"/Playlists/{pl['Id']}/Items",
-                {
-                    "userId": settings.jellyfin_user_id,
-                    "Fields": "Path",
-                    "StartIndex": start,
-                    "Limit": 1000,
-                },
-                timeout=30.0,
-            )
-            items = page.get("Items", [])
-            for item in items:
-                if item.get("Path"):
-                    names.add(Path(item["Path"]).name)
-            start += len(items)
-            if not items or start >= page.get("TotalRecordCount", start):
-                break
+    seen: set[str] = set()
+    # A private playlist is only visible to its user, so ask as each of them.
+    users = [settings.jellyfin_user_id] + [a.id for a in list_accounts(include_disabled=True)]
+    for user_id in dict.fromkeys(users):
+        data = _get_json(
+            "/Items",
+            {
+                "userId": user_id,
+                "IncludeItemTypes": "Playlist",
+                "Recursive": "true",
+                "Fields": "Path",
+                "Limit": 1000,
+            },
+            timeout=30.0,
+        )
+        for pl in data.get("Items", []):
+            path = pl.get("Path") or ""
+            if path.lower().endswith(".m3u") and Path(path).stem in crate_slugs:
+                continue
+            if pl.get("Id") in crate_native or pl.get("Id") in seen:
+                continue
+            seen.add(pl["Id"])
+            start = 0
+            while True:
+                page = _get_json(
+                    f"/Playlists/{pl['Id']}/Items",
+                    {"userId": user_id, "Fields": "Path", "StartIndex": start, "Limit": 1000},
+                    timeout=30.0,
+                )
+                items = page.get("Items", [])
+                for item in items:
+                    if item.get("Path"):
+                        names.add(Path(item["Path"]).name)
+                start += len(items)
+                if not items or start >= page.get("TotalRecordCount", start):
+                    break
     return names
 
 
@@ -527,7 +595,7 @@ def _audio_ids_by_name(*, fresh: bool = False) -> dict[str, str]:
     return ids
 
 
-def _playlist_entries(playlist_id: str) -> list[dict]:
+def _playlist_entries(playlist_id: str, user_id: str) -> list[dict]:
     """(item id, entry id) for each row of a playlist, in order. Raises
     LookupFailed; a 404 means the playlist is gone."""
     out: list[dict] = []
@@ -535,7 +603,7 @@ def _playlist_entries(playlist_id: str) -> list[dict]:
     while True:
         page = _get_json(
             f"/Playlists/{playlist_id}/Items",
-            {"userId": settings.jellyfin_user_id, "StartIndex": start, "Limit": 1000},
+            {"userId": user_id, "StartIndex": start, "Limit": 1000},
             timeout=30.0,
         )
         items = page.get("Items", [])
@@ -580,6 +648,7 @@ def sync_playlist(slug: str, title: str, rows: list[dict]) -> None:
         if missing:
             log.warning("%s: %d song(s) not in Jellyfin yet, left out for now", slug, len(missing))
 
+    user_id = _user_for_slug(slug)
     with db.get_conn() as conn:
         record = db.get_native_playlist(conn, slug)
     playlist_id = record["server_id"] if record else None
@@ -587,21 +656,21 @@ def sync_playlist(slug: str, title: str, rows: list[dict]) -> None:
     current: list[dict] = []
     if playlist_id:
         try:
-            current = _playlist_entries(playlist_id)
+            current = _playlist_entries(playlist_id, user_id)
         except LookupFailed:
             playlist_id = None  # deleted on the server: make it again
 
     if playlist_id is None:
-        resp = _send(
-            "POST",
-            "/Playlists",
-            json_body={
-                "Name": title,
-                "Ids": ids[:_IDS_PER_CALL],
-                "UserId": settings.jellyfin_user_id,
-                "MediaType": "Audio",
-            },
-        )
+        body = {
+            "Name": title,
+            "Ids": ids[:_IDS_PER_CALL],
+            "UserId": user_id,
+            "MediaType": "Audio",
+        }
+        # Jellyfin makes a playlist public unless told otherwise.
+        if accounts.enabled() or user_id != settings.jellyfin_user_id:
+            body["IsPublic"] = False
+        resp = _send("POST", "/Playlists", json_body=body)
         playlist_id = resp.json()["Id"]
         with db.get_conn() as conn:
             db.set_native_playlist(conn, slug, playlist_id, [], settled=False)
@@ -625,7 +694,7 @@ def sync_playlist(slug: str, title: str, rows: list[dict]) -> None:
         _send(
             "POST",
             f"/Playlists/{playlist_id}/Items",
-            params={"ids": ",".join(rest[i : i + _IDS_PER_CALL]), "userId": settings.jellyfin_user_id},
+            params={"ids": ",".join(rest[i : i + _IDS_PER_CALL]), "userId": user_id},
         )
     with db.get_conn() as conn:
         db.set_native_playlist(conn, slug, playlist_id, ids)
@@ -641,7 +710,7 @@ def native_changes(slug: str) -> tuple[list[Track], list[Track]]:
     if record is None:
         return [], []
     ours = record["last_ids"]
-    now = [e["id"] for e in _playlist_entries(record["server_id"])]
+    now = [e["id"] for e in _playlist_entries(record["server_id"], _user_for_slug(slug))]
     added = [t for t in (get_track(i) for i in now if i not in set(ours)) if t is not None]
     removed = []
     if record["settled"]:

@@ -46,4 +46,5 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=150s \
     CMD curl -f http://localhost:8000/health || exit 1
 
 ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]
-CMD ["uvicorn", "crate.api:app", "--host", "0.0.0.0", "--port", "8000"]
+# No proxy-header rewriting: AUTH_MODE=proxy must see who really connected.
+CMD ["uvicorn", "crate.api:app", "--host", "0.0.0.0", "--port", "8000", "--no-proxy-headers"]

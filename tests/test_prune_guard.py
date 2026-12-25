@@ -60,6 +60,8 @@ def test_jellyfin_lists_foreign_playlists_only(music_root, monkeypatch):
 
     def handler(request: httpx.Request) -> httpx.Response:
         path = request.url.path
+        if path == "/Users":
+            return httpx.Response(200, json=[{"Id": "u", "Name": "me"}])
         if path == "/Items":
             return httpx.Response(200, json={"Items": [
                 {"Id": "p1", "Path": "/media/music-misc/playlists/mix.m3u"},

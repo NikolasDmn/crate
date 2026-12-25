@@ -12,14 +12,31 @@ from .config import settings
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS playlists (
-    yt_id           TEXT PRIMARY KEY,
+    yt_id           TEXT NOT NULL,
     slug            TEXT UNIQUE NOT NULL,
     title           TEXT NOT NULL,
     url             TEXT NOT NULL,
     synced          INTEGER NOT NULL DEFAULT 0,
     interval_hours  REAL,
     last_checked    TEXT,
-    created_at      TEXT NOT NULL
+    created_at      TEXT NOT NULL,
+    -- Media server user id. Empty is the server's owner (see accounts.py).
+    owner           TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (owner, yt_id)
+);
+
+-- People who have signed in, and their sessions. No passwords or media
+-- server tokens: a session is only the hash of a random cookie value.
+CREATE TABLE IF NOT EXISTS users (
+    id          TEXT PRIMARY KEY,
+    name        TEXT NOT NULL,
+    admin       INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS sessions (
+    token_hash  TEXT PRIMARY KEY,
+    user_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    expires_at  REAL NOT NULL
 );
 
 -- A playlist crate keeps natively on the media server: the server's id for
@@ -41,7 +58,8 @@ CREATE TABLE IF NOT EXISTS jobs (
     current     INTEGER,
     total       INTEGER,
     created_at  TEXT NOT NULL,
-    updated_at  TEXT NOT NULL
+    updated_at  TEXT NOT NULL,
+    owner       TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS runs (
@@ -208,7 +226,37 @@ def get_conn() -> Iterator[sqlite3.Connection]:
         conn.close()
 
 
+_PLAYLIST_COLUMNS = "yt_id, slug, title, url, synced, interval_hours, last_checked, created_at"
+
+
+def _add_playlist_owners() -> None:
+    """Rebuild `playlists` with an owner, keyed by (owner, yt_id) so two
+    people can import the same YouTube playlist. Existing rows go to the
+    server's owner. The database is copied aside first."""
+    with get_conn() as conn:
+        cols = {row["name"] for row in conn.execute("PRAGMA table_info(playlists)")}
+        if not cols or "owner" in cols:
+            return
+        copy = sqlite3.connect(settings.state_dir / "state.db.pre-accounts")
+        try:
+            conn.backup(copy)
+        finally:
+            copy.close()
+        start = SCHEMA.index("CREATE TABLE IF NOT EXISTS playlists (")
+        create = SCHEMA[start : SCHEMA.index("\n);", start) + 3]
+        conn.execute("BEGIN")
+        conn.execute("ALTER TABLE playlists RENAME TO playlists_old")
+        conn.execute(create)
+        conn.execute(
+            f"INSERT INTO playlists ({_PLAYLIST_COLUMNS}) "
+            f"SELECT {_PLAYLIST_COLUMNS} FROM playlists_old"
+        )
+        conn.execute("DROP TABLE playlists_old")
+
+
 def init_db() -> None:
+    settings.ensure_dirs()
+    _add_playlist_owners()
     with get_conn() as conn:
         conn.executescript(SCHEMA)
         # Defensive migration for pre-existing dbs from before progress tracking.
@@ -216,6 +264,8 @@ def init_db() -> None:
         for col in ("current", "total"):
             if col not in existing_cols:
                 conn.execute(f"ALTER TABLE jobs ADD COLUMN {col} INTEGER")
+        if "owner" not in existing_cols:
+            conn.execute("ALTER TABLE jobs ADD COLUMN owner TEXT NOT NULL DEFAULT ''")
         want_cols = {row["name"] for row in conn.execute("PRAGMA table_info(wants)")}
         for col in ("mb_artist_id", "mb_release_group_id", "album_title"):
             if col not in want_cols:
@@ -253,6 +303,7 @@ class Playlist:
     interval_hours: Optional[float]
     last_checked: Optional[str]
     created_at: str
+    owner: str = ""
 
     @property
     def local(self) -> bool:
@@ -270,19 +321,33 @@ class Playlist:
             interval_hours=row["interval_hours"],
             last_checked=row["last_checked"],
             created_at=row["created_at"],
+            owner=row["owner"],
         )
 
 
-def slug_taken_by_other(conn: sqlite3.Connection, slug: str, yt_id: str) -> bool:
+def get_playlist_by_yt_id(
+    conn: sqlite3.Connection, yt_id: str, owner: str = ""
+) -> Optional[Playlist]:
     row = conn.execute(
-        "SELECT yt_id FROM playlists WHERE slug = ? AND yt_id != ?", (slug, yt_id)
+        "SELECT * FROM playlists WHERE owner = ? AND yt_id = ?", (owner, yt_id)
     ).fetchone()
-    return row is not None
-
-
-def get_playlist_by_yt_id(conn: sqlite3.Connection, yt_id: str) -> Optional[Playlist]:
-    row = conn.execute("SELECT * FROM playlists WHERE yt_id = ?", (yt_id,)).fetchone()
     return Playlist.from_row(row) if row else None
+
+
+def unique_slug(conn: sqlite3.Connection, base: str, owner: str = "", suffix: str = "") -> str:
+    """A slug nobody has. Slugs are shared by everyone, since they name the
+    .m3u files. `daily-mix-*` belongs to the server owner's daily mixes."""
+    if owner and base.startswith("daily-mix"):
+        base = f"my-{base}"
+    if not slug_exists(conn, base):
+        return base
+    if suffix:
+        base = f"{base}-{suffix}"
+    slug, n = base, 1
+    while slug_exists(conn, slug):
+        n += 1
+        slug = f"{base}-{n}"
+    return slug
 
 
 def get_playlist_by_slug(conn: sqlite3.Connection, slug: str) -> Optional[Playlist]:
@@ -290,38 +355,43 @@ def get_playlist_by_slug(conn: sqlite3.Connection, slug: str) -> Optional[Playli
     return Playlist.from_row(row) if row else None
 
 
-def list_playlists(conn: sqlite3.Connection) -> list[Playlist]:
-    rows = conn.execute("SELECT * FROM playlists ORDER BY created_at DESC").fetchall()
+def list_playlists(conn: sqlite3.Connection, owner: Optional[str] = None) -> list[Playlist]:
+    """Everyone's playlists, or one person's when `owner` is given."""
+    rows = conn.execute(
+        "SELECT * FROM playlists WHERE ? IS NULL OR owner = ? ORDER BY created_at DESC",
+        (owner, owner),
+    ).fetchall()
     return [Playlist.from_row(r) for r in rows]
 
 
 def upsert_playlist(
-    conn: sqlite3.Connection, *, yt_id: str, slug: str, title: str, url: str
+    conn: sqlite3.Connection, *, yt_id: str, slug: str, title: str, url: str, owner: str = ""
 ) -> Playlist:
-    existing = get_playlist_by_yt_id(conn, yt_id)
-    if existing:
+    if get_playlist_by_yt_id(conn, yt_id, owner):
         conn.execute(
-            "UPDATE playlists SET title = ?, url = ? WHERE yt_id = ?",
-            (title, url, yt_id),
+            "UPDATE playlists SET title = ?, url = ? WHERE owner = ? AND yt_id = ?",
+            (title, url, owner, yt_id),
         )
-        return get_playlist_by_yt_id(conn, yt_id)  # type: ignore[return-value]
-    conn.execute(
-        "INSERT INTO playlists (yt_id, slug, title, url, synced, created_at) "
-        "VALUES (?, ?, ?, ?, 0, ?)",
-        (yt_id, slug, title, url, _now()),
-    )
-    return get_playlist_by_yt_id(conn, yt_id)  # type: ignore[return-value]
+    else:
+        conn.execute(
+            "INSERT INTO playlists (yt_id, slug, title, url, synced, created_at, owner) "
+            "VALUES (?, ?, ?, ?, 0, ?, ?)",
+            (yt_id, slug, title, url, _now(), owner),
+        )
+    return get_playlist_by_yt_id(conn, yt_id, owner)  # type: ignore[return-value]
 
 
-def create_local_playlist(conn: sqlite3.Connection, *, slug: str, title: str) -> Playlist:
+def create_local_playlist(
+    conn: sqlite3.Connection, *, slug: str, title: str, owner: str = ""
+) -> Playlist:
     """A playlist that exists only in crate (and the m3u Jellyfin reads)."""
     yt_id = f"{LOCAL_PREFIX}{uuid.uuid4().hex[:12]}"
     conn.execute(
-        "INSERT INTO playlists (yt_id, slug, title, url, synced, created_at) "
-        "VALUES (?, ?, ?, '', 0, ?)",
-        (yt_id, slug, title, _now()),
+        "INSERT INTO playlists (yt_id, slug, title, url, synced, created_at, owner) "
+        "VALUES (?, ?, ?, '', 0, ?, ?)",
+        (yt_id, slug, title, _now(), owner),
     )
-    return get_playlist_by_yt_id(conn, yt_id)  # type: ignore[return-value]
+    return get_playlist_by_yt_id(conn, yt_id, owner)  # type: ignore[return-value]
 
 
 def get_native_playlist(conn: sqlite3.Connection, slug: str) -> Optional[dict]:
@@ -668,13 +738,15 @@ def due_for_sync(conn: sqlite3.Connection, default_interval_hours: float) -> lis
 # --- jobs -----------------------------------------------------------------
 
 
-def create_job(conn: sqlite3.Connection, *, url: Optional[str] = None, slug: Optional[str] = None) -> str:
+def create_job(
+    conn: sqlite3.Connection, *, url: Optional[str] = None, slug: Optional[str] = None, owner: str = ""
+) -> str:
     job_id = uuid.uuid4().hex
     now = _now()
     conn.execute(
-        "INSERT INTO jobs (id, slug, url, status, message, created_at, updated_at) "
-        "VALUES (?, ?, ?, 'pending', '', ?, ?)",
-        (job_id, slug, url, now, now),
+        "INSERT INTO jobs (id, slug, url, status, message, created_at, updated_at, owner) "
+        "VALUES (?, ?, ?, 'pending', '', ?, ?, ?)",
+        (job_id, slug, url, now, now, owner),
     )
     return job_id
 

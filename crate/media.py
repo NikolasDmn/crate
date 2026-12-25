@@ -76,6 +76,15 @@ class Artist:
     art_id: str
 
 
+@dataclass
+class Account:
+    """A person with a login on the media server."""
+
+    id: str
+    name: str
+    admin: bool = False
+
+
 class MediaServer(Protocol):
     """The functions a backend module provides. Every network failure is
     raised as LookupFailed; "not found" is a return value (None or [])."""
@@ -88,6 +97,14 @@ class MediaServer(Protocol):
 
     def trigger_scan(self) -> None:
         """Ask the server to pick up new files. Best effort, never raises."""
+
+    def sign_in(self, name: str, password: str, private_ids) -> Account | None:
+        """The account, or None if the name or password is wrong. Keeps
+        neither. `private_ids(account)` lists the server playlists to hide
+        from other people, for a server where only their user can."""
+
+    def list_accounts(self, include_disabled: bool = False) -> list[Account]:
+        """The server's users."""
 
     def search_external(self, title: str, limit: int = 25) -> list[Candidate]:
         """Songs matching `title` in the user's OWN libraries only
@@ -156,6 +173,22 @@ def is_configured() -> bool:
 
 def trigger_scan() -> None:
     backend().trigger_scan()
+
+
+def sign_in(name: str, password: str, private_ids) -> Account | None:
+    return backend().sign_in(name, password, private_ids)
+
+
+def list_accounts(include_disabled: bool = False) -> list[Account]:
+    return backend().list_accounts(include_disabled)
+
+
+def assign_owner(slug: str) -> None:
+    """Give crate's playlist to its owner on a server that can't be told when
+    it is made (Navidrome, which imports the .m3u). Best effort."""
+    fn = getattr(backend(), "assign_owner", None)
+    if fn:
+        fn(slug)
 
 
 def search_external(title: str, limit: int = 25) -> list[Candidate]:

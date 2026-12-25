@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>crate: sign in</title>
+  <meta name="theme-color" content="#0d0c0c">
+  <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/login.css">
+</head>
+<body>
+  <form id="login">
+    <h1><img src="/static/icon.svg" alt="" width="20" height="20"> CRATE</h1>
+    <p>Sign in with your music server account.</p>
+    <input name="username" placeholder="name" autocomplete="username" autocapitalize="off" required aria-label="Name">
+    <input name="password" type="password" placeholder="password" autocomplete="current-password" aria-label="Password">
+    <button type="submit">Sign in</button>
+    <p id="error" role="alert"></p>
+  </form>
+  <script src="/static/login.js"></script>
+</body>
+</html>
