@@ -504,7 +504,7 @@ home screen) and looks like the classic page, which is still at `/classic`.
   browser). A YouTube song is fetched by crate first (a few seconds, shown as
   "fetching") into a small play cache, then played the same way.
 - **Player.** Big art, seek bar, previous/next, shuffle, repeat, volume
-  (desktop), a queue you can reorder and trim, "play next" and "add to
+  (desktop), a sleep timer, a queue you can reorder and trim, "play next" and "add to
   queue" on any song, and Play / Shuffle / Queue all on any album or
   playlist.
 - **Picking up.** Before you type, the Search tab shows the songs you played
