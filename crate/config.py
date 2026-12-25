@@ -28,6 +28,9 @@ class Settings(BaseSettings):
     auth_trusted_proxies: str = ""
     auth_proxy_header: str = "X-authentik-username"
     auth_session_days: int = 30
+    # For your own monitoring scripts, which can't sign in. Read-only, and
+    # only the routes in accounts.SERVICE_ROUTES. Empty turns it off.
+    auth_service_token: str = ""
 
     jellyfin_url: str = ""
     jellyfin_api_key: str = ""

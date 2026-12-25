@@ -357,3 +357,34 @@ def test_parallel_guesses_cannot_pass_the_limit():
         allowed = list(pool.map(lambda _: auth_api._take_try(("1.2.3.4", "nick")), range(100)))
     assert sum(allowed) == auth_api._MAX_FAILURES
     auth_api._failures.clear()
+
+
+TOKEN = "t" * 32
+
+
+@pytest.mark.parametrize("mode", ["server", "proxy"])
+def test_the_service_token_reads_two_routes_and_nothing_else(server, monkeypatch, mode):
+    monkeypatch.setattr(settings, "auth_mode", mode)
+    monkeypatch.setattr(settings, "auth_trusted_proxies", "10.0.0.0/24")
+    monkeypatch.setattr(settings, "auth_service_token", TOKEN)
+    with db.get_conn() as conn:
+        db.create_local_playlist(conn, slug="mine", title="Mine")
+        db.create_local_playlist(conn, slug="hers", title="Hers", owner="ana-id")
+    client = _client()
+    head = {"X-Crate-Service-Token": TOKEN}
+    assert [p["slug"] for p in client.get("/playlists", headers=head).json()] == ["mine"]
+    assert client.get("/fingerprint/status", headers=head).status_code == 200
+    refused = (401, 403)
+    for method, path in (("get", "/listen/api/playlists"), ("get", "/playlists/mine/runs"),
+                         ("get", "/events"), ("get", "/reconcile/preview"),
+                         ("delete", "/playlists/mine"), ("post", "/fingerprint/index")):
+        assert client.request(method, path, headers=head).status_code in refused, path
+    for bad in ("x" * 32, TOKEN[:-1], ""):
+        assert client.get("/playlists", headers={"X-Crate-Service-Token": bad}).status_code in refused
+
+
+def test_no_service_token_unless_set_and_a_short_one_is_refused(server_mode, monkeypatch):
+    assert _client().get("/playlists", headers={"X-Crate-Service-Token": ""}).status_code == 401
+    monkeypatch.setattr(settings, "auth_service_token", "short")
+    with pytest.raises(RuntimeError):
+        accounts.check_config()

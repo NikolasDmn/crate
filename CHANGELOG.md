@@ -12,6 +12,8 @@ All notable changes to this project are documented here. Format follows
   Navidrome account, or let a reverse proxy such as Authentik say who you are.
   The library stays shared; each person's playlists are their own. Off by
   default. Existing playlists belong to the server owner.
+- `AUTH_SERVICE_TOKEN`: a read-only token for monitoring scripts when accounts
+  are on.
 
 ### Security
 

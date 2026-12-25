@@ -34,6 +34,10 @@ COOKIE = "crate_session"
 # it needs, and the files a phone fetches without cookies to install the app.
 _PUBLIC = {"/health", "/login", "/auth/login", "/listen-sw.js", "/listen/manifest.webmanifest"}
 _PUBLIC_PREFIXES = ("/static/",)
+SERVICE_HEADER = "x-crate-service-token"
+# All a service token can do: GET these, seeing the server owner's playlists.
+SERVICE_ROUTES = {"/playlists", "/fingerprint/status"}
+_MIN_TOKEN = 24
 
 
 @dataclass(frozen=True)
@@ -243,6 +247,16 @@ def proxy_viewer(peer: str | None, name: str | None) -> Viewer | None:
     return viewer_for(account) if account else None
 
 
+def service_viewer(method: str, path: str, token: str | None) -> Viewer | None:
+    expected = settings.auth_service_token.strip()
+    if not expected or not token or method != "GET" or path not in SERVICE_ROUTES:
+        return None
+    if not secrets.compare_digest(token.encode(), expected.encode()):
+        return None
+    # Admin only matters for /fingerprint/status, the one admin route listed.
+    return Viewer(owner="", admin=True, name="service")
+
+
 # --- the gate -----------------------------------------------------------------
 
 
@@ -260,6 +274,9 @@ def check_config() -> None:
         raise RuntimeError(
             "AUTH_MODE needs JELLYFIN_NATIVE_PLAYLISTS=true: everyone can see .m3u playlists"
         )
+    token = settings.auth_service_token.strip()
+    if token and len(token) < _MIN_TOKEN:
+        raise RuntimeError(f"AUTH_SERVICE_TOKEN needs at least {_MIN_TOKEN} characters")
     if current == "proxy" and not _trusted_networks():
         raise RuntimeError("AUTH_MODE=proxy needs AUTH_TRUSTED_PROXIES")
 
@@ -295,6 +312,11 @@ class AccountsMiddleware:
             return await self.app(scope, receive, send)
 
         from starlette.concurrency import run_in_threadpool
+
+        service = service_viewer(request.method, path, request.headers.get(SERVICE_HEADER))
+        if service is not None:
+            scope.setdefault("state", {})["viewer"] = service
+            return await self.app(scope, receive, send)
 
         try:
             if mode() == "proxy":

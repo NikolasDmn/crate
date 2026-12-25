@@ -192,6 +192,7 @@ services:
       - AUTH_TRUSTED_PROXIES=${AUTH_TRUSTED_PROXIES:-}
       - AUTH_PROXY_HEADER=${AUTH_PROXY_HEADER:-X-authentik-username}
       - AUTH_SESSION_DAYS=${AUTH_SESSION_DAYS:-30}
+      - AUTH_SERVICE_TOKEN=${AUTH_SERVICE_TOKEN:-}
       - SYNC_INTERVAL_HOURS=${SYNC_INTERVAL_HOURS:-12}
       - AUDIO_QUALITY=${AUDIO_QUALITY:-320k}
 ```
@@ -287,6 +288,11 @@ A proxy in front of crate must keep the `Host` header (or set
 `server` mode behind a proxy, set `AUTH_TRUSTED_PROXIES` too, so the sign-in
 limit counts each person's own address.
 
+**Monitoring scripts** can't sign in. Set `AUTH_SERVICE_TOKEN` to at least 24
+random characters (`openssl rand -hex 32`) and send it as
+`X-Crate-Service-Token`. It only allows `GET /playlists` (the server owner's
+playlists) and `GET /fingerprint/status`. `/health` needs nothing.
+
 **What happens to your playlists.** Everything that exists when you turn
 accounts on belongs to the server owner: the `JELLYFIN_USER_ID` user, or
 `NAVIDROME_USERNAME`. Nothing is moved, and crate copies its database to
@@ -320,6 +326,7 @@ silently skipped if unconfigured.
 | `AUTH_TRUSTED_PROXIES` | `""` | Addresses or networks of the proxy, for `AUTH_MODE=proxy`. |
 | `AUTH_PROXY_HEADER` | `X-authentik-username` | Header the proxy puts the user name in. |
 | `AUTH_SESSION_DAYS` | `30` | How long a sign-in lasts in `server` mode. |
+| `AUTH_SERVICE_TOKEN` | `""` | Read-only token for monitoring scripts. See [Accounts](#accounts). |
 | `MEDIA_SERVER` | `jellyfin` | `jellyfin` or `navidrome`. See [Using Navidrome](#using-navidrome). |
 | `NAVIDROME_URL`, `NAVIDROME_USERNAME`, `NAVIDROME_PASSWORD` | `""` | Navidrome login, used when `MEDIA_SERVER=navidrome`. |
 | `JELLYFIN_URL` | `""` | Base URL of your Jellyfin server. Leave unset to disable Jellyfin integration entirely. |
