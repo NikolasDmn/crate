@@ -6,6 +6,12 @@ All notable changes to this project are documented here. Format follows
 
 ## [Unreleased]
 
+### Added
+
+- The listen page picks up where you left off: the queue and your place in the
+  song survive closing the app, and the Search tab shows what you played last
+  and your playlists. Kept on the device, per account, and cleared on sign out.
+
 ### Changed
 
 - The Playlists tab shows your playlists first; upgrade picks fold up below

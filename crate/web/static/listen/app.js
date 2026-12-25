@@ -193,6 +193,64 @@ function artistCard(a) {
   return h("button", { class: "card artist", onclick: () => { $("#q").value = a.name; runSearch(a.name); } }, art(a.art, "art round"), h("b", {}, a.name));
 }
 
+// --- pick up where you left off --------------------------------------------------
+// Kept on this device, per account: the queue, where the song was, and what was
+// played lately. A phone drops a background web app whenever it likes.
+
+let storeKey = "crate:";
+function load(name, fallback) {
+  try { return JSON.parse(localStorage.getItem(storeKey + name)) ?? fallback; }
+  catch { return fallback; }
+}
+function store(name, value) {
+  try { localStorage.setItem(storeKey + name, JSON.stringify(value)); }
+  catch { /* full or blocked: resuming is a nicety */ }
+}
+// A YouTube song's cached audio can be cleared, so it is fetched again.
+const keep = (t) => (t.source === "youtube" ? { ...t, src: null } : t);
+
+let savedQueue = "";
+function saveQueue() {
+  const at = state.resume ? state.resume.at : state.fetching ? 0 : Math.floor(audio.currentTime || 0);
+  // A very long queue is cut around the song that is on.
+  const from = Math.max(0, state.index - 100);
+  const data = { queue: state.queue.slice(from, from + 500).map(keep), index: state.index - from, at };
+  const text = JSON.stringify(data);
+  if (text === savedQueue) return;
+  savedQueue = text;
+  store("queue", data);
+}
+
+function restoreQueue() {
+  const data = load("queue", null);
+  if (!data?.queue?.[data.index]) return;
+  state.queue = data.queue;
+  state.index = data.index;
+  state.resume = { track: current(), at: data.at || 0 };
+  paintTrack();
+}
+
+function remember(track) {
+  store("recent", [keep(track), ...load("recent", []).filter((t) => t.id !== track.id)].slice(0, 20));
+}
+
+// The search tab before you type: what you played last and your playlists.
+async function showHome() {
+  const box = $("#results");
+  const seq = ++searchSeq;
+  const paint = (lists) => {
+    const recent = load("recent", []).slice(0, 8);
+    const parts = [];
+    if (recent.length) parts.push(h("h2", {}, "Jump back in"), songList(recent));
+    if (lists.length) parts.push(h("h2", {}, "Your playlists"), h("div", { class: "shelf" }, lists.map((p) =>
+      h("button", { class: "card", onclick: () => openPlaylist(p) }, art(p.cover, "art sq"), h("b", {}, p.title)))));
+    box.replaceChildren(...(parts.length ? parts : [h("p", { class: "hint" }, HINT)]));
+  };
+  paint(state.playlists);
+  try { state.playlists = await L("/playlists"); } catch { return; }
+  if (seq === searchSeq) paint(state.playlists);
+}
+
 // --- search ---------------------------------------------------------------------------
 
 const HINT = "Search your library and YouTube Music together. Songs you already own come first.";
@@ -200,7 +258,7 @@ let searchSeq = 0;
 async function runSearch(term) {
   term = term.trim();
   const box = $("#results");
-  if (term.length < 2) { box.replaceChildren(h("p", { class: "hint" }, HINT)); return; }
+  if (term.length < 2) { showHome(); return; }
   const seq = ++searchSeq;
   box.replaceChildren(h("p", { class: "hint" }, "searching…"));
   let data;
@@ -621,6 +679,8 @@ async function play(i) {
   state.index = i;
   state.played.add(state.queue[i]);
   const t = current();
+  if (state.resume && state.resume.track !== t) state.resume = null;
+  remember(t);
   const token = ++playToken;
   audio.loop = false;
   paintTrack();
@@ -736,8 +796,20 @@ function prev() {
 }
 function toggle() {
   if (!current() || state.fetching) return;
+  // Restored after a reload: nothing is loaded into the player yet.
+  if (!audio.getAttribute("src")) { play(state.index); return; }
   if (audio.paused) audio.play().catch(() => {}); else audio.pause();
 }
+
+// Back to where the restored song was. Not on the silent placeholder.
+audio.addEventListener("loadedmetadata", () => {
+  if (!state.resume || state.fetching) return;
+  audio.currentTime = state.resume.at;
+  state.resume = null;
+});
+setInterval(saveQueue, 3000);
+window.addEventListener("pagehide", saveQueue);
+audio.addEventListener("pause", saveQueue);
 
 audio.addEventListener("play", () => { if (!state.fetching) setPlaying(true); });
 audio.addEventListener("pause", () => { if (!state.fetching) setPlaying(false); });
@@ -869,6 +941,7 @@ $("#player-close").addEventListener("click", closeTop);
 function show(view) {
   for (const v of document.querySelectorAll(".view")) v.hidden = v.id !== `view-${view}`;
   for (const b of document.querySelectorAll("#nav button")) b.classList.toggle("on", b.dataset.view === view);
+  if (view === "search" && $("#q").value.trim().length < 2) showHome();
   if (view === "playlists") { renderPlaylists(); loadUpgrades(); }
   if (view === "activity") renderActivity();
   window.scrollTo(0, 0);
@@ -908,6 +981,7 @@ async function showAccount() {
   try {
     const me = await api("/auth/me");
     if (me.mode === "off") return;
+    storeKey = `crate:${me.name}:`;
     $("#account").hidden = false;
     $("#account-name").textContent = me.name;
     // The proxy owns the sign-in, so there is nothing to sign out of here.
@@ -915,13 +989,22 @@ async function showAccount() {
   } catch { /* shown only when crate says who you are */ }
 }
 $("#sign-out").addEventListener("click", async () => {
-  try { await api("/auth/logout", { method: "POST" }); location.assign("/login"); }
+  try {
+    await api("/auth/logout", { method: "POST" });
+    // Don't leave this person's listening behind for the next one.
+    state.queue = []; state.index = -1; state.resume = null;
+    for (const name of ["queue", "recent"]) localStorage.removeItem(storeKey + name);
+    location.assign("/login");
+  }
   catch (err) { toast(err.message); }
 });
 
 async function boot() {
   paintModes();
   setPlaying(false);
+  await showAccount();
+  restoreQueue();
+  showHome();
   try {
     for (const j of (await L("/adds")).reverse()) state.adds.set(j.video_id, { status: j.status, message: j.message, slug: j.slug });
     state.playlists = await L("/playlists");
@@ -931,7 +1014,6 @@ async function boot() {
     refreshActivity();
   } catch { /* the page still works without history */ }
   listenForEvents();
-  showAccount();
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("/listen-sw.js", { scope: "/" }).catch(() => {});
 }
 boot();

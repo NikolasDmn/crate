@@ -507,6 +507,9 @@ home screen) and looks like the classic page, which is still at `/classic`.
   (desktop), a queue you can reorder and trim, "play next" and "add to
   queue" on any song, and Play / Shuffle / Queue all on any album or
   playlist.
+- **Picking up.** Before you type, the Search tab shows the songs you played
+  last and your playlists. The queue and your place in the song come back
+  after closing the app (remembered on that device).
 - **Add to playlist.** The `+` on any song opens its options. A song Jellyfin
   has is added at once. A YouTube song is queued: crate checks your library
   by name, otherwise downloads it, checks the audio fingerprint against your
