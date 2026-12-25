@@ -49,14 +49,19 @@ def login(body: Credentials, request: Request):
     name = body.username.strip()
     key = (request.client.host if request.client else "", name.casefold())
     cutoff = time.monotonic() - _WINDOW
+    for old in [k for k, tries in _failures.items() if not tries or tries[-1] <= cutoff]:
+        del _failures[old]
     _failures[key] = [t for t in _failures[key] if t > cutoff]
     if len(_failures[key]) >= _MAX_FAILURES:
         raise HTTPException(429, "Too many tries. Wait ten minutes.")
     try:
-        account = media.sign_in(name, body.password, accounts.private_playlist_ids) if name else None
+        # Jellyfin allows users without a password; crate doesn't let them in.
+        account = None
+        if name and body.password:
+            account = media.sign_in(name, body.password, accounts.private_playlist_ids)
     except media.LookupFailed as exc:
         log.warning("sign-in: %s", exc)
-        raise HTTPException(502, "The music server isn't reachable")
+        raise HTTPException(502, "Couldn't sign in just now. Try again in a minute.")
     if account is None:
         _failures[key].append(time.monotonic())
         raise HTTPException(401, "Wrong name or password.")

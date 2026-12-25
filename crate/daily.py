@@ -139,7 +139,7 @@ def _get(path: str, params: dict | None = None) -> dict:
         except ValueError:
             error = DailyFailed(
                 f"ListenBrainz returned unparseable JSON for {path} "
-                f"(HTTP {resp.status_code}): {resp.text[:120]!r}"
+                f"(HTTP {resp.status_code}, {resp.headers.get('content-type')}): {resp.text[:120]!r}"
             )
         if wait is None:
             raise error

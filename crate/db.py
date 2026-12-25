@@ -780,6 +780,17 @@ def set_job_slug(conn: sqlite3.Connection, job_id: str, slug: str) -> None:
     conn.execute("UPDATE jobs SET slug = ?, updated_at = ? WHERE id = ?", (slug, _now(), job_id))
 
 
+def fail_interrupted_jobs(conn: sqlite3.Connection) -> int:
+    """Close jobs a restart cut off. Left running they never finish, and a new
+    add of the same song would just join the dead one."""
+    cur = conn.execute(
+        "UPDATE jobs SET status = 'error', message = 'Interrupted by a restart. Try again.', "
+        "updated_at = ? WHERE status IN ('pending', 'running')",
+        (_now(),),
+    )
+    return cur.rowcount
+
+
 def get_job(conn: sqlite3.Connection, job_id: str) -> Optional[dict]:
     row = conn.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
     return dict(row) if row else None

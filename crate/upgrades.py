@@ -312,7 +312,9 @@ def digest(new: list[str], *, today: Optional[date] = None) -> bool:
     try:
         httpx.post(settings.discord_webhook_url, json={"content": text}, timeout=15).raise_for_status()
     except httpx.HTTPError as exc:
-        log.warning("couldn't send the upgrade digest: %s", exc)
+        # Not the error itself: it quotes the webhook URL, which is a secret.
+        status = getattr(getattr(exc, "response", None), "status_code", None)
+        log.warning("couldn't send the upgrade digest: %s", status or type(exc).__name__)
         return False
     with db.get_conn() as conn:
         db.set_meta(conn, "upgrades_digest_day", today_s)

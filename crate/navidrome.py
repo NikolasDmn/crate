@@ -29,6 +29,7 @@ import httpx
 from . import accounts, db
 from .config import settings
 from .media import Account, Album, Artist, Candidate, LookupFailed, Track
+from .redact import redact
 
 log = logging.getLogger(__name__)
 
@@ -92,7 +93,7 @@ def _get(endpoint: str, params: dict | None = None, timeout: float = 15.0) -> di
         resp.raise_for_status()
         body = resp.json().get("subsonic-response") or {}
     except httpx.HTTPError as exc:
-        raise LookupFailed(f"Navidrome request to {endpoint} failed: {exc}") from exc
+        raise LookupFailed(f"Navidrome request to {endpoint} failed: {redact(exc)}") from None
     except ValueError as exc:
         raise LookupFailed(f"Navidrome returned unparseable JSON: {exc}") from exc
     if body.get("status") != "ok":
@@ -150,7 +151,7 @@ def _native(method: str, path: str, **kwargs):
             resp.raise_for_status()
             return resp.json()
         except (httpx.HTTPError, ValueError) as exc:
-            raise LookupFailed(f"Navidrome request to {path} failed: {exc}") from exc
+            raise LookupFailed(f"Navidrome request to {path} failed: {redact(exc)}") from None
 
 
 def sign_in(name: str, password: str, private_ids) -> Account | None:
@@ -427,7 +428,7 @@ async def _open(endpoint: str, params: dict, range_header: str | None):
         resp = await client.send(req, stream=True)
     except httpx.HTTPError as exc:
         await client.aclose()
-        raise LookupFailed(f"Navidrome request failed: {exc}") from exc
+        raise LookupFailed(f"Navidrome request failed: {redact(exc)}") from None
     return resp, client
 
 

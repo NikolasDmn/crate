@@ -201,7 +201,7 @@ class Fake:
         monkeypatch.setattr(tagging, "apply_basic_tags", lambda t: None)
         monkeypatch.setattr(tagging, "enrich_with_musicbrainz", lambda t: None)
         monkeypatch.setattr(tagging, "mark_pool_track", lambda p, v: None)
-        monkeypatch.setattr(listen.replaygain, "apply_replaygain", lambda paths: None)
+        monkeypatch.setattr(core.replaygain, "apply_replaygain", lambda paths: None)
         monkeypatch.setattr(fingerprint, "available", lambda: False)
 
     def entries(self, url):

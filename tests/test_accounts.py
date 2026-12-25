@@ -78,6 +78,11 @@ def test_wrong_password_and_too_many_tries(server_mode):
     assert codes == [401] * 8 + [429]
 
 
+def test_an_empty_password_is_refused(server_mode, monkeypatch):
+    monkeypatch.setattr(media, "sign_in", lambda *a: pytest.fail("must not ask the server"))
+    assert _client().post("/auth/login", json={"username": "Ana", "password": ""}).status_code == 401
+
+
 def test_cookie_is_http_only_and_only_its_hash_is_stored(server_mode):
     client = _client()
     r = client.post("/auth/login", json={"username": "Ana", "password": "right"})

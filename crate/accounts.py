@@ -250,7 +250,9 @@ def _cross_site(request: Request) -> bool:
     origin = request.headers.get("origin")
     if not origin or request.method in ("GET", "HEAD", "OPTIONS"):
         return False
-    return urlsplit(origin).netloc.lower() != request.headers.get("host", "").lower()
+    # Some proxies replace Host and keep the public name in X-Forwarded-Host.
+    hosts = {request.headers.get(h, "").lower() for h in ("host", "x-forwarded-host")}
+    return urlsplit(origin).netloc.lower() not in hosts - {""}
 
 
 class AccountsMiddleware:
