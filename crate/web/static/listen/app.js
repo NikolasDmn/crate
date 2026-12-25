@@ -133,10 +133,11 @@ function art(url, cls = "art") {
   img.addEventListener("error", () => img.replaceWith(blank()));
   return img;
 }
+const BLANK = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
 function setImg(img, url) {
   img.classList.toggle("noart", !url);
-  img.onerror = () => { img.removeAttribute("src"); img.classList.add("noart"); };
-  if (url) img.src = url; else img.removeAttribute("src");
+  img.onerror = () => { img.onerror = null; img.src = BLANK; img.classList.add("noart"); };
+  img.src = url || BLANK;
 }
 
 // --- chips: the state of a YouTube song being added ----------------------------
@@ -367,6 +368,7 @@ async function showRecommendations(p, box, refresh) {
 
 async function renderPlaylists() {
   const box = $("#playlists");
+  if (!box.childElementCount) box.replaceChildren(h("p", { class: "hint wide" }, "loading…"));
   try { state.playlists = await L("/playlists"); }
   catch (err) { box.replaceChildren(h("p", { class: "hint error" }, err.message)); return; }
   for (const p of state.playlists) {
@@ -379,6 +381,7 @@ async function renderPlaylists() {
       h("button", { class: "card tile", onclick: () => openPlaylist(p) }, art(p.cover, "art sq"), h("b", {}, p.title),
         h("span", {}, `${p.track_count} song${p.track_count === 1 ? "" : "s"} · ${p.local ? "made here" : p.synced ? "synced" : "one-off"}`))),
     h("button", { class: "card tile new", onclick: newPlaylistFromTab }, h("span", { class: "plus" }, "+"), h("span", {}, "new playlist")),
+    ...(state.playlists.length ? [] : [h("p", { class: "hint wide" }, "No playlists yet. Paste a YouTube playlist link above to bring one in, or make an empty one.")]),
   );
   refreshActivity();
 }
@@ -1015,7 +1018,10 @@ $("#player-close").addEventListener("click", closeTop);
 
 function show(view) {
   for (const v of document.querySelectorAll(".view")) v.hidden = v.id !== `view-${view}`;
-  for (const b of document.querySelectorAll("#nav button")) b.classList.toggle("on", b.dataset.view === view);
+  for (const b of document.querySelectorAll("#nav button")) {
+    b.classList.toggle("on", b.dataset.view === view);
+    if (b.dataset.view === view) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
+  }
   if (view === "search" && $("#q").value.trim().length < 2) showHome();
   if (view === "playlists") { renderPlaylists(); loadUpgrades(); }
   if (view === "activity") { renderActivity(); loadHealth(); }
@@ -1026,6 +1032,16 @@ $("#nav").addEventListener("click", (e) => {
   if (!b) return;
   closeAllOverlays();
   show(b.dataset.view);
+});
+
+// --- keyboard (desktop) -------------------------------------------------------
+
+document.addEventListener("keydown", (e) => {
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.key === "Escape") { if (overlays.length) closeTop(); return; }
+  if (e.target.closest("input, textarea, button, a, summary")) return;
+  if (e.key === " " && current()) { e.preventDefault(); toggle(); }
+  else if (e.key === "/") { e.preventDefault(); closeAllOverlays(); show("search"); $("#q").focus(); }
 });
 
 // --- live updates -----------------------------------------------------------------------------------------------------

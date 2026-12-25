@@ -6,6 +6,13 @@ All notable changes to this project are documented here. Format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Polish: keyboard shortcuts on desktop (space plays, `/` searches, Esc
+  closes), visible focus, stronger grey text in the light theme, a loading and
+  first-run message on the Playlists tab, no broken-image icon for missing
+  covers, and the classic page can be zoomed.
+
 ### Added
 
 - Take a song off a playlist from its + menu: any song on a playlist made in

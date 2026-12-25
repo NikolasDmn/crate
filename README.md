@@ -6,7 +6,7 @@ Crate turns a YouTube playlist into a tagged, cover-arted MP3 album in your
 Jellyfin library, and keeps it that way on a schedule if you want.
 
 <p align="center">
-  <img src="docs/screenshot.png" alt="crate's web UI: a terminal-styled shelf of synced and one-off playlists, each with a live download progress bar" width="420">
+  <img src="docs/screenshot.png" alt="crate on a phone: recently played songs and the playlist grid" width="640">
 </p>
 
 ```
