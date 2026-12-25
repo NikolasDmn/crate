@@ -70,11 +70,22 @@ def _local_timezone():
         return timezone.utc
 
 
-def _run_daily() -> None:
+DAILY_RETRY_HOURS = 2
+
+
+def _run_daily(retry: bool = True) -> None:
     try:
         daily.run()
     except Exception:  # noqa: BLE001 -- a failed refresh must never take the scheduler down
         log.exception("daily mixes failed")
+        if retry and _scheduler is not None:
+            _scheduler.add_job(
+                lambda: _run_daily(retry=False),
+                "date",
+                run_date=datetime.now(timezone.utc) + timedelta(hours=DAILY_RETRY_HOURS),
+                id="daily_mixes_retry",
+                replace_existing=True,
+            )
 
 
 def _fingerprinting_possible() -> bool:

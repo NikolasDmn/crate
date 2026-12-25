@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Optional
 
-from . import db, m3u, matching, media, replaygain
+from . import db, m3u, matching, media, replaygain, tagging
 from .config import settings
 from .downloader import (
     BatchResult,
@@ -28,8 +28,6 @@ from .downloader import (
     unhide_file,
 )
 from .tagging import (
-    apply_basic_tags,
-    enrich_with_musicbrainz,
     is_crate_managed,
     mark_pool_track,
     read_file_metadata,
@@ -106,6 +104,53 @@ def _record_pool_tracks(tracks: list) -> None:
                 artist=track.artist,
                 duration_ms=track.duration_ms,
             )
+
+
+def finish_downloads(batch: BatchResult) -> None:
+    """Tag, claim and record freshly downloaded files. The download archive
+    already lists them, so one that isn't recorded here is never fetched
+    again: a file that can't be tagged is recorded anyway."""
+    for track in batch.tracks:
+        try:
+            tagging.apply_basic_tags(track)
+            tagging.enrich_with_musicbrainz(track)
+            tagging.mark_pool_track(track.path, track.video_id)
+        except Exception:  # noqa: BLE001
+            log.exception("could not tag %s", track.path)
+    try:
+        replaygain.apply_replaygain([t.path for t in batch.tracks])
+    finally:
+        _record_pool_tracks(batch.tracks)
+
+
+def adopt_unrecorded_downloads() -> int:
+    """Record pool files that finished downloading just before a restart and
+    have no row. Only files the download archive lists: yt-dlp writes that
+    line once the file is complete. Run at startup, before anything syncs."""
+    with pool_lock():
+        archived = _read_archive_ids(settings.archive_path)
+        with db.get_conn() as conn:
+            known = {r["video_id"] for r in db.list_pool_tracks(conn)}
+        adopted = 0
+        for path in settings.pool_dir.glob("*.mp3"):
+            match = _POOL_ID_RE.search(path.stem)
+            if not match or match.group(1) in known or match.group(1) not in archived:
+                continue
+            video_id = match.group(1)
+            try:
+                mark_pool_track(path, video_id)
+            except Exception:  # noqa: BLE001
+                log.warning("could not mark %s as crate-managed", path.name)
+            title, artist, duration_ms = read_file_metadata(path)
+            with db.get_conn() as conn:
+                db.record_pool_track(
+                    conn, video_id, str(path), title=title or path.stem[: match.start()].strip(),
+                    artist=artist, duration_ms=duration_ms,
+                )
+            adopted += 1
+    if adopted:
+        log.info("recorded %d downloaded file(s) left over from a restart", adopted)
+    return adopted
 
 
 def find_external_match(
@@ -646,12 +691,7 @@ def pull_generated(
                         if e.video_id not in external and db.get_pool_track(conn, e.video_id) is None
                     ]
                 batch = download_videos(wanted, on_progress=on_progress)
-                for track in batch.tracks:
-                    apply_basic_tags(track)
-                    enrich_with_musicbrainz(track)
-                    mark_pool_track(track.path, track.video_id)
-                replaygain.apply_replaygain([t.path for t in batch.tracks])
-                _record_pool_tracks(batch.tracks)
+                finish_downloads(batch)
                 # Still locked, so no prune sees the new files as unused.
                 adopt_server_additions(slug)
                 with db.get_conn() as conn:
@@ -764,12 +804,7 @@ def pull_playlist(
                 for video_id in external:
                     add_to_archive(video_id)
                 batch = download_new_tracks(url, on_progress=on_progress)
-                for track in batch.tracks:
-                    apply_basic_tags(track)
-                    enrich_with_musicbrainz(track)
-                    mark_pool_track(track.path, track.video_id)
-                replaygain.apply_replaygain([t.path for t in batch.tracks])
-                _record_pool_tracks(batch.tracks)
+                finish_downloads(batch)
                 # Still locked, so no prune sees the new files as unused.
                 adopt_server_additions(slug)
                 _sync_membership(slug, entries, external)
