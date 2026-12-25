@@ -412,6 +412,10 @@ def trigger_scan() -> None:
 _LISTEN_FIELDS = "Path,ArtistItems,AlbumArtist,Album,AlbumId,RunTimeTicks,ProductionYear"
 
 
+class _NotFound(LookupFailed):
+    """The server answered, and does not have it."""
+
+
 def _get_json(path: str, params: dict, timeout: float = 15.0) -> dict:
     if not is_configured():
         raise LookupFailed("Jellyfin not configured")
@@ -419,6 +423,8 @@ def _get_json(path: str, params: dict, timeout: float = 15.0) -> dict:
     try:
         with httpx.Client(timeout=timeout) as client:
             resp = client.get(url, headers=_auth_headers(), params=params)
+        if resp.status_code == 404:
+            raise _NotFound(f"Jellyfin doesn't have {path}")
         resp.raise_for_status()
         return resp.json()
     except httpx.HTTPError as exc:
@@ -657,8 +663,10 @@ def sync_playlist(slug: str, title: str, rows: list[dict]) -> None:
     if playlist_id:
         try:
             current = _playlist_entries(playlist_id, user_id)
-        except LookupFailed:
-            playlist_id = None  # deleted on the server: make it again
+        except _NotFound:
+            # Deleted on the server: make it again. Any other failure is raised,
+            # or a hiccup would leave the old one behind beside a second copy.
+            playlist_id = None
 
     if playlist_id is None:
         body = {

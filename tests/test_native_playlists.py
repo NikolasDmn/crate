@@ -75,7 +75,7 @@ def jf(monkeypatch, music_root):
     real = httpx.Client
     monkeypatch.setattr(
         httpx, "Client",
-        lambda *a, **kw: real(*a, **{**kw, "transport": httpx.MockTransport(fake.handler)}),
+        lambda *a, **kw: real(*a, **{**kw, "transport": httpx.MockTransport(lambda r: fake.handler(r))}),
     )
     jellyfin._NAME_IDS.update(at=0.0, ids={})
     return fake

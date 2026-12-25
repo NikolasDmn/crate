@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import re
+import sqlite3
 import threading
 import time
 from collections import defaultdict
@@ -247,6 +248,10 @@ def _resolve_from_library(entries: list) -> dict[str, int]:
                 artist=cand.artist,
                 duration_ms=cand.duration_ms,
             )
+            # Remember which file covers this video. Without it, a sync while
+            # the server can't be searched drops the song (the archive stops a
+            # download), and so does deleting the library copy.
+            db.set_video_link(conn, entry.video_id, external_id)
         resolved[entry.video_id] = external_id
 
     if failures:
@@ -482,6 +487,21 @@ def adopt_server_additions(slug: str) -> int:
     return added
 
 
+def _keep_manual(conn, slug: str, items: list[dict]) -> None:
+    """Songs added by hand survive a sync, after what the source lists. One the
+    source now lists itself isn't kept twice, but stays marked as hand-added so
+    it remains if the source drops it again."""
+    def key(i: dict) -> tuple:
+        return i["source"], i.get("video_id"), i.get("external_id")
+
+    listed = {key(i): i for i in items}
+    for kept in db.manual_playlist_items(conn, slug):
+        if key(kept) in listed:
+            listed[key(kept)].update(manual=True, added_at=kept["added_at"])
+        else:
+            items.append(kept)
+
+
 def _sync_membership(slug: str, entries: list, external: dict[str, int] | None = None) -> int:
     """Rebuild a playlist's membership from the live source playlist order.
 
@@ -505,10 +525,7 @@ def _sync_membership(slug: str, entries: list, external: dict[str, int] | None =
                 items.append({"source": "external", "external_id": external[entry.video_id]})
         # Songs added by hand survive a sync, after what the source lists.
         # A song the source now lists itself is not kept twice.
-        listed = {(i["source"], i.get("video_id"), i.get("external_id")) for i in items}
-        for kept in db.manual_playlist_items(conn, slug):
-            if (kept["source"], kept.get("video_id"), kept.get("external_id")) not in listed:
-                items.append(kept)
+        _keep_manual(conn, slug, items)
         db.replace_playlist_items(conn, slug, items)
     return len(items)
 
@@ -555,10 +572,15 @@ def _gc_orphan_pool_tracks() -> int:
         for row in kept:
             log.info("kept pool track %s, it is on a playlist crate doesn't manage", row["video_id"])
         for row in orphans:
-            Path(row["path"]).unlink(missing_ok=True)
+            try:
+                # Row first: the database refuses if a playlist picked the
+                # song up since the list was made, and then the file stays.
+                with db.get_conn() as conn:
+                    db.delete_pool_track(conn, row["video_id"])
+                    Path(row["path"]).unlink(missing_ok=True)
+            except sqlite3.IntegrityError:
+                continue
             remove_from_archive(row["video_id"])
-            with db.get_conn() as conn:
-                db.delete_pool_track(conn, row["video_id"])
             removed += 1
             log.info("pruned orphaned pool track %s (%s)", row["video_id"], row["path"])
     return removed
@@ -630,31 +652,28 @@ def pull_generated(
                     mark_pool_track(track.path, track.video_id)
                 replaygain.apply_replaygain([t.path for t in batch.tracks])
                 _record_pool_tracks(batch.tracks)
-
-            adopt_server_additions(slug)
-            with db.get_conn() as conn:
-                members = []
-                for i in items:
-                    if i.item_id:
-                        external_id = db.upsert_external_track(
-                            conn,
-                            server_item_id=i.item_id,
-                            server_path=i.server_path or "",
-                            title=i.title,
-                            artist=i.artist,
-                            duration_ms=i.duration_ms,
-                        )
-                        members.append({"source": "external", "external_id": external_id})
-                    elif i.video_id and db.get_pool_track(conn, i.video_id) is not None:
-                        members.append({"source": "pool", "video_id": i.video_id})
-                    elif i.video_id and i.video_id in external:
-                        members.append({"source": "external", "external_id": external[i.video_id]})
-                listed = {(m["source"], m.get("video_id"), m.get("external_id")) for m in members}
-                for kept in db.manual_playlist_items(conn, slug):
-                    if (kept["source"], kept.get("video_id"), kept.get("external_id")) not in listed:
-                        members.append(kept)
-                db.replace_playlist_items(conn, slug, members)
-                paths = [Path(r["path"]) for r in db.playlist_items_for(conn, slug) if r["path"]]
+                # Still locked, so no prune sees the new files as unused.
+                adopt_server_additions(slug)
+                with db.get_conn() as conn:
+                    members = []
+                    for i in items:
+                        if i.item_id:
+                            external_id = db.upsert_external_track(
+                                conn,
+                                server_item_id=i.item_id,
+                                server_path=i.server_path or "",
+                                title=i.title,
+                                artist=i.artist,
+                                duration_ms=i.duration_ms,
+                            )
+                            members.append({"source": "external", "external_id": external_id})
+                        elif i.video_id and db.get_pool_track(conn, i.video_id) is not None:
+                            members.append({"source": "pool", "video_id": i.video_id})
+                        elif i.video_id and i.video_id in external:
+                            members.append({"source": "external", "external_id": external[i.video_id]})
+                    _keep_manual(conn, slug, members)
+                    db.replace_playlist_items(conn, slug, members)
+                    paths = [Path(r["path"]) for r in db.playlist_items_for(conn, slug) if r["path"]]
             write_playlist_cover(slug, paths)
             m3u.regenerate(slug)
             media.trigger_scan()
@@ -750,9 +769,10 @@ def pull_playlist(
                     mark_pool_track(track.path, track.video_id)
                 replaygain.apply_replaygain([t.path for t in batch.tracks])
                 _record_pool_tracks(batch.tracks)
+                # Still locked, so no prune sees the new files as unused.
+                adopt_server_additions(slug)
+                _sync_membership(slug, entries, external)
 
-            adopt_server_additions(slug)
-            _sync_membership(slug, entries, external)
             if settings.prune_removed:
                 _gc_orphan_pool_tracks()
 

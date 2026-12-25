@@ -602,6 +602,8 @@ Before anything is deleted, all of the following must hold:
 - **A tighter match** than skip-download uses (2s duration bound).
 - **Ownership proof**: the file carries crate's `CRATE_MANAGED` marker,
   has a pool row, and sits under the pool directory. All three.
+- **Not on a playlist of your own.** A file on a playlist you made on the
+  server yourself is kept, since deleting it would remove the song there.
 - **The replacement is proven to work first.** crate repoints the
   playlist, rewrites the `.m3u`, triggers a scan, then polls Jellyfin
   until it confirms the playlist actually resolves your file. Only then is
