@@ -143,6 +143,7 @@ h2 { font-size: .72rem; font-weight: 700; letter-spacing: .12em; text-transform:
 .upgrades details[open] > summary::before { content: "-"; }
 .upgrades { margin-top: 1.6rem; }
 .alert { display: block; width: 100%; margin: 0 0 1rem; cursor: pointer; }
+.held summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; font-size: .75rem; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
 .recs { margin-bottom: 1rem; border-top: 1px dashed var(--border); }
 .rec-actions { justify-content: flex-start; margin: 0 0 .4rem; }
 

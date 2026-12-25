@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 
 from apscheduler.schedulers.background import BackgroundScheduler
 
-from . import accounts, daily, db, fingerprint, jobs, lidarr, maloja, media, upgrade_requests, upgrades
+from . import accounts, daily, db, fingerprint, health, jobs, lidarr, maloja, media, upgrade_requests, upgrades
 from .config import settings
 
 log = logging.getLogger(__name__)
@@ -13,7 +13,7 @@ log = logging.getLogger(__name__)
 _scheduler: BackgroundScheduler | None = None
 
 
-def _run_check(playlist_slug: str, owner: str = "") -> None:
+def _run_check(playlist_slug: str, owner: str = "") -> bool:
     with db.get_conn() as conn:
         job_id = db.create_job(conn, slug=playlist_slug, owner=owner)
     try:
@@ -23,6 +23,10 @@ def _run_check(playlist_slug: str, owner: str = "") -> None:
         jobs.run_check_job(job_id, playlist_slug)
     except Exception:  # noqa: BLE001 -- one bad playlist shouldn't kill the loop/batch
         log.exception("sync check failed for %s", playlist_slug)
+        return False
+    with db.get_conn() as conn:
+        job = db.get_job(conn, job_id)
+    return job is None or job["status"] != "error"
 
 
 def _check_due_playlists() -> None:
@@ -31,34 +35,65 @@ def _check_due_playlists() -> None:
     for playlist in due:
         log.info("sync check due for %s", playlist.slug)
         _run_check(playlist.slug, playlist.owner)
+    if due:
+        _record_sync()
+
+
+def _record_sync() -> None:
+    """Judged on every synced playlist's last run, not just this batch, so one
+    that keeps failing stays red while the others succeed. Counts only: with
+    accounts on, the names are other people's."""
+    with db.get_conn() as conn:
+        runs = [db.last_run(conn, p.slug) for p in db.list_playlists(conn) if p.synced]
+    errors = [r["error"] for r in runs if r and r["error"]]
+    if errors:
+        many = f"{len(errors)} synced playlists" if len(errors) > 1 else "1 synced playlist"
+        health.record("sync", False, f"{many} couldn't sync.")
+    else:
+        health.record("sync", True)
 
 
 def _index_library() -> None:
     try:
         fingerprint.index_library()
-    except Exception:  # noqa: BLE001 -- indexing must never take the scheduler down
+    except Exception as exc:  # noqa: BLE001 -- indexing must never take the scheduler down
         log.exception("fingerprint index run failed")
+        health.record("index", False, str(exc))
+    else:
+        health.record("index", True)
 
 
 def _upgrade_picks() -> None:
     try:
-        upgrades.run_daily()
-    except Exception:  # noqa: BLE001 -- a bad refresh must never take the scheduler down
+        problem = upgrades.run_daily()
+    except Exception as exc:  # noqa: BLE001 -- a bad refresh must never take the scheduler down
         log.exception("upgrade picks run failed")
+        health.record("upgrades", False, str(exc))
+    else:
+        health.record("upgrades", not problem, problem or "")
 
 
 def _follow_requests() -> None:
     try:
         upgrade_requests.poll()
-    except Exception:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001
         log.exception("following FLAC requests failed")
+        health.record("requests", False, str(exc))
+    else:
+        health.record("requests", True)
 
 
 def _auto_swap() -> None:
     try:
-        upgrade_requests.auto_swap()
-    except Exception:  # noqa: BLE001
+        result = upgrade_requests.auto_swap()
+    except Exception as exc:  # noqa: BLE001
         log.exception("auto swap failed")
+        health.record("swap", False, str(exc))
+    else:
+        # A skipped run says nothing new, so the last real one stays.
+        if "skipped" not in result:
+            health.record("swap", True, f"{result['swapped']} swapped, {result['held']} held",
+                          held=result.get("held_songs", []))
 
 
 def _assign_owners() -> None:
@@ -87,8 +122,10 @@ DAILY_RETRY_HOURS = 2
 def _run_daily(retry: bool = True) -> None:
     try:
         daily.run()
-    except Exception:  # noqa: BLE001 -- a failed refresh must never take the scheduler down
+        health.record("daily", not daily.last_errors(), daily.last_errors())
+    except Exception as exc:  # noqa: BLE001 -- a failed refresh must never take the scheduler down
         log.exception("daily mixes failed")
+        health.record("daily", False, str(exc))
         if retry and _scheduler is not None:
             _scheduler.add_job(
                 lambda: _run_daily(retry=False),
