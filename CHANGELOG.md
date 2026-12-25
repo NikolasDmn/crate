@@ -6,6 +6,12 @@ All notable changes to this project are documented here. Format follows
 
 ## [Unreleased]
 
+### Changed
+
+- The Playlists tab shows your playlists first; upgrade picks fold up below
+  them. On a playlist, auto-sync, check now and remove sit behind More, and a
+  synced one says when it was last checked.
+
 ### Added
 
 - Optional personal accounts (`AUTH_MODE`): sign in with your Jellyfin or

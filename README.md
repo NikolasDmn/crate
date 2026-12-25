@@ -529,7 +529,7 @@ counts through Maloja's HTTP API, never its database file.
   `UPGRADES_THRESHOLD` plays or more is a candidate. Songs your library
   already has, in any format, are left out.
 - Score is plays in the last 90 days, doubled, plus all-time plays. The
-  Playlists tab shows the top five as "Today's upgrade picks", with the plays,
+  Playlists tab shows, folded under your playlists, the top five as "Today's upgrade picks", with the plays,
   when you last played it and its current quality. Every other candidate is in
   a list below.
 - **Not now** hides a song until its plays grow by half. **Never** hides it

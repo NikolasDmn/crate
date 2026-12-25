@@ -256,8 +256,14 @@ async function openPlaylist(p) {
     const extra = [];
     const recBox = h("div", { class: "recs" });
     if (tracks.length) extra.push(h("button", { class: "ghost on", onclick: () => showRecommendations(p, recBox, false) }, "Recommended"));
+    const upkeep = h("div", { class: "hero-actions upkeep", hidden: openPlaylist.more !== p.slug });
+    extra.push(h("button", { class: "ghost", "aria-expanded": openPlaylist.more === p.slug, onclick: (e) => {
+      upkeep.hidden = !upkeep.hidden;
+      openPlaylist.more = upkeep.hidden ? null : p.slug;
+      e.currentTarget.setAttribute("aria-expanded", !upkeep.hidden);
+    } }, "More"));
     if (!p.local) {
-      extra.push(
+      upkeep.append(
         h("button", { class: `ghost${p.synced ? " on" : ""}`, onclick: async () => {
           try { await api(`/playlists/${p.slug}/sync`, { method: "POST", body: { enabled: !p.synced } }); p.synced = !p.synced; toast(p.synced ? "Auto-sync on" : "Auto-sync off"); openPlaylist(p); }
           catch (err) { toast(err.message); }
@@ -268,13 +274,14 @@ async function openPlaylist(p) {
         } }, "Check now"),
       );
     }
-    extra.push(h("button", { class: "ghost", onclick: async () => {
+    upkeep.append(h("button", { class: "ghost", onclick: async () => {
       if (!confirm(`Remove “${p.title}” from crate? Songs stay on disk.`)) return;
       try { await api(`/playlists/${p.slug}`, { method: "DELETE" }); closeTop(); renderPlaylists(); }
       catch (err) { toast(err.message); }
     } }, "Remove"));
-    const sub = [`${tracks.length} song${tracks.length === 1 ? "" : "s"}`, p.local ? "made here" : p.synced ? "synced" : "one-off"].join(" · ");
-    openDetail({ title: p.title, sub, cover: p.cover, tracks, extra, below: recBox });
+    const sub = [`${tracks.length} song${tracks.length === 1 ? "" : "s"}`, p.local ? "made here" : p.synced ? "synced" : "one-off",
+      !p.local && p.last_checked && `checked ${p.last_checked}`.replace("checked never checked", "never checked")].filter(Boolean).join(" · ");
+    openDetail({ title: p.title, sub, cover: p.cover, tracks, extra, below: h("div", {}, upkeep, recBox) });
   } catch (err) { toast(err.message); }
 }
 
@@ -370,8 +377,14 @@ let upgradeTimer;
 function renderUpgrades(data) {
   const box = $("#upgrades");
   clearTimeout(upgradeTimer);
-  if (!data || !data.enabled) { box.hidden = true; return; }
+  const alert = $("#upgrades-alert");
+  if (!data || !data.enabled) { box.hidden = alert.hidden = true; return; }
   box.hidden = false;
+  // The picks sit under the playlists, so anything waiting on a person is
+  // announced at the top.
+  const waiting = data.requests.filter((u) => u.status === "confirm" || u.status === "needs_manual").length;
+  alert.hidden = !waiting;
+  alert.textContent = `${waiting} FLAC request${waiting === 1 ? " needs" : "s need"} you. Show`;
   // While a request is running, look again every so often.
   if (data.requests.some((u) => ["requested", "searching", "fetched"].includes(u.status))) {
     upgradeTimer = setTimeout(() => { if (!$("#view-playlists").hidden) loadUpgrades(); }, 15000);
@@ -385,7 +398,7 @@ function renderUpgrades(data) {
   if (data.requests.length) {
     parts.push(h("h2", {}, "FLAC requests"), h("ul", { class: "rows" }, data.requests.map(requestRow)));
   }
-  parts.push(h("h2", {}, "Today's upgrade picks"));
+  const picks = parts.length;
   if (data.picks.length) {
     parts.push(h("p", { class: "hint" }, "You play these a lot, and crate only has them as MP3."));
     parts.push(h("ul", { class: "rows" }, data.picks.map((u) => upgradeRow(u, decide(u)))));
@@ -394,21 +407,27 @@ function renderUpgrades(data) {
       ? `Nothing to upgrade right now. A song shows up here after ${data.threshold} plays.`
       : "Waiting for the first look at your play counts."));
   }
+  // The picks start closed, and stay as they were across the refreshes.
+  const fold = h("details", { class: "fold", open: $("#upgrades .fold")?.open },
+    h("summary", {}, `Today's upgrade picks (${data.picks.length})`), parts.splice(picks));
+  parts.push(fold);
   if (data.candidates.length) {
-    parts.push(h("details", {}, h("summary", {}, `All candidates (${data.candidates.length})`),
+    fold.append(h("details", {}, h("summary", {}, `All candidates (${data.candidates.length})`),
       h("ul", { class: "rows" }, data.candidates.map((u) => upgradeRow(u, decide(u))))));
   }
   const back = (u) => [h("button", { class: "ghost", onclick: () => decideUpgrade(u, "restore") }, "Bring back")];
   if (data.snoozed.length) {
-    parts.push(h("details", {}, h("summary", {}, `Not now (${data.snoozed.length})`),
+    fold.append(h("details", {}, h("summary", {}, `Not now (${data.snoozed.length})`),
       h("ul", { class: "rows" }, data.snoozed.map((u) => upgradeRow(u, back(u))))));
   }
   if (data.hidden.length) {
-    parts.push(h("details", {}, h("summary", {}, `Hidden (${data.hidden.length})`),
+    fold.append(h("details", {}, h("summary", {}, `Hidden (${data.hidden.length})`),
       h("ul", { class: "rows" }, data.hidden.map((u) => upgradeRow(u, back(u))))));
   }
   box.replaceChildren(...parts);
 }
+
+$("#upgrades-alert").addEventListener("click", () => $("#upgrades").scrollIntoView({ behavior: "smooth" }));
 
 async function loadUpgrades() {
   try { renderUpgrades(await L("/upgrades")); }

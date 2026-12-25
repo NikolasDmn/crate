@@ -137,6 +137,12 @@ h2 { font-size: .72rem; font-weight: 700; letter-spacing: .12em; text-transform:
 .hero p { color: var(--muted); font-size: .8rem; }
 .hero-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: .3rem; margin-top: .6rem; }
 .detail .rows { margin-bottom: .5rem; }
+.upkeep { margin: -.6rem 0 .8rem; }
+.upgrades summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; gap: .5rem; font-size: .75rem; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.upgrades summary::before { content: "+"; color: var(--accent); }
+.upgrades details[open] > summary::before { content: "-"; }
+.upgrades { margin-top: 1.6rem; }
+.alert { display: block; width: 100%; margin: 0 0 1rem; cursor: pointer; }
 .recs { margin-bottom: 1rem; border-top: 1px dashed var(--border); }
 .rec-actions { justify-content: flex-start; margin: 0 0 .4rem; }
 
