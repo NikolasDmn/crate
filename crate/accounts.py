@@ -32,11 +32,12 @@ log = logging.getLogger(__name__)
 COOKIE = "crate_session"
 # Reachable without an account: the health check, the sign-in page and what
 # it needs, and the files a phone fetches without cookies to install the app.
-_PUBLIC = {"/health", "/login", "/auth/login", "/listen-sw.js", "/listen/manifest.webmanifest"}
+# /fingerprint/status is counts only, so monitoring can read it without signing in.
+_PUBLIC = {"/health", "/fingerprint/status", "/login", "/auth/login", "/listen-sw.js", "/listen/manifest.webmanifest"}
 _PUBLIC_PREFIXES = ("/static/",)
 SERVICE_HEADER = "x-crate-service-token"
 # All a service token can do: GET these, seeing the server owner's playlists.
-SERVICE_ROUTES = {"/playlists", "/fingerprint/status"}
+SERVICE_ROUTES = {"/playlists"}
 _MIN_TOKEN = 24
 
 
@@ -253,8 +254,7 @@ def service_viewer(method: str, path: str, token: str | None) -> Viewer | None:
         return None
     if not secrets.compare_digest(token.encode(), expected.encode()):
         return None
-    # Admin only matters for /fingerprint/status, the one admin route listed.
-    return Viewer(owner="", admin=True, name="service")
+    return Viewer(owner="", admin=False, name="service")
 
 
 # --- the gate -----------------------------------------------------------------

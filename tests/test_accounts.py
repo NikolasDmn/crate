@@ -8,7 +8,7 @@ import sqlite3
 import httpx
 import pytest
 
-from crate import accounts, auth_api, core, db, jellyfin, media, navidrome
+from crate import accounts, auth_api, core, db, fingerprint, jellyfin, media, navidrome
 from crate.config import settings
 
 NICK = media.Account(id="owner-id", name="nick", admin=True)
@@ -363,7 +363,7 @@ TOKEN = "t" * 32
 
 
 @pytest.mark.parametrize("mode", ["server", "proxy"])
-def test_the_service_token_reads_two_routes_and_nothing_else(server, monkeypatch, mode):
+def test_the_service_token_reads_playlists_and_nothing_else(server, monkeypatch, mode):
     monkeypatch.setattr(settings, "auth_mode", mode)
     monkeypatch.setattr(settings, "auth_trusted_proxies", "10.0.0.0/24")
     monkeypatch.setattr(settings, "auth_service_token", TOKEN)
@@ -373,7 +373,6 @@ def test_the_service_token_reads_two_routes_and_nothing_else(server, monkeypatch
     client = _client()
     head = {"X-Crate-Service-Token": TOKEN}
     assert [p["slug"] for p in client.get("/playlists", headers=head).json()] == ["mine"]
-    assert client.get("/fingerprint/status", headers=head).status_code == 200
     refused = (401, 403)
     for method, path in (("get", "/listen/api/playlists"), ("get", "/playlists/mine/runs"),
                          ("get", "/events"), ("get", "/reconcile/preview"),
@@ -388,3 +387,11 @@ def test_no_service_token_unless_set_and_a_short_one_is_refused(server_mode, mon
     monkeypatch.setattr(settings, "auth_service_token", "short")
     with pytest.raises(RuntimeError):
         accounts.check_config()
+
+
+def test_fingerprint_status_is_open_and_names_no_files(server_mode, monkeypatch):
+    monkeypatch.setitem(fingerprint._status, "last_error", "/music/private song.mp3: bad")
+    res = _client().get("/fingerprint/status")
+    assert res.status_code == 200
+    assert res.json()["last_error"] == "see the crate log"
+    assert "private song" not in res.text

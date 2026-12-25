@@ -291,7 +291,8 @@ limit counts each person's own address.
 **Monitoring scripts** can't sign in. Set `AUTH_SERVICE_TOKEN` to at least 24
 random characters (`openssl rand -hex 32`) and send it as
 `X-Crate-Service-Token`. It only allows `GET /playlists` (the server owner's
-playlists) and `GET /fingerprint/status`. `/health` needs nothing.
+playlists). `/health` and `GET /fingerprint/status` (counts and progress only)
+need nothing.
 
 **What happens to your playlists.** Everything that exists when you turn
 accounts on belongs to the server owner: the `JELLYFIN_USER_ID` user, or
