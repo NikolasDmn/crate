@@ -17,7 +17,7 @@
   --surface-raised: #ffffff;
   --border: rgba(21, 19, 18, 0.12);
   --text: #1c1917;
-  --muted: #736c5e;
+  --muted: #655e51;
   --accent: #a83322;
   --accent-dim: rgba(168, 51, 34, 0.16);
 }
@@ -30,7 +30,7 @@
     --surface-raised: #ffffff;
     --border: rgba(21, 19, 18, 0.12);
     --text: #1c1917;
-    --muted: #736c5e;
+    --muted: #655e51;
     --accent: #a83322;
     --accent-dim: rgba(168, 51, 34, 0.16);
   }
