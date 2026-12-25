@@ -1031,6 +1031,21 @@ $("#sign-out").addEventListener("click", async () => {
   catch (err) { toast(err.message); }
 });
 
+// "Share to crate" from the YouTube app (see share_target in the manifest).
+// Only fills in the box: a link alone must never start a download.
+const YT_LINK = /https?:\/\/(?:[\w-]+\.)*(?:youtube\.com|youtu\.be)\/[^\s"<>]+/i;
+function takeShared() {
+  const params = new URLSearchParams(location.search);
+  const shared = [params.get("url"), params.get("text"), params.get("title")].filter(Boolean).join(" ");
+  if (!shared) return;
+  history.replaceState(history.state, "", location.pathname);
+  const link = shared.match(YT_LINK)?.[0];
+  if (!link) { toast("That wasn't a YouTube link."); return; }
+  show("playlists");
+  $("#import-url").value = link;
+  toast("Press Pull to add it.");
+}
+
 async function boot() {
   paintModes();
   setPlaying(false);
@@ -1046,6 +1061,7 @@ async function boot() {
     refreshActivity();
   } catch { /* the page still works without history */ }
   listenForEvents();
+  takeShared();
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("/listen-sw.js", { scope: "/" }).catch(() => {});
 }
 boot();

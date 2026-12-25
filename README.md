@@ -514,6 +514,8 @@ home screen) and looks like the classic page, which is still at `/classic`.
   has is added at once. A YouTube song is queued: crate checks your library
   by name, otherwise downloads it, checks the audio fingerprint against your
   library, and adds whichever copy you own. A status chip shows each step.
+- **Share to crate.** With the page installed on Android (it needs HTTPS),
+  share a playlist or video from the YouTube app to crate, then press Pull.
 - **Playlists tab.** Import a YouTube playlist link, switch auto-sync on or
   off, check now, remove. Playlists made here have no YouTube playlist behind
   them, so they are never synced; songs added by hand to a synced playlist

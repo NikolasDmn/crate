@@ -8,6 +8,11 @@ All notable changes to this project are documented here. Format follows
 
 ### Added
 
+- On Android, the installed app is in the share menu: share a YouTube link to
+  crate and it lands in the import box.
+
+### Added
+
 - A sleep timer in the player: 15, 30 or 60 minutes, or the end of the song.
 
 ### Added
