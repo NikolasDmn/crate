@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import re
+import sqlite3
 import threading
 import time
 from collections import defaultdict
@@ -555,10 +556,15 @@ def _gc_orphan_pool_tracks() -> int:
         for row in kept:
             log.info("kept pool track %s, it is on a playlist crate doesn't manage", row["video_id"])
         for row in orphans:
-            Path(row["path"]).unlink(missing_ok=True)
+            try:
+                # Row first: the database refuses if a playlist picked the
+                # song up since the list was made, and then the file stays.
+                with db.get_conn() as conn:
+                    db.delete_pool_track(conn, row["video_id"])
+                    Path(row["path"]).unlink(missing_ok=True)
+            except sqlite3.IntegrityError:
+                continue
             remove_from_archive(row["video_id"])
-            with db.get_conn() as conn:
-                db.delete_pool_track(conn, row["video_id"])
             removed += 1
             log.info("pruned orphaned pool track %s (%s)", row["video_id"], row["path"])
     return removed

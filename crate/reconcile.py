@@ -28,8 +28,9 @@ import json
 import logging
 import time
 from dataclasses import asdict, dataclass, field
+from functools import lru_cache
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
 from . import db, fingerprint, m3u, matching, media, tagging
 from .config import settings
@@ -106,7 +107,34 @@ def _owns(pool_path: Path, video_id: str) -> tuple[bool, str]:
     return True, "owned"
 
 
-def _proposal_for(row: dict, use_fp: bool) -> tuple[Optional[Proposal], int]:
+def _your_playlist_files() -> Optional[set[str]]:
+    """File names on the playlists crate doesn't manage, or None when the
+    server can't be asked."""
+    if not media.is_configured():
+        return set()
+    with db.get_conn() as conn:
+        slugs = {p.slug for p in db.list_playlists(conn)}
+    try:
+        return media.other_playlist_filenames(slugs)
+    except media.LookupFailed as exc:
+        log.warning("reconcile: couldn't read your playlists: %s", exc)
+        return None
+
+
+def _on_your_own_playlist(pool_path: Path, others: Optional[set[str]]) -> Optional[str]:
+    """Why this file must stay because of a playlist crate doesn't manage, or
+    None. Swapping only rewrites crate's playlists, so deleting the file would
+    silently drop the song from that one."""
+    if others is None:
+        return "couldn't check your own playlists on the server"
+    if pool_path.name in others:
+        return "it's on a playlist you made on the server, and deleting the file would remove it there"
+    return None
+
+
+def _proposal_for(
+    row: dict, use_fp: bool, your_files: Callable[[], Optional[set[str]]]
+) -> tuple[Optional[Proposal], int]:
     """The reclaim proposal for one pool song, or None when the library has
     no match. The int is 1 when the library lookup itself failed."""
     failed = 0
@@ -118,6 +146,10 @@ def _proposal_for(row: dict, use_fp: bool) -> tuple[Optional[Proposal], int]:
         failed = 1
         log.warning("reconcile: lookup failed for %r: %s", row["title"], exc)
         candidates = []
+
+    # crate's own file showing up as "the library copy" means the pool is
+    # listed in EXTERNAL_LIBRARY_IDS by mistake. Deleting it would delete both.
+    candidates = [c for c in candidates if Path(c.server_path).name != pool_path.name]
 
     for cand in candidates:
         verdict = matching.compare(
@@ -135,7 +167,7 @@ def _proposal_for(row: dict, use_fp: bool) -> tuple[Optional[Proposal], int]:
 
     if use_fp:
         match, method, detail = _check_with_fingerprint(row, pool_path, match, method, detail)
-    if match is None:
+    if match is None or Path(match.server_path).name == pool_path.name:
         return None, failed
 
     pool_quality = tagging.read_audio_quality(pool_path)
@@ -144,6 +176,7 @@ def _proposal_for(row: dict, use_fp: bool) -> tuple[Optional[Proposal], int]:
         playlists = db.playlists_referencing_video(conn, row["video_id"])
 
     blocked = None if owned else f"not crate's to delete: {why}"
+    blocked = blocked or _on_your_own_playlist(pool_path, your_files())
 
     proposal = Proposal(
         video_id=row["video_id"],
@@ -182,8 +215,11 @@ def preview() -> dict:
 
     use_fp = _fingerprints_usable()
 
+    # Read once per preview, and only if something matches.
+    your_files = lru_cache(maxsize=1)(_your_playlist_files)
+
     for row in pool:
-        proposal, failed = _proposal_for(row, use_fp)
+        proposal, failed = _proposal_for(row, use_fp, your_files)
         failures += failed
         if proposal is not None:
             proposals.append(proposal)
@@ -217,7 +253,7 @@ def reconcile_one(video_id: str) -> tuple[str, str]:
         row = db.get_pool_track(conn, video_id)
     if row is None:
         return "gone", "no pool copy any more"
-    proposal, _ = _proposal_for(row, _fingerprints_usable())
+    proposal, _ = _proposal_for(row, _fingerprints_usable(), _your_playlist_files)
     if proposal is None:
         return "missing", "the library doesn't have it yet"
     if not proposal.ready:
@@ -388,31 +424,38 @@ def _apply_one(p: dict) -> None:
             duration_ms=p["duration_ms"],
         )
         slugs = db.playlists_referencing_video(conn, video_id)
+        # Exactly the entries being moved, so a rollback can't touch entries
+        # that were using the library file already.
+        moved = db.playlist_item_ids_for_video(conn, video_id)
         db.repoint_video_to_external(conn, video_id, external_id)
         # Durable link, so the next pull knows this id is covered. The id
         # stays in the download archive; removing it made yt-dlp fetch the
         # song again and flip the playlist back to the pool copy.
         db.set_video_link(conn, video_id, external_id)
 
-    for slug in slugs:
-        m3u.regenerate(slug)
+    try:
+        for slug in slugs:
+            m3u.regenerate(slug)
 
-    # Local check first: cheap, and catches a bad rewrite before we make
-    # Jellyfin do work.
-    for slug in slugs:
-        if p["server_path"] not in m3u.read_entries(slug):
-            _rollback(video_id, external_id, slugs)
-            raise ValueError(f"m3u for {slug} does not contain the replacement after rewrite")
+        # Local check first: cheap, and catches a bad rewrite before we make
+        # Jellyfin do work.
+        for slug in slugs:
+            if p["server_path"] not in m3u.read_entries(slug):
+                raise ValueError(f"m3u for {slug} does not contain the replacement after rewrite")
 
-    ok, detail = _verify_playlists_resolve(slugs, p["server_item_id"])
-    if not ok:
-        _rollback(video_id, external_id, slugs)
-        raise ValueError(f"replacement not confirmed by Jellyfin, rolled back: {detail}")
+        ok, detail = _verify_playlists_resolve(slugs, p["server_item_id"])
+        if not ok:
+            raise ValueError(f"replacement not confirmed by Jellyfin, rolled back: {detail}")
 
-    with pool_lock():
-        pool_path.unlink(missing_ok=True)
-        with db.get_conn() as conn:
-            db.delete_pool_track(conn, video_id)
+        with pool_lock():
+            # The row goes first: the database refuses if a sync pointed a
+            # playlist back at this copy meanwhile, and then the file stays.
+            with db.get_conn() as conn:
+                db.delete_pool_track(conn, video_id)
+                pool_path.unlink(missing_ok=True)
+    except Exception:
+        _rollback(video_id, moved, slugs)
+        raise
 
     log.warning(
         "reconcile: deleted pool file %s (%s); playlists %s now use %s [item %s] -- %s",
@@ -425,11 +468,11 @@ def _apply_one(p: dict) -> None:
     )
 
 
-def _rollback(video_id: str, external_id: int, slugs: list[str]) -> None:
+def _rollback(video_id: str, moved: list[int], slugs: list[str]) -> None:
     """Put the playlists back on crate's own copy. Nothing has been deleted
     at this point, so this fully restores the previous state."""
     with db.get_conn() as conn:
-        db.repoint_external_to_video(conn, external_id, video_id)
+        db.repoint_items_to_video(conn, moved, video_id)
         db.delete_video_link(conn, video_id)
     for slug in slugs:
         try:
