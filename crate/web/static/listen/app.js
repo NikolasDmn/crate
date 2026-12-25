@@ -813,7 +813,11 @@ audio.addEventListener("pause", saveQueue);
 
 audio.addEventListener("play", () => { if (!state.fetching) setPlaying(true); });
 audio.addEventListener("pause", () => { if (!state.fetching) setPlaying(false); });
-audio.addEventListener("ended", () => { if (!state.fetching) next(true); });
+audio.addEventListener("ended", () => {
+  if (state.fetching) return;
+  if (sleep.mode === "song") { setSleep("off"); setPlaying(false); return; }
+  next(true);
+});
 audio.addEventListener("error", async () => {
   const src = audio.getAttribute("src");
   if (state.fetching || !src) return;
@@ -877,10 +881,38 @@ if ("mediaSession" in navigator) {
   set("seekforward", () => { audio.currentTime = Math.min(audio.duration || 0, audio.currentTime + 10); });
 }
 
+// --- sleep timer -------------------------------------------------------------
+// Checked against the clock, not counted down: a phone slows timers when the
+// screen is off, but keeps reporting playback progress.
+
+const SLEEP = ["off", "15", "30", "60", "song"];
+const sleep = { mode: "off", until: 0 };
+function setSleep(mode) {
+  sleep.mode = mode;
+  sleep.until = Number(mode) ? Date.now() + Number(mode) * 60000 : 0;
+  paintSleep();
+}
+function paintSleep() {
+  const left = sleep.until ? Math.max(1, Math.ceil((sleep.until - Date.now()) / 60000)) : 0;
+  const text = sleep.mode === "off" ? "Sleep" : sleep.mode === "song" ? "After song" : `${left} min`;
+  $("#player-sleep span").textContent = text;
+  $("#player-sleep").classList.toggle("on", sleep.mode !== "off");
+  $("#player-sleep").setAttribute("aria-label", `Sleep timer: ${sleep.mode === "off" ? "off" : text}`);
+}
+function checkSleep() {
+  if (!sleep.until) return;
+  if (Date.now() < sleep.until) { paintSleep(); return; }
+  setSleep("off");
+  // A song still being fetched is dropped, so it can't start after bedtime.
+  if (state.fetching) stopPlayback(); else audio.pause();
+}
+$("#player-sleep").addEventListener("click", () => setSleep(SLEEP[(SLEEP.indexOf(sleep.mode) + 1) % SLEEP.length]));
+
 // --- progress, seek, modes, volume -----------------------------------------------------------------------------
 
 let seeking = false;
 function tick() {
+  checkSleep();
   if (state.fetching && current()) {
     const n = Math.floor((Date.now() - state.fetchStart) / 1000);
     $("#player-note").textContent = `fetching from youtube… ${n}s`;
