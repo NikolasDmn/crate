@@ -27,6 +27,9 @@ log = logging.getLogger(__name__)
 LB_API = "https://api.listenbrainz.org/1"
 MAX_PAGE = 100  # ListenBrainz caps a page of stats at 100
 LOOKUP_BATCH = 40
+# Waits between tries when ListenBrainz sends back something unusable.
+_RETRY_WAITS = (2.0, 8.0)
+_sleep = time.sleep
 
 # Words that mark another version of a song. A hit that has one of these when
 # the wanted title doesn't is skipped.
@@ -116,17 +119,41 @@ def family_of(tags: list[str]) -> str | None:
 
 
 def _get(path: str, params: dict | None = None) -> dict:
+    """One ListenBrainz call. A busy server, a dropped connection or a reply
+    that isn't JSON usually passes, so those are tried a few times."""
+    for wait in (*_RETRY_WAITS, None):
+        try:
+            with httpx.Client(timeout=30.0, headers={"User-Agent": "crate-daily"}) as client:
+                resp = client.get(f"{LB_API}{path}", params=params)
+            if resp.status_code == 204:
+                return {}
+            resp.raise_for_status()
+            return resp.json()
+        except httpx.HTTPStatusError as exc:
+            code = exc.response.status_code
+            error = DailyFailed(f"ListenBrainz request failed: {exc}")
+            if code != 429 and code < 500:
+                raise error from exc
+        except httpx.HTTPError as exc:
+            error = DailyFailed(f"ListenBrainz request failed: {exc}")
+        except ValueError:
+            error = DailyFailed(
+                f"ListenBrainz returned unparseable JSON for {path} "
+                f"(HTTP {resp.status_code}): {resp.text[:120]!r}"
+            )
+        if wait is None:
+            raise error
+        log.info("%s; trying again in %.0fs", error, wait)
+        _sleep(wait)
+
+
+def _optional(what: str, call, empty):
+    """A source the mixes can do without: its failure is logged, not fatal."""
     try:
-        with httpx.Client(timeout=30.0, headers={"User-Agent": "crate-daily"}) as client:
-            resp = client.get(f"{LB_API}{path}", params=params)
-        if resp.status_code == 204:
-            return {}
-        resp.raise_for_status()
-        return resp.json()
-    except httpx.HTTPError as exc:
-        raise DailyFailed(f"ListenBrainz request failed: {exc}") from exc
-    except ValueError as exc:
-        raise DailyFailed(f"ListenBrainz returned unparseable JSON: {exc}") from exc
+        return call()
+    except DailyFailed as exc:
+        log.warning("%s unavailable: %s", what, exc)
+        return empty
 
 
 def top_recordings(user: str, period: str, limit: int = 300) -> list[Song]:
@@ -456,15 +483,12 @@ def plan(*, day: date | None = None, resolve: bool = True, size: int = 50) -> li
     for s in heard:
         if s.mbid in tagged:
             s.tags, s.family = tagged[s.mbid].tags, tagged[s.mbid].family
-    rec_rows = recommendations(user)
-    try:
-        rec_rows += weekly_playlists(user)
-    except DailyFailed as exc:
-        log.warning("weekly playlists unavailable: %s", exc)
+    rec_rows = _optional("recommendations", lambda: recommendations(user), [])
+    rec_rows += _optional("weekly playlists", lambda: weekly_playlists(user), [])
     scores: dict[str, float] = {}
     for mbid, score in rec_rows:
         scores[mbid] = max(score, scores.get(mbid, 0.0))
-    recs = list(lookup(list(scores)).values())
+    recs = list(_optional("recommendation details", lambda: lookup(list(scores)), {}).values())
     for s in recs:
         s.score = scores.get(s.mbid or "", 0.0)
     # Recommendations alone leave the new-song slots short once the songs
@@ -475,7 +499,7 @@ def plan(*, day: date | None = None, resolve: bool = True, size: int = 50) -> li
         heard=heard,
         library=library_songs(),
         recs=recs,
-        recent=recent_keys(user),
+        recent=_optional("this week's listens", lambda: recent_keys(user), set()),
         size=size,
         max_mixes=settings.daily_max_mixes,
         new_cap=settings.daily_new_per_day,
