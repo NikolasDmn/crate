@@ -26,12 +26,13 @@
 
     <section id="view-playlists" class="view" hidden>
       <header class="top"><h1>Playlists</h1></header>
-      <div id="upgrades" class="upgrades" hidden></div>
+      <button id="upgrades-alert" class="hint warn alert" hidden></button>
       <form id="import-form" class="slot import">
         <input id="import-url" type="url" inputmode="url" placeholder="paste a youtube playlist link&hellip;" autocomplete="off" aria-label="YouTube playlist link">
         <button type="submit" class="btn">Pull</button>
       </form>
       <div id="playlists" class="grid"></div>
+      <div id="upgrades" class="upgrades" hidden></div>
       <p class="foot"><a href="/classic">Classic crate page</a></p>
       <p class="foot" id="account" hidden>Signed in as <span id="account-name"></span> <button type="button" class="ghost" id="sign-out">Sign out</button></p>
     </section>
