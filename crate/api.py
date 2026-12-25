@@ -275,10 +275,14 @@ def reconcile_apply(payload: ReconcileApply, request: Request):
     return _hide_others(result, accounts.viewer(request))
 
 
-@app.get("/fingerprint/status", dependencies=_ADMIN)
+@app.get("/fingerprint/status")
 def fingerprint_status():
     """Progress of the library fingerprint index."""
-    return fingerprint.index_status()
+    status = fingerprint.index_status()
+    # Open without sign-in, and an error message can name files.
+    if accounts.enabled() and status["last_error"]:
+        status["last_error"] = "see the crate log"
+    return status
 
 
 @app.post("/fingerprint/index", dependencies=_ADMIN)
