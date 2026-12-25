@@ -63,6 +63,8 @@ def sign_in(name: str, password: str, private_ids) -> Account | None:
                     )
                     if done.status_code >= 400:
                         log.warning("couldn't make playlist %s private (%s)", playlist_id, done.status_code)
+                    else:
+                        accounts.mark_private(playlist_id)
             finally:
                 client.post(f"{base}/Sessions/Logout", headers=headers)
     except (httpx.HTTPError, ValueError, KeyError) as exc:
@@ -601,6 +603,18 @@ def _audio_ids_by_name(*, fresh: bool = False) -> dict[str, str]:
     return ids
 
 
+def _visible(ids: list[str], user_id: str) -> list[str]:
+    """The ids this user is allowed to see. Jellyfin leaves the others out of
+    their playlists, which must not look like someone removing them."""
+    if user_id == settings.jellyfin_user_id or not ids:
+        return ids
+    seen: set[str] = set()
+    for i in range(0, len(ids), _IDS_PER_CALL):
+        page = _get_json("/Items", {"userId": user_id, "ids": ",".join(ids[i : i + _IDS_PER_CALL])})
+        seen.update(item["Id"] for item in page.get("Items", []))
+    return [i for i in ids if i in seen]
+
+
 def _playlist_entries(playlist_id: str, user_id: str) -> list[dict]:
     """(item id, entry id) for each row of a playlist, in order. Raises
     LookupFailed; a 404 means the playlist is gone."""
@@ -655,6 +669,7 @@ def sync_playlist(slug: str, title: str, rows: list[dict]) -> None:
             log.warning("%s: %d song(s) not in Jellyfin yet, left out for now", slug, len(missing))
 
     user_id = _user_for_slug(slug)
+    ids = _visible(ids, user_id)
     with db.get_conn() as conn:
         record = db.get_native_playlist(conn, slug)
     playlist_id = record["server_id"] if record else None
@@ -680,6 +695,8 @@ def sync_playlist(slug: str, title: str, rows: list[dict]) -> None:
             body["IsPublic"] = False
         resp = _send("POST", "/Playlists", json_body=body)
         playlist_id = resp.json()["Id"]
+        if body.get("IsPublic") is False:
+            accounts.mark_private(playlist_id)
         with db.get_conn() as conn:
             db.set_native_playlist(conn, slug, playlist_id, [], settled=False)
         rest = ids[_IDS_PER_CALL:]
@@ -717,7 +734,7 @@ def native_changes(slug: str) -> tuple[list[Track], list[Track]]:
         record = db.get_native_playlist(conn, slug)
     if record is None:
         return [], []
-    ours = record["last_ids"]
+    ours = _visible(record["last_ids"], _user_for_slug(slug))
     now = [e["id"] for e in _playlist_entries(record["server_id"], _user_for_slug(slug))]
     added = [t for t in (get_track(i) for i in now if i not in set(ours)) if t is not None]
     removed = []

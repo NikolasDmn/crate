@@ -879,6 +879,8 @@ def remove_playlist(slug: str, *, purge: bool = False) -> int:
         playlist = db.get_playlist_by_slug(conn, slug)
         if playlist is None:
             raise ValueError(f"No such playlist: {slug}")
+    media.forget_playlist(slug)  # while its title is still on record
+    with db.get_conn() as conn:
         db.delete_playlist(conn, slug)
 
     settings.m3u_path(slug).unlink(missing_ok=True)

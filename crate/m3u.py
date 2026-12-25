@@ -73,7 +73,7 @@ def regenerate(slug: str) -> Path:
         lines.append(_entry_path(row))
 
     m3u_path.write_text("\n".join(lines) + "\n", encoding=M3U_ENCODING)
-    if playlist is not None and playlist.owner:
+    if playlist is not None:
         media.assign_owner(slug)
     return m3u_path
 

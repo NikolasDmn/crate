@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import threading
 import time
 from collections import defaultdict
 from pathlib import Path
@@ -21,11 +22,33 @@ _PAGE = Path(__file__).parent / "web" / "templates" / "login.html"
 _MAX_FAILURES = 8
 _WINDOW = 600
 _failures: dict[tuple[str, str], list[float]] = defaultdict(list)
+_failures_lock = threading.Lock()
 
 
 class Credentials(BaseModel):
     username: str
     password: str
+
+
+def _address(request: Request) -> str:
+    """Who is trying. Behind a trusted proxy, the address it saw."""
+    peer = request.client.host if request.client else ""
+    if accounts.from_trusted_proxy(peer):
+        return request.headers.get("x-forwarded-for", "").split(",")[-1].strip() or peer
+    return peer
+
+
+def _take_try(key: tuple[str, str]) -> bool:
+    """Count this try before the slow password check, so parallel requests
+    can't all slip under the limit."""
+    cutoff = time.monotonic() - _WINDOW
+    with _failures_lock:
+        for old in [k for k, tries in _failures.items() if not tries or tries[-1] <= cutoff]:
+            del _failures[old]
+        recent = [t for t in _failures[key] if t > cutoff]
+        allowed = len(recent) < _MAX_FAILURES
+        _failures[key] = recent + [time.monotonic()] if allowed else recent
+    return allowed
 
 
 def _secure(request: Request) -> bool:
@@ -47,12 +70,8 @@ def login(body: Credentials, request: Request):
     if accounts.mode() != "server":
         raise HTTPException(404, "not found")
     name = body.username.strip()
-    key = (request.client.host if request.client else "", name.casefold())
-    cutoff = time.monotonic() - _WINDOW
-    for old in [k for k, tries in _failures.items() if not tries or tries[-1] <= cutoff]:
-        del _failures[old]
-    _failures[key] = [t for t in _failures[key] if t > cutoff]
-    if len(_failures[key]) >= _MAX_FAILURES:
+    key = (_address(request), name.casefold())
+    if not _take_try(key):
         raise HTTPException(429, "Too many tries. Wait ten minutes.")
     try:
         # Jellyfin allows users without a password; crate doesn't let them in.
@@ -63,9 +82,9 @@ def login(body: Credentials, request: Request):
         log.warning("sign-in: %s", exc)
         raise HTTPException(502, "Couldn't sign in just now. Try again in a minute.")
     if account is None:
-        _failures[key].append(time.monotonic())
         raise HTTPException(401, "Wrong name or password.")
-    _failures.pop(key, None)
+    with _failures_lock:
+        _failures.pop(key, None)
     accounts.forget_accounts()
     response = JSONResponse({"name": account.name})
     response.set_cookie(

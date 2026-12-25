@@ -297,3 +297,63 @@ def test_navidrome_hands_a_playlist_to_its_owner(server_mode, monkeypatch):
     assert navidrome.find_playlist_for_slug("chill") == "2"
     navidrome.assign_owner("chill")
     assert calls[-1] == ("PUT", "/api/playlist/2", {"ownerId": "ana-id", "public": False})
+
+
+def test_navidrome_ignores_a_users_own_file_of_the_same_name(server_mode, monkeypatch):
+    with db.get_conn() as conn:
+        db.create_local_playlist(conn, slug="chill", title="Chill", owner="ana-id")
+    listing = [{"id": "1", "name": "Chill", "path": "/m/Mixes/chill.m3u", "ownerId": "x"}]
+    calls = []
+
+    def native(method, path, **kw):
+        calls.append(method)
+        return listing
+
+    monkeypatch.setattr(navidrome, "_native", native)
+    navidrome.assign_owner("chill")
+    navidrome.forget_playlist("chill")
+    assert navidrome.find_playlist_for_slug("chill") is None
+    assert set(calls) == {"GET"}
+
+
+def test_navidrome_takes_a_reused_name_back_for_the_server_owner(server_mode, monkeypatch):
+    monkeypatch.setattr(settings, "media_server", "navidrome")
+    monkeypatch.setattr(settings, "navidrome_username", "nick")
+    with db.get_conn() as conn:
+        db.create_local_playlist(conn, slug="chill", title="Chill")
+    calls = []
+
+    def native(method, path, **kw):
+        calls.append((method, kw.get("json")))
+        if path == "/api/user":
+            return [{"id": "owner-id", "userName": "nick", "isAdmin": True}]
+        return [{"id": "1", "name": "Chill", "path": "/m/playlists/chill.m3u", "ownerId": "ana-id"}]
+
+    monkeypatch.setattr(navidrome, "_native", native)
+    navidrome.assign_owner("chill")
+    assert calls[-1] == ("PUT", {"ownerId": "owner-id", "public": False})
+
+
+def test_a_song_the_owner_cannot_see_is_not_read_as_removed(server_mode, monkeypatch):
+    monkeypatch.setattr(jellyfin, "_get_json", lambda path, params, **kw: {"Items": [{"Id": "a"}]})
+    assert jellyfin._visible(["a", "hidden"], "ana-id") == ["a"]
+    assert jellyfin._visible(["a", "hidden"], "owner-id") == ["a", "hidden"]
+
+
+def test_a_playlist_is_only_hidden_once(server):
+    with db.get_conn() as conn:
+        db.create_local_playlist(conn, slug="old", title="Old")
+        db.set_native_playlist(conn, "old", "p1", [])
+    assert accounts.private_playlist_ids(NICK) == ["p1"]
+    accounts.mark_private("p1")
+    assert accounts.private_playlist_ids(NICK) == []
+
+
+def test_parallel_guesses_cannot_pass_the_limit():
+    from concurrent.futures import ThreadPoolExecutor
+
+    auth_api._failures.clear()
+    with ThreadPoolExecutor(20) as pool:
+        allowed = list(pool.map(lambda _: auth_api._take_try(("1.2.3.4", "nick")), range(100)))
+    assert sum(allowed) == auth_api._MAX_FAILURES
+    auth_api._failures.clear()

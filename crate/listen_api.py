@@ -269,7 +269,7 @@ def adds(request: Request):
     """Recent add jobs, so a reload still shows what's downloading."""
     who = accounts.viewer(request)
     with db.get_conn() as conn:
-        return [listen.job_view(j) for j in db.recent_add_jobs(conn) if who.owns(j["owner"])]
+        return [listen.job_view(j) for j in db.recent_add_jobs(conn, owner=who.owner)]
 
 
 async def _proxy(request: Request, opener, item_id: str, *, cache: str | None = None):

@@ -65,7 +65,7 @@ def _assign_owners() -> None:
     """Navidrome imports a new .m3u when it next scans, as the admin's."""
     try:
         with db.get_conn() as conn:
-            slugs = [p.slug for p in db.list_playlists(conn) if p.owner]
+            slugs = [p.slug for p in db.list_playlists(conn)]
         for slug in slugs:
             media.assign_owner(slug)
     except Exception:  # noqa: BLE001

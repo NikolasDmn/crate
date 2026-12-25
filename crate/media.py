@@ -191,6 +191,14 @@ def assign_owner(slug: str) -> None:
         fn(slug)
 
 
+def forget_playlist(slug: str) -> None:
+    """Drop a server's own copy of a playlist crate is removing, if it keeps
+    one apart from the file."""
+    fn = getattr(backend(), "forget_playlist", None)
+    if fn:
+        fn(slug)
+
+
 def search_external(title: str, limit: int = 25) -> list[Candidate]:
     return backend().search_external(title, limit)
 

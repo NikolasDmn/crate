@@ -190,6 +190,8 @@ services:
       - EXTERNAL_LIBRARY_IDS=${EXTERNAL_LIBRARY_IDS:-}
       - AUTH_MODE=${AUTH_MODE:-off}
       - AUTH_TRUSTED_PROXIES=${AUTH_TRUSTED_PROXIES:-}
+      - AUTH_PROXY_HEADER=${AUTH_PROXY_HEADER:-X-authentik-username}
+      - AUTH_SESSION_DAYS=${AUTH_SESSION_DAYS:-30}
       - SYNC_INTERVAL_HOURS=${SYNC_INTERVAL_HOURS:-12}
       - AUDIO_QUALITY=${AUDIO_QUALITY:-320k}
 ```
@@ -280,13 +282,19 @@ claim to be anyone, so keep it as narrow as you can. The header
 media server user name. If you start crate with your own command, keep
 uvicorn's `--no-proxy-headers`.
 
+A proxy in front of crate must keep the `Host` header (or set
+`X-Forwarded-Host`), or sign-in and every change is refused as cross-site. In
+`server` mode behind a proxy, set `AUTH_TRUSTED_PROXIES` too, so the sign-in
+limit counts each person's own address.
+
 **What happens to your playlists.** Everything that exists when you turn
 accounts on belongs to the server owner: the `JELLYFIN_USER_ID` user, or
 `NAVIDROME_USERNAME`. Nothing is moved, and crate copies its database to
 `.crate/state.db.pre-accounts` before changing it. Turning accounts off again
 shows everyone's playlists to everyone.
 
-**Jellyfin.** Needs native playlists (the default). Personal playlists are
+**Jellyfin.** Needs native playlists (the default). People need access to
+crate's music library, or their playlists look empty. Personal playlists are
 created private. Playlists crate made earlier are public: in `server` mode they
 are made private the first time their owner signs in; in `proxy` mode, open each
 one in Jellyfin and turn off public access. Jellyfin administrators can manage

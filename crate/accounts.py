@@ -108,27 +108,37 @@ def own_playlist(conn, who: Viewer, slug: str) -> db.Playlist:
 # --- the accounts the media server has ----------------------------------------
 
 _USERS_TTL = 60
-_users: dict = {"at": 0.0, "list": None}
+_RETRY_AFTER = 10  # seconds, after the server couldn't be asked and nothing is cached
+_users: dict = {"at": 0.0, "list": None, "failed": 0.0}
 _users_lock = threading.Lock()
 
 
 def server_accounts() -> list[media.Account]:
-    """Enabled accounts, cached for a minute. If the server can't be asked
-    the last answer is used; with none, LookupFailed is raised."""
-    with _users_lock:
-        if _users["list"] is not None and time.monotonic() - _users["at"] < _USERS_TTL:
-            return _users["list"]
-        try:
-            _users.update(list=media.list_accounts(), at=time.monotonic())
-        except media.LookupFailed:
-            if _users["list"] is None:
-                raise
-            log.warning("couldn't list the media server's users; using the last list")
-        return _users["list"]
+    """Enabled accounts, cached for a minute. One request refreshes while the
+    rest use the last list, so a hung server can't stall them all. With no
+    list at all, LookupFailed is raised."""
+    cached = _users["list"]
+    if cached is not None and time.monotonic() - _users["at"] < _USERS_TTL:
+        return cached
+    if cached is None and time.monotonic() - _users["failed"] < _RETRY_AFTER:
+        raise media.LookupFailed("the music server didn't answer")
+    if not _users_lock.acquire(blocking=cached is None):
+        return cached
+    try:
+        _users.update(list=media.list_accounts(), at=time.monotonic())
+    except media.LookupFailed:
+        if cached is None:
+            _users["failed"] = time.monotonic()
+            raise
+        _users["at"] = time.monotonic()  # try again in a minute
+        log.warning("couldn't list the media server's users; using the last list")
+    finally:
+        _users_lock.release()
+    return _users["list"]
 
 
 def forget_accounts() -> None:
-    _users.update(at=0.0, list=None)
+    _users.update(at=0.0, list=None, failed=0.0)
 
 
 def private_playlist_ids(account: media.Account) -> list[str]:
@@ -138,10 +148,18 @@ def private_playlist_ids(account: media.Account) -> list[str]:
     with db.get_conn() as conn:
         rows = conn.execute(
             "SELECT n.server_id FROM native_playlists n JOIN playlists p ON p.slug = n.slug "
-            "WHERE p.owner = ?",
+            "WHERE p.owner = ? AND 'private:' || n.server_id NOT IN (SELECT key FROM meta)",
             (owner,),
         ).fetchall()
     return [r["server_id"] for r in rows]
+
+
+def mark_private(server_id: str) -> None:
+    """Remember it, so a playlist its owner later shares stays shared."""
+    with db.get_conn() as conn:
+        conn.execute(
+            "INSERT OR IGNORE INTO meta (key, value) VALUES (?, '1')", (f"private:{server_id}",)
+        )
 
 
 # --- sessions -----------------------------------------------------------------
@@ -251,7 +269,11 @@ def _cross_site(request: Request) -> bool:
     if not origin or request.method in ("GET", "HEAD", "OPTIONS"):
         return False
     # Some proxies replace Host and keep the public name in X-Forwarded-Host.
-    hosts = {request.headers.get(h, "").lower() for h in ("host", "x-forwarded-host")}
+    hosts = {
+        name.strip().lower()
+        for h in ("host", "x-forwarded-host")
+        for name in request.headers.get(h, "").split(",")
+    }
     return urlsplit(origin).netloc.lower() not in hosts - {""}
 
 

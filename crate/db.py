@@ -968,10 +968,13 @@ def active_add_job(conn: sqlite3.Connection, slug: str, video_id: str) -> Option
     return dict(row) if row else None
 
 
-def recent_add_jobs(conn: sqlite3.Connection, limit: int = 30) -> list[dict]:
+def recent_add_jobs(
+    conn: sqlite3.Connection, limit: int = 30, owner: Optional[str] = None
+) -> list[dict]:
     rows = conn.execute(
-        "SELECT * FROM jobs WHERE url LIKE ? ORDER BY created_at DESC LIMIT ?",
-        (f"{ADD_JOB_PREFIX}%", limit),
+        "SELECT * FROM jobs WHERE url LIKE ? AND (? IS NULL OR owner = ?) "
+        "ORDER BY created_at DESC LIMIT ?",
+        (f"{ADD_JOB_PREFIX}%", owner, owner, limit),
     ).fetchall()
     return [dict(r) for r in rows]
 
