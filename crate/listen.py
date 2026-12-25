@@ -27,7 +27,6 @@ from . import (
     m3u,
     matching,
     media,
-    replaygain,
     tagging,
     views,
     ytmusic,
@@ -583,12 +582,7 @@ def add_video(slug: str, video_id: str, report: Report) -> str:
     report("downloading", "Downloading…")
     with downloader.pool_lock():
         batch = downloader.download_new_tracks(url)
-        for track in batch.tracks:
-            tagging.apply_basic_tags(track)
-            tagging.enrich_with_musicbrainz(track)
-            tagging.mark_pool_track(track.path, track.video_id)
-        replaygain.apply_replaygain([t.path for t in batch.tracks])
-        core._record_pool_tracks(batch.tracks)
+        core.finish_downloads(batch)
     if not batch.tracks:
         raise AddError("Couldn't download that song.")
     track = batch.tracks[0]

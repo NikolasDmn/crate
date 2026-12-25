@@ -39,6 +39,8 @@ WEB_DIR = Path(__file__).parent / "web"
 async def lifespan(app: FastAPI):
     settings.ensure_dirs()
     db.init_db()
+    with db.get_conn() as conn:
+        db.fail_interrupted_jobs(conn)
     # Storage migration runs before anything can sync. On failure crate
     # stays up (so the UI can explain itself) but refuses to sync, rather
     # than serving empty playlists off an unmigrated pool and letting the
@@ -57,6 +59,7 @@ async def lifespan(app: FastAPI):
         core.fix_hidden_pool_files()
         m3u.rewrite_missing_bom()
         core.backfill_pool_markers()
+        core.adopt_unrecorded_downloads()
     except Exception as exc:  # noqa: BLE001 -- must not take the service down silently
         log.exception("storage migration failed")
         core.set_migration_error(str(exc))
