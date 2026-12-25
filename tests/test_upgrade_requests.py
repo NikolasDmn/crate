@@ -442,7 +442,8 @@ def test_auto_swap_swaps_what_reconcile_calls_clean_and_leaves_the_rest(want, po
 
     monkeypatch.setattr(reconcile, "reconcile_one", fake)
     result = ur.auto_swap(delay_seconds=0)
-    assert result == {"swapped": 1, "held": 1}
+    assert (result["swapped"], result["held"]) == (1, 1)
+    assert [h["title"] for h in result["held_songs"]] == ["Other"]
     assert sorted(calls) == sorted([VID, "other000001"])  # the request in flight is left to its own follow-up
     assert state()["status"] == "done"
 

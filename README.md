@@ -368,6 +368,7 @@ silently skipped if unconfigured.
 | `UPGRADES_GIVE_UP_DAYS` | `7` | Days Lidarr may find nothing before the song is marked "needs you". |
 | `UPGRADES_HOUR` | `6` | Local hour of the daily refresh. |
 | `UPGRADES_DIGEST`, `DISCORD_WEBHOOK_URL`, `PUBLIC_URL` | `true`, `""`, `""` | One Discord message a day when new songs reach the threshold. `PUBLIC_URL` adds a link to crate. |
+| `FAILURE_ALERTS` | `true` | Send a Discord message when a scheduled job fails (needs `DISCORD_WEBHOOK_URL`). |
 | `LOG_LEVEL` | `INFO` | Standard Python logging level. |
 
 ## Keeping yt-dlp current
@@ -525,6 +526,10 @@ home screen) and looks like the classic page, which is still at `/classic`.
   on first, and drops what is already in the playlist. Songs you own are
   marked "In library". Play, queue all, add any song to a playlist, or
   Refresh for a new batch (cached for ten minutes otherwise).
+- **Scheduled jobs.** Admins also see, under Activity, how the sync, daily
+  mixes, upgrade picks, swap and indexing jobs last went, and which songs the
+  swap left alone. With `DISCORD_WEBHOOK_URL` set, a failing job sends one
+  message when it starts failing, then one a day.
 - **Activity tab.** Playlist imports and song adds with live progress, plus
   the play queue.
 

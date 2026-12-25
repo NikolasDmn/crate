@@ -8,6 +8,12 @@ All notable changes to this project are documented here. Format follows
 
 ### Added
 
+- The Activity tab shows admins how each scheduled job last went, and which
+  songs the automatic swap left as MP3 and why. With `DISCORD_WEBHOOK_URL` set,
+  a job that starts failing sends a message (`FAILURE_ALERTS=false` to stop).
+
+### Added
+
 - On Android, the installed app is in the share menu: share a YouTube link to
   crate and it lands in the import box.
 

@@ -321,14 +321,16 @@ def digest(new: list[str], *, today: Optional[date] = None) -> bool:
     return True
 
 
-def run_daily() -> None:
-    """The scheduled job: refresh, then maybe tell Discord."""
+def run_daily() -> str | None:
+    """The scheduled job: refresh, then maybe tell Discord. Returns what went
+    wrong, if anything."""
     try:
         result = refresh()
     except maloja.MalojaError as exc:
         log.warning("upgrade picks not refreshed: %s", exc)
-        return
+        return f"Maloja: {exc}"
     digest(result["new"])
+    return None
 
 
 def mb_links(want: dict) -> dict:

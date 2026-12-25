@@ -123,6 +123,8 @@ class Settings(BaseSettings):
     # DISCORD_WEBHOOK_URL; PUBLIC_URL (where you open crate) adds a link.
     upgrades_digest: bool = True
     discord_webhook_url: str = ""
+    # A Discord message when a scheduled job starts failing.
+    failure_alerts: bool = True
     public_url: str = ""
 
     # Lidarr, for Get FLAC on an upgrade pick. Off until both are set.

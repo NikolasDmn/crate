@@ -20,7 +20,7 @@ from fastapi.responses import (
 from mutagen.id3 import ID3
 from pydantic import BaseModel
 
-from . import __version__, accounts, db, downloader, listen, maloja, media, upgrade_requests, upgrades, ytmusic
+from . import __version__, accounts, db, downloader, health, listen, maloja, media, upgrade_requests, upgrades, ytmusic
 
 log = logging.getLogger(__name__)
 router = APIRouter()
@@ -182,6 +182,12 @@ def add(slug: str, body: AddBody, request: Request, background_tasks: Background
 
 
 _ADMIN = [Depends(accounts.require_admin)]
+
+
+@router.get("/listen/api/jobs", dependencies=_ADMIN)
+def scheduled_jobs():
+    """How the scheduled jobs went, and the songs the last swap left alone."""
+    return health.overview()
 
 
 @router.get("/listen/api/upgrades", dependencies=_ADMIN)

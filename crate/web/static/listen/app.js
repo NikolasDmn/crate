@@ -532,6 +532,35 @@ function meter(current, total, running) {
   return h("div", { class: `meter${running ? " pulse" : ""}` }, Array.from({ length: segs }, (_, i) => h("i", { class: i < on ? "on" : "" })));
 }
 
+// Scheduled jobs, for admins. Anyone else gets a refusal and sees nothing.
+let healthData = null;
+async function loadHealth() {
+  try { healthData = await L("/jobs"); } catch { return; }
+  if (!$("#view-activity").hidden) renderActivity();
+}
+
+const since = (at) => {
+  const m = Math.floor((Date.now() / 1000 - at) / 60);
+  return m < 1 ? "just now" : m < 60 ? `${m}m ago` : m < 1440 ? `${Math.floor(m / 60)}h ago` : `${Math.floor(m / 1440)}d ago`;
+};
+
+function healthSection() {
+  if (!healthData?.jobs.length) return [];
+  const parts = [h("h2", {}, "Scheduled jobs"), ...healthData.jobs.map((j) =>
+    h("div", { class: "job" },
+      h("div", { class: "job-head" }, h("b", {}, j.label),
+        h("span", { class: `chip chip-${j.ok ? "added" : "error"}` }, `${j.ok ? "OK" : "Failed"} ${since(j.at)}`)),
+      j.detail ? h("p", {}, j.detail) : null))];
+  if (healthData.held.length) {
+    parts.push(h("details", { class: "held", open: $(".held")?.open },
+      h("summary", {}, `Songs kept as MP3 (${healthData.held.length})`),
+      healthData.held.map((s) => h("div", { class: "job" },
+        h("div", { class: "job-head" }, h("b", {}, [s.title, s.artist].filter(Boolean).join(" · "))),
+        h("p", {}, s.reason)))));
+  }
+  return parts;
+}
+
 function renderActivity() {
   const box = $("#queue");
   const parts = [];
@@ -563,7 +592,7 @@ function renderActivity() {
           h("button", { class: "icon-btn", "aria-label": "Move down", disabled: i === state.queue.length - 1, onclick: () => moveInQueue(i, 1) }, icon("down")),
           h("button", { class: "icon-btn", "aria-label": "Remove", onclick: () => removeFromQueue(i) }, icon("close", true)))))));
   }
-  box.replaceChildren(...parts);
+  box.replaceChildren(...parts, ...healthSection());
 }
 
 // --- queue operations ---------------------------------------------------------------------------------
@@ -975,7 +1004,7 @@ function show(view) {
   for (const b of document.querySelectorAll("#nav button")) b.classList.toggle("on", b.dataset.view === view);
   if (view === "search" && $("#q").value.trim().length < 2) showHome();
   if (view === "playlists") { renderPlaylists(); loadUpgrades(); }
-  if (view === "activity") renderActivity();
+  if (view === "activity") { renderActivity(); loadHealth(); }
   window.scrollTo(0, 0);
 }
 $("#nav").addEventListener("click", (e) => {

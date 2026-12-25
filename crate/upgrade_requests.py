@@ -352,6 +352,7 @@ def auto_swap(*, delay_seconds: float = 0.2) -> dict:
         pool = db.list_pool_tracks(conn)
         busy = {w["video_id"] for w in db.wants_in_status(conn, REQUESTED, SEARCHING, FETCHED)}
     swapped = held = 0
+    held_songs: list[dict] = []
     for row in pool:
         vid = row["video_id"]
         if vid in busy:
@@ -364,7 +365,8 @@ def auto_swap(*, delay_seconds: float = 0.2) -> dict:
                     db.update_want(conn, vid, status=DONE, note="Swapped for a better library copy")
         elif outcome == "held":
             held += 1
+            held_songs.append({"title": row["title"] or vid, "artist": row["artist"] or "", "reason": detail})
             log.info("auto swap: %r left alone: %s", row["title"], detail)
         time.sleep(delay_seconds)
     log.info("auto swap: %d swapped, %d left for a person to look at", swapped, held)
-    return {"swapped": swapped, "held": held}
+    return {"swapped": swapped, "held": held, "held_songs": held_songs}

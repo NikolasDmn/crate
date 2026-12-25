@@ -554,6 +554,7 @@ def refresh(mixes: list[Mix]) -> dict[str, str]:
         result = core.pull_generated(mix.slug, mix.title, items)
         if result.error:
             ok = False
+            _errors.append(f"{mix.title}: {result.error}")
         results[mix.slug] = result.error or f"{result.added} downloaded, {result.skipped} already had"
 
     if ok:
@@ -572,8 +573,17 @@ def refresh(mixes: list[Mix]) -> dict[str, str]:
     return results
 
 
+_errors: list[str] = []
+
+
+def last_errors() -> str:
+    """Why mixes in the latest run weren't written, or an empty string."""
+    return "; ".join(_errors)
+
+
 def run() -> dict[str, str]:
     """The daily job: plan, then write."""
+    _errors.clear()
     mixes = plan(resolve=True)
     if not mixes:
         log.warning("daily mixes: not enough listening history, nothing written")
