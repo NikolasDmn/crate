@@ -54,6 +54,7 @@ YouTube-playlist workflow specifically.
 - [What it does](#what-it-does)
 - [How it works](#how-it-works)
 - [Quick start (Docker)](#quick-start-docker)
+- [Accounts](#accounts)
 - [Configuration reference](#configuration-reference)
 - [Keeping yt-dlp current](#keeping-yt-dlp-current)
 - [Web UI](#web-ui)
@@ -187,6 +188,10 @@ services:
       # Optional. See the table in "Configuration reference".
       - JELLYFIN_LIBRARY_ID=${JELLYFIN_LIBRARY_ID:-}
       - EXTERNAL_LIBRARY_IDS=${EXTERNAL_LIBRARY_IDS:-}
+      - AUTH_MODE=${AUTH_MODE:-off}
+      - AUTH_TRUSTED_PROXIES=${AUTH_TRUSTED_PROXIES:-}
+      - AUTH_PROXY_HEADER=${AUTH_PROXY_HEADER:-X-authentik-username}
+      - AUTH_SESSION_DAYS=${AUTH_SESSION_DAYS:-30}
       - SYNC_INTERVAL_HOURS=${SYNC_INTERVAL_HOURS:-12}
       - AUDIO_QUALITY=${AUDIO_QUALITY:-320k}
 ```
@@ -247,14 +252,60 @@ Open `http://<host>:8000`, paste a YouTube playlist URL and press
 
 ### Good to know
 
-- **Crate has no login.** Keep port 8000 on your home network, or put it
-  behind a reverse proxy that asks for a password. Do not expose it directly
-  to the internet.
+- **Crate has no login by default.** Keep port 8000 on your home network, put
+  it behind a reverse proxy that asks for a password, or turn on
+  [Accounts](#accounts). Do not expose it directly to the internet without one
+  of the last two.
 - **To update**, run `docker compose pull && docker compose up -d`. Your
   playlists and settings live in the music folder, so they survive.
 - **Pin a version** with `ghcr.io/nikolasdmn/crate:0.4` instead of `:latest`
   if you want updates only when you choose.
 - If `docker compose pull` says `denied`, see [Troubleshooting](#troubleshooting).
+
+## Accounts
+
+By default crate has no accounts and everyone who can reach it sees every
+playlist. With accounts on, the music library and downloads stay shared, and
+each person has their own playlists that nobody else sees in crate.
+
+| `AUTH_MODE` | Sign-in |
+|---|---|
+| `off` (default) | None. |
+| `server` | Your Jellyfin or Navidrome name and password, on crate's own page. Users without a password can't sign in. |
+| `proxy` | A reverse proxy such as Authentik signs people in and tells crate who they are. |
+
+For `proxy` set `AUTH_TRUSTED_PROXIES` to the proxy's address or network (for
+example `172.20.0.5` or `172.20.0.0/24`); crate ignores the header from
+anywhere else and refuses to start without it. Anything inside that range can
+claim to be anyone, so keep it as narrow as you can. The header
+(`AUTH_PROXY_HEADER`, default `X-authentik-username`) must hold the person's
+media server user name. If you start crate with your own command, keep
+uvicorn's `--no-proxy-headers`.
+
+A proxy in front of crate must keep the `Host` header (or set
+`X-Forwarded-Host`), or sign-in and every change is refused as cross-site. In
+`server` mode behind a proxy, set `AUTH_TRUSTED_PROXIES` too, so the sign-in
+limit counts each person's own address.
+
+**What happens to your playlists.** Everything that exists when you turn
+accounts on belongs to the server owner: the `JELLYFIN_USER_ID` user, or
+`NAVIDROME_USERNAME`. Nothing is moved, and crate copies its database to
+`.crate/state.db.pre-accounts` before changing it. Turning accounts off again
+shows everyone's playlists to everyone.
+
+**Jellyfin.** Needs native playlists (the default). People need access to
+crate's music library, or their playlists look empty. Personal playlists are
+created private. Playlists crate made earlier are public: in `server` mode they
+are made private the first time their owner signs in; in `proxy` mode, open each
+one in Jellyfin and turn off public access. Jellyfin administrators can manage
+users and are outside what crate controls.
+
+**Navidrome.** Crate hands each imported playlist to its owner within a couple
+of minutes of the scan. Navidrome administrators can see every playlist.
+
+Admins (and the server owner) alone can use reconcile, fingerprinting,
+library scans and FLAC upgrades, and purge files. Daily mixes belong to the
+server owner.
 
 ## Configuration reference
 
@@ -265,6 +316,10 @@ silently skipped if unconfigured.
 | Variable | Default | Meaning |
 |---|---|---|
 | `MUSIC_ROOT` | `/data/music-misc` | Root directory. Audio lives in `MUSIC_ROOT/pool/`, playlists in `MUSIC_ROOT/playlists/`, app state under `MUSIC_ROOT/.crate/`. |
+| `AUTH_MODE` | `off` | `off`, `server` or `proxy`. See [Accounts](#accounts). |
+| `AUTH_TRUSTED_PROXIES` | `""` | Addresses or networks of the proxy, for `AUTH_MODE=proxy`. |
+| `AUTH_PROXY_HEADER` | `X-authentik-username` | Header the proxy puts the user name in. |
+| `AUTH_SESSION_DAYS` | `30` | How long a sign-in lasts in `server` mode. |
 | `MEDIA_SERVER` | `jellyfin` | `jellyfin` or `navidrome`. See [Using Navidrome](#using-navidrome). |
 | `NAVIDROME_URL`, `NAVIDROME_USERNAME`, `NAVIDROME_PASSWORD` | `""` | Navidrome login, used when `MEDIA_SERVER=navidrome`. |
 | `JELLYFIN_URL` | `""` | Base URL of your Jellyfin server. Leave unset to disable Jellyfin integration entirely. |
@@ -460,8 +515,7 @@ home screen) and looks like the classic page, which is still at `/classic`.
 - **Activity tab.** Playlist imports and song adds with live progress, plus
   the play queue.
 
-Login is the reverse proxy's job (for example Authentik forward-auth in
-front of crate), as for the rest of crate.
+Who can sign in is covered in [Accounts](#accounts).
 
 ### FLAC upgrade picks
 

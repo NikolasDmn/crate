@@ -250,23 +250,20 @@ def playlist_summary(p: db.Playlist) -> dict:
     }
 
 
-def list_playlists() -> list[dict]:
+def list_playlists(owner: str | None = None) -> list[dict]:
     with db.get_conn() as conn:
-        playlists = db.list_playlists(conn)
+        playlists = db.list_playlists(conn, owner)
     return [playlist_summary(p) for p in playlists]
 
 
-def create_playlist(title: str) -> dict:
+def create_playlist(title: str, owner: str = "") -> dict:
     title = title.strip()
     if not title:
         raise AddError("Give the playlist a name.")
     base = downloader.slugify(title) or "playlist"
     with db.get_conn() as conn:
-        slug, n = base, 1
-        while db.slug_exists(conn, slug):
-            n += 1
-            slug = f"{base}-{n}"
-        playlist = db.create_local_playlist(conn, slug=slug, title=title)
+        slug = db.unique_slug(conn, base, owner)
+        playlist = db.create_local_playlist(conn, slug=slug, title=title, owner=owner)
     m3u.regenerate(slug)
     return playlist_summary(playlist)
 

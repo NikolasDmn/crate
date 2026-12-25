@@ -19,6 +19,16 @@ class Settings(BaseSettings):
     navidrome_username: str = ""
     navidrome_password: str = ""
 
+    # Personal accounts (see crate/accounts.py). "off": no accounts, everyone
+    # sees everything. "server": sign in with your Jellyfin or Navidrome
+    # account. "proxy": a trusted reverse proxy names you in a header.
+    auth_mode: str = "off"
+    # Addresses or CIDR ranges of the proxy, comma separated. The header is
+    # ignored from anywhere else.
+    auth_trusted_proxies: str = ""
+    auth_proxy_header: str = "X-authentik-username"
+    auth_session_days: int = 30
+
     jellyfin_url: str = ""
     jellyfin_api_key: str = ""
     jellyfin_user_id: str = ""

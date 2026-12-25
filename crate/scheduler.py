@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 
 from apscheduler.schedulers.background import BackgroundScheduler
 
-from . import daily, db, fingerprint, jobs, lidarr, maloja, media, upgrade_requests, upgrades
+from . import accounts, daily, db, fingerprint, jobs, lidarr, maloja, media, upgrade_requests, upgrades
 from .config import settings
 
 log = logging.getLogger(__name__)
@@ -13,9 +13,9 @@ log = logging.getLogger(__name__)
 _scheduler: BackgroundScheduler | None = None
 
 
-def _run_check(playlist_slug: str) -> None:
+def _run_check(playlist_slug: str, owner: str = "") -> None:
     with db.get_conn() as conn:
-        job_id = db.create_job(conn, slug=playlist_slug)
+        job_id = db.create_job(conn, slug=playlist_slug, owner=owner)
     try:
         # Routed through jobs.run_check_job (not core.pull_playlist
         # directly) so a scheduler-triggered sync is exactly as visible
@@ -30,7 +30,7 @@ def _check_due_playlists() -> None:
         due = db.due_for_sync(conn, settings.sync_interval_hours)
     for playlist in due:
         log.info("sync check due for %s", playlist.slug)
-        _run_check(playlist.slug)
+        _run_check(playlist.slug, playlist.owner)
 
 
 def _index_library() -> None:
@@ -59,6 +59,17 @@ def _auto_swap() -> None:
         upgrade_requests.auto_swap()
     except Exception:  # noqa: BLE001
         log.exception("auto swap failed")
+
+
+def _assign_owners() -> None:
+    """Navidrome imports a new .m3u when it next scans, as the admin's."""
+    try:
+        with db.get_conn() as conn:
+            slugs = [p.slug for p in db.list_playlists(conn)]
+        for slug in slugs:
+            media.assign_owner(slug)
+    except Exception:  # noqa: BLE001
+        log.exception("handing playlists to their owners failed")
 
 
 def _local_timezone():
@@ -108,6 +119,11 @@ def start() -> BackgroundScheduler:
         minutes=settings.scheduler_poll_minutes,
         id="sync_check_poll",
     )
+    if accounts.enabled() and settings.media_server.strip().lower() == "navidrome":
+        _scheduler.add_job(
+            _assign_owners, "interval", minutes=2, id="playlist_owners",
+            max_instances=1, coalesce=True,
+        )
     fingerprint.allow_indexing()
     if _fingerprinting_possible():
         # First run starts right away; after that, only new items are

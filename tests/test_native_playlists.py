@@ -22,6 +22,8 @@ class FakeJellyfin:
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         path, q = request.url.path, dict(request.url.params)
+        if request.method == "GET" and path == "/Users":
+            return httpx.Response(200, json=[{"Id": "u", "Name": "me"}])
         if request.method == "GET" and path == "/Items":
             if q.get("IncludeItemTypes") == "Audio":
                 items = [{"Id": i, "Path": p, "Name": "t"} for i, p in self.songs.items()]
@@ -134,6 +136,8 @@ def test_crate_playlists_do_not_count_as_foreign_for_prune(jf, playlist):
     orig = jellyfin._get_json
 
     def fake_get(path, params, timeout=15.0):
+        if path == "/Users":
+            return []
         if path == "/Items":
             return {"Items": [{"Id": "pl1", "Path": "/config/playlists/x/playlist.xml"}]}
         raise AssertionError("crate's own playlist must not be read")

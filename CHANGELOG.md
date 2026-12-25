@@ -6,6 +6,18 @@ All notable changes to this project are documented here. Format follows
 
 ## [Unreleased]
 
+### Added
+
+- Optional personal accounts (`AUTH_MODE`): sign in with your Jellyfin or
+  Navidrome account, or let a reverse proxy such as Authentik say who you are.
+  The library stays shared; each person's playlists are their own. Off by
+  default. Existing playlists belong to the server owner.
+
+### Security
+
+- A prune no longer deletes a file that is only on another Jellyfin user's
+  private playlist.
+
 ### Changed
 
 - With Jellyfin, crate now keeps its playlists as real Jellyfin playlists

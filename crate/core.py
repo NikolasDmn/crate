@@ -731,16 +731,12 @@ def pull_generated(
     )
 
 
-def _resolve_slug(conn, yt_id: str, title: str) -> str:
-    existing = db.get_playlist_by_yt_id(conn, yt_id)
+def _resolve_slug(conn, yt_id: str, title: str, owner: str = "") -> str:
+    existing = db.get_playlist_by_yt_id(conn, yt_id, owner)
     if existing:
         return existing.slug
-    slug = slugify(title)
-    if db.slug_taken_by_other(conn, slug, yt_id):
-        # Title collision between two different playlists -- disambiguate
-        # with a short slice of the YouTube playlist id.
-        slug = f"{slug}-{yt_id[-6:]}"
-    return slug
+    # A title another playlist already has gets a short slice of the YouTube id.
+    return db.unique_slug(conn, slugify(title), owner, suffix=yt_id[-6:])
 
 
 def pull_playlist(
@@ -749,6 +745,7 @@ def pull_playlist(
     mark_synced: bool = False,
     on_progress: Optional[ProgressCallback] = None,
     on_slug_resolved: Optional[Callable[[str], None]] = None,
+    owner: str = "",
 ) -> RunResult:
     """Run the full workflow: resolve source order -> download anything not
     already pooled -> tag -> enrich -> ReplayGain -> rebuild membership ->
@@ -767,8 +764,10 @@ def pull_playlist(
     info = probe_playlist(url)
 
     with db.get_conn() as conn:
-        slug = _resolve_slug(conn, info.yt_id, info.title)
-        db.upsert_playlist(conn, yt_id=info.yt_id, slug=slug, title=info.title, url=url)
+        slug = _resolve_slug(conn, info.yt_id, info.title, owner)
+        db.upsert_playlist(
+            conn, yt_id=info.yt_id, slug=slug, title=info.title, url=url, owner=owner
+        )
         if mark_synced:
             db.set_synced(conn, slug, True)
 
@@ -847,7 +846,7 @@ def sync_check(slug: str, *, on_progress: Optional[ProgressCallback] = None) -> 
         raise ValueError(f"No such playlist: {slug}")
     if playlist.local:
         raise ValueError(f"{slug!r} has no YouTube playlist to check")
-    return pull_playlist(playlist.url, on_progress=on_progress)
+    return pull_playlist(playlist.url, on_progress=on_progress, owner=playlist.owner)
 
 
 def rescan(slug: str) -> None:
@@ -880,6 +879,8 @@ def remove_playlist(slug: str, *, purge: bool = False) -> int:
         playlist = db.get_playlist_by_slug(conn, slug)
         if playlist is None:
             raise ValueError(f"No such playlist: {slug}")
+    media.forget_playlist(slug)  # while its title is still on record
+    with db.get_conn() as conn:
         db.delete_playlist(conn, slug)
 
     settings.m3u_path(slug).unlink(missing_ok=True)

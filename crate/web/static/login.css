@@ -1,0 +1,7 @@
+body { margin: 0; min-height: 100dvh; display: grid; place-items: center; background: #0d0c0c; color: #e8e2da; font: 16px/1.5 ui-monospace, Menlo, Consolas, monospace; }
+form { width: min(20rem, 100% - 2rem); display: grid; gap: .75rem; }
+h1 { font-size: 1.1rem; letter-spacing: .2em; margin: 0; }
+p { margin: 0; color: #9a928a; }
+input, button { font: inherit; padding: .7rem .8rem; border: 1px solid #3a3531; border-radius: 4px; background: #171514; color: inherit; }
+button { cursor: pointer; background: #e8e2da; color: #0d0c0c; }
+#error { color: #ff8a70; min-height: 1.5em; }

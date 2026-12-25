@@ -61,6 +61,8 @@ async function api(path, opts = {}) {
   } finally {
     clearTimeout(timer);
   }
+  // Signed out, or the session ran out. 401 only happens with accounts on.
+  if (res.status === 401) location.assign("/login");
   if (!res.ok) {
     let detail = "";
     try { detail = (await res.json()).detail; } catch { /* not json */ }
@@ -883,6 +885,21 @@ function listenForEvents() {
   };
 }
 
+async function showAccount() {
+  try {
+    const me = await api("/auth/me");
+    if (me.mode === "off") return;
+    $("#account").hidden = false;
+    $("#account-name").textContent = me.name;
+    // The proxy owns the sign-in, so there is nothing to sign out of here.
+    $("#sign-out").hidden = me.mode !== "server";
+  } catch { /* shown only when crate says who you are */ }
+}
+$("#sign-out").addEventListener("click", async () => {
+  try { await api("/auth/logout", { method: "POST" }); location.assign("/login"); }
+  catch (err) { toast(err.message); }
+});
+
 async function boot() {
   paintModes();
   setPlaying(false);
@@ -895,6 +912,7 @@ async function boot() {
     refreshActivity();
   } catch { /* the page still works without history */ }
   listenForEvents();
+  showAccount();
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("/listen-sw.js", { scope: "/" }).catch(() => {});
 }
 boot();

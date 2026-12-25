@@ -1,6 +1,6 @@
 """HTTP surface of the listen page (see listen.py). The page itself lives at
-/listen; everything it calls is under /listen/api. Login is the reverse
-proxy's job, as for the rest of crate."""
+/listen; everything it calls is under /listen/api. Sign-in is handled in
+front of every route (accounts.py); routes naming a playlist check its owner."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ import logging
 import re
 from pathlib import Path
 
-from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from fastapi.responses import (
     FileResponse,
     HTMLResponse,
@@ -20,7 +20,7 @@ from fastapi.responses import (
 from mutagen.id3 import ID3
 from pydantic import BaseModel
 
-from . import __version__, db, downloader, listen, maloja, media, upgrade_requests, upgrades, ytmusic
+from . import __version__, accounts, db, downloader, listen, maloja, media, upgrade_requests, upgrades, ytmusic
 
 log = logging.getLogger(__name__)
 router = APIRouter()
@@ -112,21 +112,27 @@ def album(ref: str):
         raise HTTPException(502, "couldn't load that album")
 
 
+def _own(request: Request, slug: str) -> db.Playlist:
+    with db.get_conn() as conn:
+        return accounts.own_playlist(conn, accounts.viewer(request), slug)
+
+
 @router.get("/listen/api/playlists")
-def playlists():
-    return listen.list_playlists()
+def playlists(request: Request):
+    return listen.list_playlists(accounts.viewer(request).owner)
 
 
 @router.post("/listen/api/playlists")
-def new_playlist(body: NewPlaylist):
+def new_playlist(body: NewPlaylist, request: Request):
     try:
-        return listen.create_playlist(body.title)
+        return listen.create_playlist(body.title, accounts.viewer(request).new_owner)
     except listen.AddError as exc:
         raise HTTPException(400, str(exc))
 
 
 @router.get("/listen/api/playlists/{slug}/tracks")
-def playlist_tracks(slug: str):
+def playlist_tracks(slug: str, request: Request):
+    _own(request, slug)
     try:
         return listen.playlist_tracks(slug)
     except KeyError:
@@ -134,7 +140,8 @@ def playlist_tracks(slug: str):
 
 
 @router.get("/listen/api/playlists/{slug}/recommendations")
-def recommendations(slug: str, refresh: bool = False):
+def recommendations(slug: str, request: Request, refresh: bool = False):
+    _own(request, slug)
     try:
         return listen.recommend(slug, refresh)
     except KeyError:
@@ -144,10 +151,8 @@ def recommendations(slug: str, refresh: bool = False):
 
 
 @router.post("/listen/api/playlists/{slug}/add")
-def add(slug: str, body: AddBody, background_tasks: BackgroundTasks):
-    with db.get_conn() as conn:
-        if db.get_playlist_by_slug(conn, slug) is None:
-            raise HTTPException(404, "playlist not found")
+def add(slug: str, body: AddBody, request: Request, background_tasks: BackgroundTasks):
+    owner = _own(request, slug).owner
     if bool(body.item_id) == bool(body.video_id):
         raise HTTPException(400, "send either item_id or video_id")
 
@@ -165,7 +170,7 @@ def add(slug: str, body: AddBody, background_tasks: BackgroundTasks):
         # A second tap while the first is still working joins it.
         job = db.active_add_job(conn, slug, body.video_id)
         job_id = job["id"] if job else db.create_job(
-            conn, url=f"{db.ADD_JOB_PREFIX}{body.video_id}", slug=slug
+            conn, url=f"{db.ADD_JOB_PREFIX}{body.video_id}", slug=slug, owner=owner
         )
     if not job:
         background_tasks.add_task(listen.run_add_job, job_id, slug, body.video_id)
@@ -176,13 +181,16 @@ def add(slug: str, body: AddBody, background_tasks: BackgroundTasks):
     )
 
 
-@router.get("/listen/api/upgrades")
+_ADMIN = [Depends(accounts.require_admin)]
+
+
+@router.get("/listen/api/upgrades", dependencies=_ADMIN)
 def upgrade_picks():
     """Songs you play a lot that are only MP3 here (the daily picks card)."""
     return upgrades.overview()
 
 
-@router.post("/listen/api/upgrades/refresh")
+@router.post("/listen/api/upgrades/refresh", dependencies=_ADMIN)
 def upgrade_refresh():
     try:
         upgrades.refresh()
@@ -203,17 +211,17 @@ def _decide(action, video_id: str):
     return upgrades.overview()
 
 
-@router.post("/listen/api/upgrades/{video_id}/snooze")
+@router.post("/listen/api/upgrades/{video_id}/snooze", dependencies=_ADMIN)
 def upgrade_snooze(video_id: str):
     return _decide(upgrades.snooze, video_id)
 
 
-@router.post("/listen/api/upgrades/{video_id}/ignore")
+@router.post("/listen/api/upgrades/{video_id}/ignore", dependencies=_ADMIN)
 def upgrade_ignore(video_id: str):
     return _decide(upgrades.ignore, video_id)
 
 
-@router.post("/listen/api/upgrades/{video_id}/restore")
+@router.post("/listen/api/upgrades/{video_id}/restore", dependencies=_ADMIN)
 def upgrade_restore(video_id: str):
     return _decide(upgrades.restore, video_id)
 
@@ -233,7 +241,7 @@ def _request_action(video_id: str, action):
         raise HTTPException(409, str(exc))
 
 
-@router.post("/listen/api/upgrades/{video_id}/get")
+@router.post("/listen/api/upgrades/{video_id}/get", dependencies=_ADMIN)
 def upgrade_get(video_id: str, background_tasks: BackgroundTasks):
     """Get FLAC: ask Lidarr for the song's album. The lookup runs in the
     background; the page follows the song's status."""
@@ -242,7 +250,7 @@ def upgrade_get(video_id: str, background_tasks: BackgroundTasks):
     return upgrades.overview()
 
 
-@router.post("/listen/api/upgrades/{video_id}/confirm")
+@router.post("/listen/api/upgrades/{video_id}/confirm", dependencies=_ADMIN)
 def upgrade_confirm(video_id: str, body: Confirm, background_tasks: BackgroundTasks):
     _request_action(video_id, lambda: upgrade_requests.confirm(video_id, body.accept))
     if body.accept:
@@ -250,17 +258,18 @@ def upgrade_confirm(video_id: str, body: Confirm, background_tasks: BackgroundTa
     return upgrades.overview()
 
 
-@router.post("/listen/api/upgrades/{video_id}/retry")
+@router.post("/listen/api/upgrades/{video_id}/retry", dependencies=_ADMIN)
 def upgrade_retry(video_id: str):
     _request_action(video_id, lambda: upgrade_requests.retry(video_id))
     return upgrades.overview()
 
 
 @router.get("/listen/api/adds")
-def adds():
+def adds(request: Request):
     """Recent add jobs, so a reload still shows what's downloading."""
+    who = accounts.viewer(request)
     with db.get_conn() as conn:
-        return [listen.job_view(j) for j in db.recent_add_jobs(conn)]
+        return [listen.job_view(j) for j in db.recent_add_jobs(conn, owner=who.owner)]
 
 
 async def _proxy(request: Request, opener, item_id: str, *, cache: str | None = None):

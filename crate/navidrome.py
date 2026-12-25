@@ -26,9 +26,9 @@ import secrets
 
 import httpx
 
-from . import db
+from . import accounts, db
 from .config import settings
-from .media import Album, Artist, Candidate, LookupFailed, Track
+from .media import Account, Album, Artist, Candidate, LookupFailed, Track
 from .redact import redact
 
 log = logging.getLogger(__name__)
@@ -103,6 +103,128 @@ def _get(endpoint: str, params: dict | None = None, timeout: float = 15.0) -> di
             raise _NotFound(message)
         raise LookupFailed(f"{message} (code {error.get('code')})")
     return body
+
+
+# --- accounts ------------------------------------------------------------------
+#
+# Users and playlist owners aren't in the Subsonic API, so these use
+# Navidrome's own API, signed in with the admin account crate already has.
+
+_admin_token: str | None = None
+
+
+def _login(name: str, password: str) -> dict | None:
+    try:
+        with httpx.Client(timeout=15.0, headers=_HEADERS) as client:
+            resp = client.post(
+                f"{settings.navidrome_url.rstrip('/')}/auth/login",
+                json={"username": name, "password": password},
+            )
+        if resp.status_code in (401, 403, 422):
+            return None
+        resp.raise_for_status()
+        return resp.json()
+    except (httpx.HTTPError, ValueError) as exc:
+        # The request carries the password: log the kind of failure only.
+        raise LookupFailed(f"Navidrome sign-in failed: {type(exc).__name__}") from None
+
+
+def _native(method: str, path: str, **kwargs):
+    global _admin_token
+    for attempt in (1, 2):
+        if _admin_token is None:
+            body = _login(settings.navidrome_username, settings.navidrome_password)
+            if not body or not body.get("token"):
+                raise LookupFailed("Navidrome refused crate's own login")
+            _admin_token = body["token"]
+        try:
+            with httpx.Client(timeout=20.0, headers=_HEADERS) as client:
+                resp = client.request(
+                    method,
+                    f"{settings.navidrome_url.rstrip('/')}{path}",
+                    headers={"X-ND-Authorization": f"Bearer {_admin_token}"},
+                    **kwargs,
+                )
+            if resp.status_code == 401 and attempt == 1:
+                _admin_token = None
+                continue
+            resp.raise_for_status()
+            return resp.json() if resp.content else None
+        except (httpx.HTTPError, ValueError) as exc:
+            raise LookupFailed(f"Navidrome request to {path} failed: {redact(exc)}") from None
+
+
+def sign_in(name: str, password: str, private_ids) -> Account | None:
+    body = _login(name, password)
+    if not body or not body.get("id"):
+        return None
+    return Account(id=body["id"], name=body.get("username") or name, admin=bool(body.get("isAdmin")))
+
+
+def list_accounts(include_disabled: bool = False) -> list[Account]:
+    users = _native("GET", "/api/user", params={"_start": 0, "_end": 1000})
+    return [
+        Account(id=u["id"], name=u.get("userName") or "", admin=bool(u.get("isAdmin")))
+        for u in users
+        if u.get("id")
+    ]
+
+
+def _imported(slugs: set[str]) -> dict[str, dict]:
+    """Navidrome's imports of crate's own .m3u files, by slug. Names repeat
+    across people and file names across folders, so all three must agree:
+    a `playlists` folder, the file name and the title crate wrote. Two that
+    do are ambiguous, and neither counts."""
+    with db.get_conn() as conn:
+        titles = {p.slug: p.title.strip() for p in db.list_playlists(conn) if p.slug in slugs}
+    found: dict[str, list[dict]] = {}
+    folder = settings.playlists_dir.name
+    for item in _native("GET", "/api/playlist", params={"_start": 0, "_end": 5000}):
+        parts = (item.get("path") or "").replace("\\", "/").split("/")
+        if len(parts) < 2 or parts[-2] != folder or not parts[-1].lower().endswith(".m3u"):
+            continue
+        slug = parts[-1][:-4]
+        if slug in slugs and item.get("name") == titles.get(slug, item.get("name")):
+            found.setdefault(slug, []).append(item)
+    return {slug: items[0] for slug, items in found.items() if len(items) == 1}
+
+
+def assign_owner(slug: str) -> None:
+    with db.get_conn() as conn:
+        playlist = db.get_playlist_by_slug(conn, slug)
+    if playlist is None or not accounts.enabled():
+        return
+    try:
+        item = _imported({slug}).get(slug)
+        if not item:
+            return
+        if playlist.owner:
+            owner = playlist.owner
+            wrong = item.get("ownerId") != owner or item.get("public")
+            change = {"ownerId": owner, "public": False}
+        else:
+            # A reused file name can still carry the last person's ownership.
+            # Public or not is left as the server owner set it.
+            admin = settings.navidrome_username.casefold()
+            owner = next((a.id for a in list_accounts() if a.name.casefold() == admin), None)
+            wrong = owner is not None and item.get("ownerId") != owner
+            change = {"ownerId": owner, "public": False}
+        if wrong:
+            _native("PUT", f"/api/playlist/{item['id']}", json=change)
+    except LookupFailed as exc:
+        log.warning("couldn't give %s to its owner yet: %s", slug, exc)
+
+
+def forget_playlist(slug: str) -> None:
+    """Delete Navidrome's copy, which outlives the .m3u and keeps its owner."""
+    if not accounts.enabled():
+        return
+    try:
+        item = _imported({slug}).get(slug)
+        if item:
+            _native("DELETE", f"/api/playlist/{item['id']}")
+    except LookupFailed as exc:
+        log.warning("couldn't remove %s from Navidrome: %s", slug, exc)
 
 
 def _ms(seconds) -> int | None:
@@ -230,6 +352,10 @@ def find_playlist_for_slug(slug: str) -> str | None:
     names the playlist from it."""
     with db.get_conn() as conn:
         playlist = db.get_playlist_by_slug(conn, slug)
+    if accounts.enabled():
+        # By file: two people may both have a playlist called "Chill".
+        item = _imported({slug}).get(slug)
+        return item["id"] if item else None
     names = {slug, playlist.title} if playlist else {slug}
     body = _get("getPlaylists.view", timeout=20.0)
     for item in (body.get("playlists") or {}).get("playlist") or []:
@@ -246,12 +372,17 @@ def playlist_item_ids(playlist_id: str) -> list[str]:
 def other_playlist_filenames(crate_slugs: set[str]) -> set[str]:
     """File names of the songs on every playlist crate does not manage.
     Crate's own playlists are matched by name, as in find_playlist_for_slug."""
-    with db.get_conn() as conn:
-        crate_names = set(crate_slugs) | {p.title for p in db.list_playlists(conn)}
+    if accounts.enabled():
+        crate_ids = {item["id"] for item in _imported(set(crate_slugs)).values()}
+        crate_names: set[str] = set()
+    else:
+        crate_ids = set()
+        with db.get_conn() as conn:
+            crate_names = set(crate_slugs) | {p.title for p in db.list_playlists(conn)}
     names: set[str] = set()
     body = _get("getPlaylists.view", timeout=20.0)
     for item in (body.get("playlists") or {}).get("playlist") or []:
-        if item.get("name") in crate_names or not item.get("id"):
+        if item.get("name") in crate_names or item.get("id") in crate_ids or not item.get("id"):
             continue
         detail = _get("getPlaylist.view", {"id": item["id"]}, timeout=20.0)
         for entry in (detail.get("playlist") or {}).get("entry") or []:

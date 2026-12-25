@@ -6,7 +6,7 @@ import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -14,6 +14,8 @@ from pydantic import BaseModel
 
 from . import (
     __version__,
+    accounts,
+    auth_api,
     core,
     db,
     events,
@@ -38,6 +40,7 @@ WEB_DIR = Path(__file__).parent / "web"
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     settings.ensure_dirs()
+    accounts.check_config()
     db.init_db()
     with db.get_conn() as conn:
         db.fail_interrupted_jobs(conn)
@@ -73,6 +76,8 @@ app = FastAPI(title="crate", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=WEB_DIR / "static"), name="static")
 templates = Jinja2Templates(directory=WEB_DIR / "templates")
 app.include_router(listen_api.router)
+app.include_router(auth_api.router)
+app.add_middleware(accounts.AccountsMiddleware)
 
 
 class SubmitUrl(BaseModel):
@@ -95,7 +100,7 @@ class ReconcileApply(BaseModel):
 @app.get("/classic", response_class=HTMLResponse)
 def index(request: Request):
     with db.get_conn() as conn:
-        playlists = db.list_playlists(conn)
+        playlists = db.list_playlists(conn, accounts.viewer(request).owner)
     return templates.TemplateResponse(
         request,
         "index.html",
@@ -105,8 +110,21 @@ def index(request: Request):
             # browsers running the previous version's assets against the
             # new markup.
             "version": __version__,
+            "admin": accounts.viewer(request).admin,
         },
     )
+
+
+def _may_see(who: accounts.Viewer, event: dict) -> bool:
+    """Events name playlists and songs, so each listener gets only theirs."""
+    if who.owner is None:
+        return True
+    with db.get_conn() as conn:
+        playlist = db.get_playlist_by_slug(conn, event.get("slug") or "")
+        if playlist is not None:
+            return who.owns(playlist.owner)
+        job = db.get_job(conn, event.get("job_id") or event.get("id") or "")
+    return job is not None and who.owns(job["owner"])
 
 
 @app.get("/events")
@@ -114,6 +132,7 @@ async def event_stream(request: Request):
     """Server-sent events: job progress + playlist updates, so background
     scheduler activity is visible live and a page reload mid-download can
     resume showing progress instead of the deck just vanishing."""
+    who = accounts.viewer(request)
     queue = events.subscribe()
 
     async def gen():
@@ -123,7 +142,8 @@ async def event_stream(request: Request):
                     break
                 try:
                     event = await asyncio.wait_for(queue.get(), timeout=15)
-                    yield f"data: {json.dumps(event)}\n\n"
+                    if _may_see(who, event):
+                        yield f"data: {json.dumps(event)}\n\n"
                 except asyncio.TimeoutError:
                     yield ": keepalive\n\n"
         finally:
@@ -133,49 +153,51 @@ async def event_stream(request: Request):
 
 
 @app.post("/jobs")
-def submit_job(payload: SubmitUrl, background_tasks: BackgroundTasks):
+def submit_job(payload: SubmitUrl, request: Request, background_tasks: BackgroundTasks):
+    owner = accounts.viewer(request).new_owner
     with db.get_conn() as conn:
-        job_id = db.create_job(conn, url=payload.url)
-    background_tasks.add_task(jobs.run_pull_job, job_id, payload.url)
+        job_id = db.create_job(conn, url=payload.url, owner=owner)
+    background_tasks.add_task(jobs.run_pull_job, job_id, payload.url, owner)
     return {"id": job_id}
 
 
 @app.get("/jobs/{job_id}")
-def get_job(job_id: str):
+def get_job(job_id: str, request: Request):
     with db.get_conn() as conn:
         job = db.get_job(conn, job_id)
-    if job is None:
+    if job is None or not accounts.viewer(request).owns(job["owner"]):
         raise HTTPException(404, "job not found")
     return job
 
 
 @app.get("/playlists")
-def list_playlists():
+def list_playlists(request: Request):
     with db.get_conn() as conn:
-        playlists = db.list_playlists(conn)
+        playlists = db.list_playlists(conn, accounts.viewer(request).owner)
     return [views.playlist_view(p) for p in playlists]
 
 
 @app.post("/playlists/{slug}/interval")
-def set_interval(slug: str, payload: IntervalUpdate):
+def set_interval(slug: str, payload: IntervalUpdate, request: Request):
     with db.get_conn() as conn:
-        playlist = db.get_playlist_by_slug(conn, slug)
-        if playlist is None:
-            raise HTTPException(404, "playlist not found")
+        accounts.own_playlist(conn, accounts.viewer(request), slug)
         db.set_interval(conn, slug, payload.hours)
     return {"slug": slug, "interval_hours": payload.hours}
 
 
 @app.get("/playlists/{slug}/runs")
-def playlist_runs(slug: str, limit: int = 20):
+def playlist_runs(slug: str, request: Request, limit: int = 20):
     with db.get_conn() as conn:
-        if db.get_playlist_by_slug(conn, slug) is None:
-            raise HTTPException(404, "playlist not found")
+        accounts.own_playlist(conn, accounts.viewer(request), slug)
         return db.recent_runs(conn, slug, limit=limit)
 
 
 @app.delete("/playlists/{slug}")
-def delete_playlist(slug: str, purge: bool = False):
+def delete_playlist(slug: str, request: Request, purge: bool = False):
+    with db.get_conn() as conn:
+        accounts.own_playlist(conn, accounts.viewer(request), slug)
+    if purge:
+        accounts.require_admin(request)
     try:
         core.remove_playlist(slug, purge=purge)
     except ValueError:
@@ -184,7 +206,9 @@ def delete_playlist(slug: str, purge: bool = False):
 
 
 @app.get("/playlists/{slug}/cover")
-def playlist_cover(slug: str):
+def playlist_cover(slug: str, request: Request):
+    with db.get_conn() as conn:
+        accounts.own_playlist(conn, accounts.viewer(request), slug)
     path = views.cover_path(slug)
     if path is None:
         raise HTTPException(404, "no cover art for this playlist")
@@ -192,11 +216,9 @@ def playlist_cover(slug: str):
 
 
 @app.post("/playlists/{slug}/sync")
-def set_sync(slug: str, payload: SyncToggle):
+def set_sync(slug: str, payload: SyncToggle, request: Request):
     with db.get_conn() as conn:
-        playlist = db.get_playlist_by_slug(conn, slug)
-        if playlist is None:
-            raise HTTPException(404, "playlist not found")
+        playlist = accounts.own_playlist(conn, accounts.viewer(request), slug)
         if playlist.local and payload.enabled:
             raise HTTPException(409, "this playlist has no YouTube source to sync")
         db.set_synced(conn, slug, payload.enabled)
@@ -204,41 +226,62 @@ def set_sync(slug: str, payload: SyncToggle):
 
 
 @app.post("/playlists/{slug}/check")
-def check_now(slug: str, background_tasks: BackgroundTasks):
+def check_now(slug: str, request: Request, background_tasks: BackgroundTasks):
     with db.get_conn() as conn:
-        playlist = db.get_playlist_by_slug(conn, slug)
-        if playlist is None:
-            raise HTTPException(404, "playlist not found")
+        playlist = accounts.own_playlist(conn, accounts.viewer(request), slug)
         if playlist.local:
             raise HTTPException(409, "this playlist has no YouTube source to check")
-        job_id = db.create_job(conn, slug=slug)
+        job_id = db.create_job(conn, slug=slug, owner=playlist.owner)
     background_tasks.add_task(jobs.run_check_job, job_id, slug)
     return {"id": job_id}
 
 
-@app.get("/reconcile/preview")
-def reconcile_preview():
+# Reconcile, fingerprinting and scans work on the shared library: admins only.
+_ADMIN = [Depends(accounts.require_admin)]
+
+
+def _hide_others(report: dict, who: accounts.Viewer) -> dict:
+    """Reconcile reports which playlists use a song. Don't name other people's."""
+    if who.owner is None:
+        return report
+    with db.get_conn() as conn:
+        mine = {p.slug for p in db.list_playlists(conn, who.owner)}
+
+    def clean(value):
+        if isinstance(value, dict):
+            return {
+                k: [s for s in v if s in mine] if k == "playlists" else clean(v)
+                for k, v in value.items()
+            }
+        return [clean(v) for v in value] if isinstance(value, list) else value
+
+    return clean(report)
+
+
+@app.get("/reconcile/preview", dependencies=_ADMIN)
+def reconcile_preview(request: Request):
     """What could be reclaimed. Mutates nothing the user can see."""
-    return reconcile.preview()
+    return _hide_others(reconcile.preview(), accounts.viewer(request))
 
 
-@app.post("/reconcile/apply")
-def reconcile_apply(payload: ReconcileApply):
+@app.post("/reconcile/apply", dependencies=_ADMIN)
+def reconcile_apply(payload: ReconcileApply, request: Request):
     """Apply selected proposals. Deliberately reachable only from an
     explicit user action -- never the scheduler, never a sync."""
     try:
-        return reconcile.apply(payload.plan_token, payload.video_ids)
+        result = reconcile.apply(payload.plan_token, payload.video_ids)
     except ValueError as exc:
         raise HTTPException(409, str(exc))
+    return _hide_others(result, accounts.viewer(request))
 
 
-@app.get("/fingerprint/status")
+@app.get("/fingerprint/status", dependencies=_ADMIN)
 def fingerprint_status():
     """Progress of the library fingerprint index."""
     return fingerprint.index_status()
 
 
-@app.post("/fingerprint/index")
+@app.post("/fingerprint/index", dependencies=_ADMIN)
 def fingerprint_index(background_tasks: BackgroundTasks):
     """Look for new library songs to fingerprint now, instead of waiting
     for the next scheduled pass. A no-op if a pass is already running."""
@@ -246,7 +289,7 @@ def fingerprint_index(background_tasks: BackgroundTasks):
     return {"status": "started"}
 
 
-@app.post("/jellyfin/scan")
+@app.post("/jellyfin/scan", dependencies=_ADMIN)
 def manual_scan():
     """Trigger a Jellyfin library scan."""
     media.trigger_scan()

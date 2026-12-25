@@ -55,7 +55,9 @@
             <option value="checked">recently checked</option>
           </select>
         </div>
+        {% if admin %}
         <button id="reconcile-open" class="btn-ghost" title="Find pool files your own library already has">reconcile</button>
+        {% endif %}
       </div>
 
       <ul id="playlist-list">
