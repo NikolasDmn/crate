@@ -8,6 +8,11 @@ All notable changes to this project are documented here. Format follows
 
 ### Added
 
+- Take a song off a playlist from its + menu: any song on a playlist made in
+  crate, and songs you added by hand to a YouTube one.
+
+### Added
+
 - The Activity tab shows admins how each scheduled job last went, and which
   songs the automatic swap left as MP3 and why. With `DISCORD_WEBHOOK_URL` set,
   a job that starts failing sends a message (`FAILURE_ALERTS=false` to stop).

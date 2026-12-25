@@ -160,7 +160,7 @@ function setAdd(videoId, patch) {
 
 const subtitle = (t) => [t.artist, t.album].filter(Boolean).join(" · ");
 
-function songRow(track, list, i) {
+function songRow(track, list, i, from) {
   const slot = h("span", { class: "chip-slot", "data-chip": track.video_id || "" });
   if (track.video_id) slot.append(...[chipFor(track.video_id)].filter(Boolean));
   return h(
@@ -179,11 +179,11 @@ function songRow(track, list, i) {
       ),
     ),
     slot,
-    h("button", { class: "icon-btn add-btn", "aria-label": "Song options", onclick: () => openSheet(track) }, icon("plus")),
+    h("button", { class: "icon-btn add-btn", "aria-label": "Song options", onclick: () => openSheet(track, track.removable ? from : null) }, icon("plus")),
   );
 }
 
-const songList = (tracks) => h("ul", { class: "rows" }, tracks.map((t, i) => songRow(t, tracks, i)));
+const songList = (tracks, from) => h("ul", { class: "rows" }, tracks.map((t, i) => songRow(t, tracks, i, from)));
 
 function albumCard(a) {
   return h("button", { class: "card", onclick: () => openAlbum(a) }, art(a.art, "art sq"), h("b", {}, a.title),
@@ -283,7 +283,7 @@ $("#q").addEventListener("input", (e) => { clearTimeout(searchTimer); searchTime
 
 // --- detail pages (album, playlist) -----------------------------------------------------
 
-function openDetail({ title, sub, cover, tracks, extra, below }) {
+function openDetail({ title, sub, cover, tracks, extra, below, from }) {
   const el = $("#detail");
   el.replaceChildren(
     h("header", { class: "detail-top" }, h("button", { class: "icon-btn", "aria-label": "Back", onclick: closeTop }, icon("back", true)), h("span", {}, title)),
@@ -295,7 +295,7 @@ function openDetail({ title, sub, cover, tracks, extra, below }) {
         tracks.length ? h("button", { class: "ghost", onclick: () => { enqueue(tracks); toast(`${tracks.length} added to the queue`); } }, "Queue all") : null,
         extra)),
     below ?? document.createDocumentFragment(),
-    tracks.length ? songList(tracks) : h("p", { class: "hint" }, "Nothing here yet."),
+    tracks.length ? songList(tracks, from) : h("p", { class: "hint" }, "Nothing here yet."),
   );
   if ($("#detail").hidden) openOverlay("detail", () => { el.hidden = false; }, () => { el.hidden = true; });
   el.scrollTop = 0;
@@ -339,7 +339,7 @@ async function openPlaylist(p) {
     } }, "Remove"));
     const sub = [`${tracks.length} song${tracks.length === 1 ? "" : "s"}`, p.local ? "made here" : p.synced ? "synced" : "one-off",
       !p.local && p.last_checked && `checked ${p.last_checked}`.replace("checked never checked", "never checked")].filter(Boolean).join(" · ");
-    openDetail({ title: p.title, sub, cover: p.cover, tracks, extra, below: h("div", {}, upkeep, recBox) });
+    openDetail({ title: p.title, sub, cover: p.cover, tracks, extra, below: h("div", {}, upkeep, recBox), from: p });
   } catch (err) { toast(err.message); }
 }
 
@@ -622,8 +622,10 @@ function removeFromQueue(i) {
 
 // --- song options sheet ------------------------------------------------------------------------------------
 
-async function openSheet(track) {
+async function openSheet(track, from = null) {
   state.sheetTrack = track;
+  state.sheetFrom = from;
+  $("#act-remove").hidden = !from;
   $("#sheet-song").textContent = `${track.title}${track.artist ? " · " + track.artist : ""}`;
   const sheet = $("#sheet");
   if (sheet.hidden) openOverlay("sheet", () => { sheet.hidden = false; }, () => { sheet.hidden = true; });
@@ -641,6 +643,18 @@ async function openSheet(track) {
 $("#sheet-back").addEventListener("click", closeTop);
 $("#act-next").addEventListener("click", () => { const t = state.sheetTrack; closeTop(); if (t) { playNext(t); toast("Playing next"); } });
 $("#act-queue").addEventListener("click", () => { const t = state.sheetTrack; closeTop(); if (t) { enqueue([t]); toast("Added to the queue"); } });
+
+$("#act-remove").addEventListener("click", async () => {
+  const track = state.sheetTrack, p = state.sheetFrom;
+  closeTop();
+  if (!track || !p) return;
+  try {
+    await L(`/playlists/${encodeURIComponent(p.slug)}/remove`, { method: "POST", body: track.item_id ? { item_id: track.item_id } : { video_id: track.video_id } });
+    toast(`Removed from ${p.title}`);
+    openPlaylist(p);
+    renderPlaylists();
+  } catch (err) { toast(err.message); }
+});
 
 async function addTo(playlist) {
   const track = state.sheetTrack;

@@ -270,7 +270,8 @@ def create_playlist(title: str, owner: str = "") -> dict:
 
 def playlist_tracks(slug: str) -> list[dict]:
     with db.get_conn() as conn:
-        if db.get_playlist_by_slug(conn, slug) is None:
+        playlist = db.get_playlist_by_slug(conn, slug)
+        if playlist is None:
             raise KeyError(slug)
         rows = db.playlist_items_for(conn, slug)
     tracks = []
@@ -288,6 +289,7 @@ def playlist_tracks(slug: str) -> list[dict]:
                     "src": f"/listen/api/file/{vid}",
                     "art": f"/listen/api/cover/{vid}",
                     "owned": True,
+                    "removable": removable(playlist, row),
                 }
             )
         else:
@@ -303,6 +305,7 @@ def playlist_tracks(slug: str) -> list[dict]:
                     "src": f"{STREAM}{item_id}",
                     "art": f"{ART}{item_id}",
                     "owned": True,
+                    "removable": removable(playlist, row),
                 }
             )
     return tracks
@@ -493,6 +496,34 @@ def _append(slug: str, item: dict) -> bool:
         if added:
             _finish_playlist(slug)
     return added
+
+
+def removable(playlist: db.Playlist, row: dict) -> bool:
+    """A song from the YouTube source would only come back on the next sync."""
+    return playlist.local or bool(row["manual"])
+
+
+def remove_song(slug: str, *, video_id: str | None = None, item_id: str | None = None) -> None:
+    """Take one song off a playlist. The file is left alone; if no playlist
+    uses it any more, it is up to the prune setting, as when it is removed in
+    the music server's own app."""
+    with core._lock_for(slug):
+        # The playlist is rewritten below; keep what was added on the server first.
+        core.adopt_server_additions(slug)
+        with db.get_conn() as conn:
+            playlist = db.get_playlist_by_slug(conn, slug)
+            rows = db.playlist_items_for(conn, slug) if playlist else []
+            matches = [
+                r for r in rows
+                if (video_id and r["video_id"] == video_id) or (item_id and r["server_item_id"] == item_id)
+            ]
+            if not matches:
+                raise AddError("That song isn't on the playlist any more.")
+            if not all(removable(playlist, r) for r in matches):
+                raise AddError("That song comes from the YouTube playlist, so a sync would put it back.")
+            for row in matches:
+                db.delete_playlist_item(conn, row["id"])
+        _finish_playlist(slug)
 
 
 def add_library_item(slug: str, item_id: str) -> dict:

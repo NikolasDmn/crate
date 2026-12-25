@@ -181,6 +181,18 @@ def add(slug: str, body: AddBody, request: Request, background_tasks: Background
     )
 
 
+@router.post("/listen/api/playlists/{slug}/remove")
+def remove(slug: str, body: AddBody, request: Request):
+    _own(request, slug)
+    if bool(body.item_id) == bool(body.video_id):
+        raise HTTPException(400, "send either item_id or video_id")
+    try:
+        listen.remove_song(slug, video_id=body.video_id, item_id=body.item_id)
+    except listen.AddError as exc:
+        raise HTTPException(409, str(exc))
+    return {"status": "removed"}
+
+
 _ADMIN = [Depends(accounts.require_admin)]
 
 
