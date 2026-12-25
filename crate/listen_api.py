@@ -28,6 +28,7 @@ router = APIRouter()
 WEB_DIR = Path(__file__).parent / "web"
 # Ids are opaque to crate. Only keep out anything that could change a URL path.
 _ITEM_ID = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
+_ALBUM_REF = re.compile(r"^(lib|jf|yt):[A-Za-z0-9_-]{1,128}$")
 
 
 class NewPlaylist(BaseModel):
@@ -100,6 +101,9 @@ def search(q: str = ""):
 
 @router.get("/listen/api/album/{ref}")
 def album(ref: str):
+    # The id ends up in a server URL: nothing that could change the path.
+    if not _ALBUM_REF.match(ref):
+        raise HTTPException(404, "unknown album")
     try:
         return listen.album(ref)
     except ValueError:

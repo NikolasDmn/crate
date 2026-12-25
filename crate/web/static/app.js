@@ -98,7 +98,8 @@ async function runBatch(urls) {
   const items = urls.map((url) => {
     const li = document.createElement("li");
     li.className = "bulk-item";
-    li.innerHTML = `<span class="led led-off"></span><span class="bulk-item-url">${url}</span><span class="bulk-item-status">queued</span>`;
+    li.innerHTML = '<span class="led led-off"></span><span class="bulk-item-url"></span><span class="bulk-item-status">queued</span>';
+    li.querySelector(".bulk-item-url").textContent = url;
     bulkQueue.appendChild(li);
     return { url, li, status: li.querySelector(".bulk-item-status"), led: li.querySelector(".led") };
   });
@@ -498,12 +499,14 @@ function renderReconcile(plan) {
 
     const drop = document.createElement("div");
     drop.className = "rec-line drop";
-    drop.innerHTML = `<span class="tag">delete</span> ${prop.pool_path}`;
+    drop.innerHTML = '<span class="tag">delete</span> ';
+    drop.append(prop.pool_path);
     main.appendChild(drop);
 
     const keep = document.createElement("div");
     keep.className = "rec-line";
-    keep.innerHTML = `<span class="tag">use</span> ${prop.server_path}`;
+    keep.innerHTML = '<span class="tag">use</span> ';
+    keep.append(prop.server_path);
     main.appendChild(keep);
 
     const where = document.createElement("div");
@@ -577,7 +580,8 @@ async function openReconcile() {
     if (!resp.ok) throw new Error(`preview failed (${resp.status})`);
     renderReconcile(await resp.json());
   } catch (err) {
-    recBody.innerHTML = `<p class="deck-message error">${err.message}</p>`;
+    recBody.innerHTML = '<p class="deck-message error"></p>';
+    recBody.firstChild.textContent = err.message;
   }
 }
 

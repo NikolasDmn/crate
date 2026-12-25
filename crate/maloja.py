@@ -14,6 +14,7 @@ from typing import Optional
 import httpx
 
 from .config import settings
+from .redact import redact
 
 log = logging.getLogger(__name__)
 
@@ -46,7 +47,7 @@ def _get(path: str, params: dict) -> dict:
         resp.raise_for_status()
         body = resp.json()
     except (httpx.HTTPError, ValueError) as exc:
-        raise MalojaError(f"Maloja didn't answer: {exc}") from exc
+        raise MalojaError(f"Maloja didn't answer: {redact(exc)}") from None
     if not isinstance(body, dict) or body.get("status", "ok") != "ok":
         raise MalojaError(f"Maloja said no: {str(body)[:200]}")
     return body

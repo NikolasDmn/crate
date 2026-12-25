@@ -38,6 +38,7 @@ import httpx
 
 from . import db, media
 from .config import settings
+from .redact import redact
 
 log = logging.getLogger(__name__)
 
@@ -180,7 +181,7 @@ def fingerprint_library_item(item_id: str, timeout: float = 300.0) -> list[int]:
         except (BrokenPipeError, ValueError):
             pass  # fpcalc has all it needs (or was killed) and closed its input
         except httpx.HTTPError as exc:
-            raise FingerprintError(f"could not stream item {item_id}: {exc}") from exc
+            raise FingerprintError(f"could not stream item {item_id}: {redact(exc)}") from None
         try:
             proc.stdin.close()
         except (BrokenPipeError, ValueError):
