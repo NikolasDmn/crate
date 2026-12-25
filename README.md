@@ -521,6 +521,10 @@ home screen) and looks like the classic page, which is still at `/classic`.
   off, check now, remove. Playlists made here have no YouTube playlist behind
   them, so they are never synced; songs added by hand to a synced playlist
   (here, or in Jellyfin or Navidrome) survive its next sync.
+- **Removing a song.** Its `+` menu on a playlist page removes it: any song on
+  a playlist made in crate, or one you added by hand to a YouTube playlist
+  (the source's own songs would come back on the next sync). The file is left
+  alone, apart from what `PRUNE_REMOVED` does with songs no playlist uses.
 - **Recommended.** On a playlist, the Recommended button asks YouTube Music
   what plays after a sample of its songs, ranks songs several of them agree
   on first, and drops what is already in the playlist. Songs you own are

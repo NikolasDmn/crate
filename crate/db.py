@@ -432,6 +432,11 @@ def remove_manual_playlist_item(conn: sqlite3.Connection, slug: str, item: dict)
     return cur.rowcount > 0
 
 
+def delete_playlist_item(conn: sqlite3.Connection, item_id: int) -> None:
+    """Positions are left as they are, like remove_manual_playlist_item."""
+    conn.execute("DELETE FROM playlist_items WHERE id = ?", (item_id,))
+
+
 def delete_native_playlist(conn: sqlite3.Connection, slug: str) -> None:
     conn.execute("DELETE FROM native_playlists WHERE slug = ?", (slug,))
 
