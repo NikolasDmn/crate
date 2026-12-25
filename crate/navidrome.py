@@ -255,6 +255,10 @@ def other_playlist_filenames(crate_slugs: set[str]) -> set[str]:
         detail = _get("getPlaylist.view", {"id": item["id"]}, timeout=20.0)
         for entry in (detail.get("playlist") or {}).get("entry") or []:
             if entry.get("path"):
+                if not _is_real_path(entry["path"]):
+                    # Invented names would match no pool file, so every song
+                    # would look unused.
+                    raise LookupFailed(REPORT_REAL_PATH_HINT)
                 names.add(entry["path"].replace("\\", "/").rsplit("/", 1)[-1])
     return names
 

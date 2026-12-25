@@ -635,15 +635,18 @@ def repoint_video_to_external(conn: sqlite3.Connection, video_id: str, external_
     return cur.rowcount
 
 
-def repoint_external_to_video(conn: sqlite3.Connection, external_id: int, video_id: str) -> int:
+def playlist_item_ids_for_video(conn: sqlite3.Connection, video_id: str) -> list[int]:
+    rows = conn.execute("SELECT id FROM playlist_items WHERE video_id = ?", (video_id,)).fetchall()
+    return [r["id"] for r in rows]
+
+
+def repoint_items_to_video(conn: sqlite3.Connection, item_ids: list[int], video_id: str) -> None:
     """Inverse of repoint_video_to_external, for rolling back a reconcile
     step whose end-to-end verification failed."""
-    cur = conn.execute(
-        "UPDATE playlist_items SET source = 'pool', video_id = ?, external_id = NULL "
-        "WHERE external_id = ?",
-        (video_id, external_id),
+    conn.executemany(
+        "UPDATE playlist_items SET source = 'pool', video_id = ?, external_id = NULL WHERE id = ?",
+        [(video_id, i) for i in item_ids],
     )
-    return cur.rowcount
 
 
 def touch_last_checked(conn: sqlite3.Connection, slug: str) -> None:
