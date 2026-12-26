@@ -26,6 +26,11 @@ class Settings(BaseSettings):
     # Addresses or CIDR ranges of the proxy, comma separated. The header is
     # ignored from anywhere else.
     auth_trusted_proxies: str = ""
+    # Or check authentik's signed X-authentik-jwt, so no address is needed. All
+    # three: the provider's client secret, issuer and client ID.
+    auth_jwt_secret: str = ""
+    auth_jwt_issuer: str = ""
+    auth_jwt_audience: str = ""
     auth_proxy_header: str = "X-authentik-username"
     auth_session_days: int = 30
     # For your own monitoring scripts, which can't sign in. Read-only, and

@@ -275,13 +275,29 @@ each person has their own playlists that nobody else sees in crate.
 | `server` | Your Jellyfin or Navidrome name and password, on crate's own page. Users without a password can't sign in. |
 | `proxy` | A reverse proxy such as Authentik signs people in and tells crate who they are. |
 
-For `proxy` set `AUTH_TRUSTED_PROXIES` to the proxy's address or network (for
-example `172.20.0.5` or `172.20.0.0/24`); crate ignores the header from
-anywhere else and refuses to start without it. Anything inside that range can
-claim to be anyone, so keep it as narrow as you can. The header
-(`AUTH_PROXY_HEADER`, default `X-authentik-username`) must hold the person's
-media server user name. If you start crate with your own command, keep
-uvicorn's `--no-proxy-headers`.
+For `proxy`, crate has to know the name really came from your sign-in, or
+anyone who can reach crate could claim to be anyone. Crate refuses to start
+without one of these:
+
+**With authentik (best): check its signed token.** Your proxy's forward auth
+must pass the `X-authentik-jwt` header through. No address is pinned, and a
+made-up header is refused.
+
+- `AUTH_JWT_SECRET`: the client secret of crate's proxy provider.
+- `AUTH_JWT_ISSUER`: `https://<authentik>/application/o/<app slug>/`.
+- `AUTH_JWT_AUDIENCE`: the provider's client ID.
+
+The admin API (`/api/v3/providers/proxy/`) shows the client ID, and
+`/api/v3/providers/oauth2/<pk>/` the secret. The token's `preferred_username`
+must be the person's media server user name.
+
+**Any other proxy: trust its address.** Set `AUTH_TRUSTED_PROXIES` to the
+proxy's address or network (for example `172.20.0.5`). Anything inside that
+range can claim to be anyone, so keep it narrow. The name comes from
+`AUTH_PROXY_HEADER` (default `X-authentik-username`). Set together with the
+token settings, both checks must pass.
+
+If you start crate with your own command, keep uvicorn's `--no-proxy-headers`.
 
 A proxy in front of crate must keep the `Host` header (or set
 `X-Forwarded-Host`), or sign-in and every change is refused as cross-site. In
@@ -325,6 +341,7 @@ silently skipped if unconfigured.
 | `MUSIC_ROOT` | `/data/music-misc` | Root directory. Audio lives in `MUSIC_ROOT/pool/`, playlists in `MUSIC_ROOT/playlists/`, app state under `MUSIC_ROOT/.crate/`. |
 | `AUTH_MODE` | `off` | `off`, `server` or `proxy`. See [Accounts](#accounts). |
 | `AUTH_TRUSTED_PROXIES` | `""` | Addresses or networks of the proxy, for `AUTH_MODE=proxy`. |
+| `AUTH_JWT_SECRET`, `AUTH_JWT_ISSUER`, `AUTH_JWT_AUDIENCE` | `""` | Check authentik's signed token instead. See [Accounts](#accounts). |
 | `AUTH_PROXY_HEADER` | `X-authentik-username` | Header the proxy puts the user name in. |
 | `AUTH_SESSION_DAYS` | `30` | How long a sign-in lasts in `server` mode. |
 | `AUTH_SERVICE_TOKEN` | `""` | Read-only token for monitoring scripts. See [Accounts](#accounts). |

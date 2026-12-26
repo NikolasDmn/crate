@@ -21,6 +21,8 @@ import time
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
+import jwt
+
 from fastapi import HTTPException, Request
 from starlette.responses import JSONResponse, RedirectResponse
 
@@ -36,6 +38,7 @@ COOKIE = "crate_session"
 _PUBLIC = {"/health", "/fingerprint/status", "/login", "/auth/login", "/listen-sw.js", "/listen/manifest.webmanifest"}
 _PUBLIC_PREFIXES = ("/static/",)
 SERVICE_HEADER = "x-crate-service-token"
+JWT_HEADER = "x-authentik-jwt"
 # All a service token can do: GET these, seeing the server owner's playlists.
 SERVICE_ROUTES = {"/playlists"}
 _MIN_TOKEN = 24
@@ -238,9 +241,50 @@ def from_trusted_proxy(peer: str | None) -> bool:
     return any(address in net for net in _trusted_networks())
 
 
-def proxy_viewer(peer: str | None, name: str | None) -> Viewer | None:
-    """The account the trusted proxy says this is, or None."""
-    if not name or not from_trusted_proxy(peer):
+def _jwt_settings() -> tuple[str, str, str]:
+    return (
+        settings.auth_jwt_secret.strip(),
+        settings.auth_jwt_issuer.strip(),
+        settings.auth_jwt_audience.strip(),
+    )
+
+
+def token_user(token: str | None) -> str | None:
+    """The user name inside a genuine, current token for crate, or None."""
+    secret, issuer, audience = _jwt_settings()
+    if not token or not secret:
+        return None
+    try:
+        claims = jwt.decode(
+            token,
+            secret,
+            # authentik's proxy providers only sign with the client secret.
+            algorithms=["HS256"],
+            issuer=issuer,
+            audience=audience,
+            leeway=60,
+            options={"require": ["exp", "iss", "aud"]},
+        )
+    except jwt.InvalidTokenError as exc:
+        # The reason only: the token itself is a credential.
+        log.warning("accounts: refused a sign-in token: %s", exc)
+        return None
+    name = claims.get("preferred_username")
+    return name if isinstance(name, str) else None
+
+
+def proxy_viewer(peer: str | None, name: str | None, token: str | None = None) -> Viewer | None:
+    """The account our proxy vouches for, or None.
+
+    With a token configured the name comes from inside it and the name header
+    is ignored; a trusted-proxy list, if also set, still has to match."""
+    if _jwt_settings()[0]:
+        name = token_user(token)
+        if settings.auth_trusted_proxies.strip() and not from_trusted_proxy(peer):
+            return None
+    elif not from_trusted_proxy(peer):
+        return None
+    if not name:
         return None
     account = next(
         (a for a in server_accounts() if a.name.casefold() == name.strip().casefold()), None
@@ -277,8 +321,16 @@ def check_config() -> None:
     token = settings.auth_service_token.strip()
     if token and len(token) < _MIN_TOKEN:
         raise RuntimeError(f"AUTH_SERVICE_TOKEN needs at least {_MIN_TOKEN} characters")
-    if current == "proxy" and not _trusted_networks():
-        raise RuntimeError("AUTH_MODE=proxy needs AUTH_TRUSTED_PROXIES")
+    jwt_settings = _jwt_settings()
+    if current == "proxy" and any(jwt_settings) and not all(jwt_settings):
+        raise RuntimeError(
+            "Set all of AUTH_JWT_SECRET, AUTH_JWT_ISSUER and AUTH_JWT_AUDIENCE, or none"
+        )
+    if current == "proxy" and jwt_settings[0] and len(jwt_settings[0]) < 32:
+        raise RuntimeError("AUTH_JWT_SECRET needs at least 32 characters")
+    # Parsed even with a token set, so a typo stops the start, not each request.
+    if current == "proxy" and not _trusted_networks() and not all(jwt_settings):
+        raise RuntimeError("AUTH_MODE=proxy needs AUTH_JWT_SECRET or AUTH_TRUSTED_PROXIES")
 
 
 def _cross_site(request: Request) -> bool:
@@ -324,6 +376,7 @@ class AccountsMiddleware:
                     proxy_viewer,
                     scope["client"][0] if scope.get("client") else None,
                     request.headers.get(settings.auth_proxy_header),
+                    request.headers.get(JWT_HEADER),
                 )
             else:
                 token = request.cookies.get(COOKIE)

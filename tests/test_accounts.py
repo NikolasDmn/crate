@@ -4,8 +4,10 @@ single-user database."""
 from __future__ import annotations
 
 import sqlite3
+import time
 
 import httpx
+import jwt
 import pytest
 
 from crate import accounts, auth_api, core, db, fingerprint, jellyfin, media, navidrome
@@ -395,3 +397,71 @@ def test_fingerprint_status_is_open_and_names_no_files(server_mode, monkeypatch)
     assert res.status_code == 200
     assert res.json()["last_error"] == "see the crate log"
     assert "private song" not in res.text
+
+
+JWT_SECRET = "k" * 64
+ISSUER = "https://auth.example.com/application/o/crate/"
+
+
+def _token(secret=JWT_SECRET, algorithm="HS256", **claims):
+    body = {"iss": ISSUER, "aud": "cid", "exp": time.time() + 600, "preferred_username": "nick"}
+    body.update(claims)
+    return jwt.encode({k: v for k, v in body.items() if v is not None}, secret, algorithm)
+
+
+@pytest.fixture
+def jwt_mode(server, monkeypatch):
+    monkeypatch.setattr(settings, "auth_mode", "proxy")
+    monkeypatch.setattr(settings, "auth_jwt_secret", JWT_SECRET)
+    monkeypatch.setattr(settings, "auth_jwt_issuer", ISSUER)
+    monkeypatch.setattr(settings, "auth_jwt_audience", "cid")
+    accounts.check_config()
+
+
+def _jwt_get(token=None, peer="10.9.9.9", **headers):
+    if token is not None:
+        headers["X-authentik-jwt"] = token
+    return _client(client=(peer, 1)).get("/playlists", headers=headers)
+
+
+def test_a_genuine_token_signs_in_from_any_address(jwt_mode):
+    with db.get_conn() as conn:
+        db.create_local_playlist(conn, slug="mine", title="Mine")
+        db.create_local_playlist(conn, slug="hers", title="Hers", owner="ana-id")
+    res = _jwt_get(_token(), **{"X-authentik-username": "ana"})
+    # The name inside the token counts, not the header.
+    assert [p["slug"] for p in res.json()] == ["mine"]
+
+
+@pytest.mark.parametrize("token", [
+    None,
+    "not-a-token",
+    _token(secret="x" * 64),
+    _token(algorithm="none", secret=None),
+    _token(algorithm="HS512"),
+    _token(iss="https://auth.example.com/application/o/other/"),
+    _token(aud="other"),
+    _token(exp=1),
+    _token(exp=None),
+    _token(preferred_username=None),
+    _token(preferred_username="stranger"),
+])
+def test_a_bad_token_is_refused_even_with_a_name_header(jwt_mode, token):
+    assert _jwt_get(token, **{"X-authentik-username": "nick"}).status_code == 403
+
+
+def test_a_trusted_proxy_list_still_applies_with_tokens(jwt_mode, monkeypatch):
+    monkeypatch.setattr(settings, "auth_trusted_proxies", "10.0.0.5")
+    assert _jwt_get(_token()).status_code == 403
+    assert _jwt_get(_token(), peer="10.0.0.5").status_code == 200
+
+
+@pytest.mark.parametrize("name,value", [
+    ("auth_jwt_secret", ""), ("auth_jwt_secret", "short"),
+    ("auth_jwt_issuer", ""), ("auth_jwt_audience", ""),
+])
+def test_half_set_token_settings_refuse_to_start(jwt_mode, monkeypatch, name, value):
+    monkeypatch.setattr(settings, name, value)
+    monkeypatch.setattr(settings, "auth_trusted_proxies", "10.0.0.5")
+    with pytest.raises(RuntimeError):
+        accounts.check_config()
