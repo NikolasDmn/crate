@@ -152,7 +152,7 @@ def rm(
         typer.secho(str(exc), fg=typer.colors.RED)
         raise typer.Exit(1)
     if purge:
-        typer.echo(f"Removed {playlist_name}; deleted {removed} now-unused pool file(s).")
+        typer.echo(f"Removed {playlist_name}; removed {removed} now-unused pool file(s).")
     else:
         typer.echo(f"Removed {playlist_name} (pool files kept).")
 
@@ -223,7 +223,8 @@ def reconcile(
         typer.echo("\nNothing is ready to reclaim yet.")
         return
 
-    typer.secho(f"\nThis DELETES {len(ready)} pool file(s). There is no undo.", fg=typer.colors.RED)
+    typer.secho(f"\nThis REMOVES {len(ready)} pool file(s). "
+                + (f"They stay in the trash for {settings.trash_days} day(s)." if settings.trash_days > 0 else "There is no undo."), fg=typer.colors.RED)
     if typer.prompt("Type 'yes' to proceed", default="no") != "yes":
         typer.echo("Aborted.")
         return

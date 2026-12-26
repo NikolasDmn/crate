@@ -6,6 +6,12 @@ All notable changes to this project are documented here. Format follows
 
 ## [Unreleased]
 
+### Added
+
+- A trash for swapped and pruned songs: they are kept for 7 days
+  (`TRASH_DAYS`, 0 to delete at once) and admins can restore them from the
+  Activity tab. A restored song is not swapped by itself again.
+
 ### Changed
 
 - Polish: keyboard shortcuts on desktop (space plays, `/` searches, Esc

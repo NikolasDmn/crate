@@ -20,7 +20,7 @@ from fastapi.responses import (
 from mutagen.id3 import ID3
 from pydantic import BaseModel
 
-from . import __version__, accounts, db, downloader, health, listen, maloja, media, upgrade_requests, upgrades, ytmusic
+from . import __version__, accounts, db, downloader, health, listen, maloja, media, trash, upgrade_requests, upgrades, ytmusic
 
 log = logging.getLogger(__name__)
 router = APIRouter()
@@ -200,6 +200,20 @@ _ADMIN = [Depends(accounts.require_admin)]
 def scheduled_jobs():
     """How the scheduled jobs went, and the songs the last swap left alone."""
     return health.overview()
+
+
+@router.get("/listen/api/trash", dependencies=_ADMIN)
+def trash_list():
+    """Swapped and pruned songs that can still be brought back."""
+    return trash.entries()
+
+
+@router.post("/listen/api/trash/{entry_id}/restore", dependencies=_ADMIN)
+def trash_restore(entry_id: int):
+    try:
+        return {"playlists": trash.restore(entry_id)}
+    except trash.RestoreFailed as exc:
+        raise HTTPException(409, str(exc))
 
 
 @router.get("/listen/api/upgrades", dependencies=_ADMIN)

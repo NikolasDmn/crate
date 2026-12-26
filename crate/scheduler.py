@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 
 from apscheduler.schedulers.background import BackgroundScheduler
 
-from . import accounts, daily, db, fingerprint, health, jobs, lidarr, maloja, media, upgrade_requests, upgrades
+from . import accounts, daily, db, fingerprint, health, jobs, lidarr, maloja, media, trash, upgrade_requests, upgrades
 from .config import settings
 
 log = logging.getLogger(__name__)
@@ -96,6 +96,13 @@ def _auto_swap() -> None:
                           held=result.get("held_songs", []))
 
 
+def _empty_trash() -> None:
+    try:
+        trash.empty_expired()
+    except Exception:  # noqa: BLE001
+        log.exception("emptying the trash failed")
+
+
 def _assign_owners() -> None:
     """Navidrome imports a new .m3u when it next scans, as the admin's."""
     try:
@@ -161,6 +168,10 @@ def start() -> BackgroundScheduler:
             _assign_owners, "interval", minutes=2, id="playlist_owners",
             max_instances=1, coalesce=True,
         )
+    _scheduler.add_job(
+        _empty_trash, "interval", hours=6, id="empty_trash",
+        max_instances=1, coalesce=True, next_run_time=datetime.now(timezone.utc),
+    )
     fingerprint.allow_indexing()
     if _fingerprinting_possible():
         # First run starts right away; after that, only new items are

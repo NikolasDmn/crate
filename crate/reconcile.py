@@ -32,7 +32,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Callable, Optional
 
-from . import db, fingerprint, m3u, matching, media, tagging
+from . import db, fingerprint, m3u, matching, media, tagging, trash
 from .config import settings
 from .downloader import pool_lock
 
@@ -451,14 +451,15 @@ def _apply_one(p: dict) -> None:
             # The row goes first: the database refuses if a sync pointed a
             # playlist back at this copy meanwhile, and then the file stays.
             with db.get_conn() as conn:
+                row = db.get_pool_track(conn, video_id) or {"video_id": video_id}
                 db.delete_pool_track(conn, video_id)
-                pool_path.unlink(missing_ok=True)
+                trash.put(conn, row, pool_path, trash.SWAPPED, slugs)
     except Exception:
         _rollback(video_id, moved, slugs)
         raise
 
     log.warning(
-        "reconcile: deleted pool file %s (%s); playlists %s now use %s [item %s] -- %s",
+        "reconcile: removed pool file %s (%s); playlists %s now use %s [item %s] -- %s",
         pool_path.name,
         video_id,
         ", ".join(slugs) or "(none)",

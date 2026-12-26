@@ -369,6 +369,7 @@ silently skipped if unconfigured.
 | `UPGRADES_HOUR` | `6` | Local hour of the daily refresh. |
 | `UPGRADES_DIGEST`, `DISCORD_WEBHOOK_URL`, `PUBLIC_URL` | `true`, `""`, `""` | One Discord message a day when new songs reach the threshold. `PUBLIC_URL` adds a link to crate. |
 | `FAILURE_ALERTS` | `true` | Send a Discord message when a scheduled job fails (needs `DISCORD_WEBHOOK_URL`). |
+| `TRASH_DAYS` | `7` | How long swapped and pruned songs stay restorable, in `.crate/trash`. `0` deletes at once. |
 | `LOG_LEVEL` | `INFO` | Standard Python logging level. |
 
 ## Keeping yt-dlp current
@@ -534,6 +535,10 @@ home screen) and looks like the classic page, which is still at `/classic`.
   mixes, upgrade picks, swap and indexing jobs last went, and which songs the
   swap left alone. With `DISCORD_WEBHOOK_URL` set, a failing job sends one
   message when it starts failing, then one a day.
+- **Trash.** Songs removed by a swap or a prune are kept for `TRASH_DAYS`
+  days. Admins restore them from Activity: a swapped song goes back on the
+  playlists it was on, anything else onto a playlist called Restored, and the
+  automatic swap leaves it alone from then on.
 - **Activity tab.** Playlist imports and song adds with live progress, plus
   the play queue.
 

@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Optional
 
-from . import db, m3u, matching, media, replaygain, tagging
+from . import db, m3u, matching, media, replaygain, tagging, trash
 from .config import settings
 from .downloader import (
     BatchResult,
@@ -622,8 +622,11 @@ def _gc_orphan_pool_tracks() -> int:
                 # song up since the list was made, and then the file stays.
                 with db.get_conn() as conn:
                     db.delete_pool_track(conn, row["video_id"])
-                    Path(row["path"]).unlink(missing_ok=True)
+                    trash.put(conn, row, Path(row["path"]), trash.PRUNED)
             except sqlite3.IntegrityError:
+                continue
+            except OSError:
+                log.exception("could not prune %s", row["path"])
                 continue
             remove_from_archive(row["video_id"])
             removed += 1
