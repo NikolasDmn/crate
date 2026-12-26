@@ -59,7 +59,8 @@ CREATE TABLE IF NOT EXISTS jobs (
     total       INTEGER,
     created_at  TEXT NOT NULL,
     updated_at  TEXT NOT NULL,
-    owner       TEXT NOT NULL DEFAULT ''
+    owner       TEXT NOT NULL DEFAULT '',
+    title       TEXT
 );
 
 CREATE TABLE IF NOT EXISTS runs (
@@ -280,6 +281,8 @@ def init_db() -> None:
                 conn.execute(f"ALTER TABLE jobs ADD COLUMN {col} INTEGER")
         if "owner" not in existing_cols:
             conn.execute("ALTER TABLE jobs ADD COLUMN owner TEXT NOT NULL DEFAULT ''")
+        if "title" not in existing_cols:
+            conn.execute("ALTER TABLE jobs ADD COLUMN title TEXT")
         want_cols = {row["name"] for row in conn.execute("PRAGMA table_info(wants)")}
         for col in ("mb_artist_id", "mb_release_group_id", "album_title"):
             if col not in want_cols:
@@ -573,6 +576,20 @@ def set_video_link(conn: sqlite3.Connection, video_id: str, external_id: int) ->
     )
 
 
+def song_title(conn: sqlite3.Connection, video_id: str) -> Optional[str]:
+    """The title of a YouTube song, from wherever crate still has it."""
+    row = conn.execute(
+        "SELECT title FROM ("
+        "  SELECT 1 AS rank, title FROM pool_tracks WHERE video_id = :v"
+        "  UNION ALL SELECT 2, e.title FROM video_links l "
+        "    JOIN external_tracks e ON e.id = l.external_id WHERE l.video_id = :v"
+        "  UNION ALL SELECT 3, title FROM trash WHERE video_id = :v"
+        ") WHERE title != '' ORDER BY rank LIMIT 1",
+        {"v": video_id},
+    ).fetchone()
+    return row["title"] if row else None
+
+
 def get_video_link(conn: sqlite3.Connection, video_id: str) -> Optional[int]:
     row = conn.execute(
         "SELECT external_id FROM video_links WHERE video_id = ?", (video_id,)
@@ -761,14 +778,15 @@ def due_for_sync(conn: sqlite3.Connection, default_interval_hours: float) -> lis
 
 
 def create_job(
-    conn: sqlite3.Connection, *, url: Optional[str] = None, slug: Optional[str] = None, owner: str = ""
+    conn: sqlite3.Connection, *, url: Optional[str] = None, slug: Optional[str] = None, owner: str = "",
+    title: Optional[str] = None,
 ) -> str:
     job_id = uuid.uuid4().hex
     now = _now()
     conn.execute(
-        "INSERT INTO jobs (id, slug, url, status, message, created_at, updated_at, owner) "
-        "VALUES (?, ?, ?, 'pending', '', ?, ?, ?)",
-        (job_id, slug, url, now, now, owner),
+        "INSERT INTO jobs (id, slug, url, status, message, created_at, updated_at, owner, title) "
+        "VALUES (?, ?, ?, 'pending', '', ?, ?, ?, ?)",
+        (job_id, slug, url, now, now, owner, title),
     )
     return job_id
 
@@ -990,10 +1008,13 @@ def active_add_job(conn: sqlite3.Connection, slug: str, video_id: str) -> Option
 def recent_add_jobs(
     conn: sqlite3.Connection, limit: int = 30, owner: Optional[str] = None
 ) -> list[dict]:
+    # Finished ones drop off after a day, or an old one reads as happening now.
+    cutoff = (datetime.now(timezone.utc) - timedelta(hours=24)).isoformat()
     rows = conn.execute(
         "SELECT * FROM jobs WHERE url LIKE ? AND (? IS NULL OR owner = ?) "
+        "AND (status IN ('pending', 'running') OR updated_at >= ?) "
         "ORDER BY created_at DESC LIMIT ?",
-        (f"{ADD_JOB_PREFIX}%", owner, owner, limit),
+        (f"{ADD_JOB_PREFIX}%", owner, owner, cutoff, limit),
     ).fetchall()
     return [dict(r) for r in rows]
 

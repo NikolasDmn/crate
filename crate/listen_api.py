@@ -39,6 +39,8 @@ class AddBody(BaseModel):
     # Exactly one: a song the music server has, or a YouTube video to fetch.
     item_id: str | None = None
     video_id: str | None = None
+    # The video's name as the page showed it, for the Activity list.
+    title: str | None = None
 
 
 _asset_cache: dict = {"key": None, "version": __version__}
@@ -170,7 +172,8 @@ def add(slug: str, body: AddBody, request: Request, background_tasks: Background
         # A second tap while the first is still working joins it.
         job = db.active_add_job(conn, slug, body.video_id)
         job_id = job["id"] if job else db.create_job(
-            conn, url=f"{db.ADD_JOB_PREFIX}{body.video_id}", slug=slug, owner=owner
+            conn, url=f"{db.ADD_JOB_PREFIX}{body.video_id}", slug=slug, owner=owner,
+            title=(body.title or "")[:300] or None,
         )
     if not job:
         background_tasks.add_task(listen.run_add_job, job_id, slug, body.video_id)
@@ -301,7 +304,10 @@ def adds(request: Request):
     """Recent add jobs, so a reload still shows what's downloading."""
     who = accounts.viewer(request)
     with db.get_conn() as conn:
-        return [listen.job_view(j) for j in db.recent_add_jobs(conn, owner=who.owner)]
+        return [
+            listen.job_view(j, db.song_title(conn, j["url"][len(db.ADD_JOB_PREFIX):]))
+            for j in db.recent_add_jobs(conn, owner=who.owner)
+        ]
 
 
 async def _proxy(request: Request, opener, item_id: str, *, cache: str | None = None):

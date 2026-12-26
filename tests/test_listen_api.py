@@ -79,6 +79,31 @@ def test_adding_a_video_queues_one_job_and_a_second_tap_joins_it(client, monkeyp
     assert adds[0]["video_id"] == "vid00000001" and adds[0]["status"] == "downloading"
 
 
+def test_adds_show_a_title_and_when_and_old_finished_ones_drop_off(client, pool_track):
+    pool_track(video_id="vid00000001", title="Known Song", artist="Band")
+    client.post("/listen/api/playlists", json={"title": "Gym"})
+    with db.get_conn() as conn:
+        # A job from before titles were stored.
+        old = db.create_job(conn, url="add:vid00000001", slug="gym")
+        db.update_job(conn, old, status="success", message="Added to Gym")
+        named = db.create_job(conn, url="add:vid00000002", slug="gym", title="Sent Title")
+    adds = {a["video_id"]: a for a in client.get("/listen/api/adds").json()}
+    assert adds["vid00000001"]["title"] == "Known Song" and adds["vid00000001"]["at"] > 0
+    assert adds["vid00000002"]["title"] == "Sent Title"
+
+    with db.get_conn() as conn:
+        conn.execute("UPDATE jobs SET updated_at = '2020-01-01T00:00:00+00:00' WHERE id IN (?, ?)", (old, named))
+    # The finished one is gone; one still in progress stays however old.
+    assert [a["video_id"] for a in client.get("/listen/api/adds").json()] == ["vid00000002"]
+
+
+def test_the_add_keeps_the_title_the_page_sent(client, monkeypatch):
+    monkeypatch.setattr(listen, "run_add_job", lambda *a: None)
+    client.post("/listen/api/playlists", json={"title": "Gym"})
+    client.post("/listen/api/playlists/gym/add", json={"video_id": "vid00000001", "title": "My Song"})
+    assert client.get("/listen/api/adds").json()[0]["title"] == "My Song"
+
+
 def test_adding_a_library_song_is_immediate(client, monkeypatch):
     client.post("/listen/api/playlists", json={"title": "Gym"})
     monkeypatch.setattr(media, "get_track", lambda i: media.Track(item_id=i, path="/m/s.flac", title="S", artist=None, album=None, duration_ms=None, art_id=i))

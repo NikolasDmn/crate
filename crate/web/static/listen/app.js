@@ -600,7 +600,8 @@ function renderActivity() {
         j.message ? h("p", {}, j.message.slice(0, 160)) : null));
     }
     for (const [vid, a] of adds) {
-      parts.push(h("div", { class: "job" }, h("div", { class: "job-head" }, h("b", {}, a.title || vid), chipFor(vid)), a.message ? h("p", {}, a.message) : null));
+      parts.push(h("div", { class: "job" }, h("div", { class: "job-head" }, h("b", {}, a.title || "Unknown song"), chipFor(vid)),
+        h("p", {}, [a.message, a.at && since(a.at)].filter(Boolean).join(" · "))));
     }
   }
   parts.push(h("h2", {}, "Up next"));
@@ -685,10 +686,11 @@ async function addTo(playlist) {
   if (!track) return;
   const body = track.item_id ? { item_id: track.item_id } : { video_id: track.video_id };
   if (!body.item_id && !body.video_id) { toast("That song can't be added."); return; }
+  if (body.video_id) body.title = track.title;
   try {
     const res = await L(`/playlists/${encodeURIComponent(playlist.slug)}/add`, { method: "POST", body });
     if (res.status === "queued") {
-      setAdd(track.video_id, { status: "queued", message: `to ${playlist.title}`, slug: playlist.slug, title: track.title });
+      setAdd(track.video_id, { status: "queued", message: `to ${playlist.title}`, slug: playlist.slug, title: track.title, at: Date.now() / 1000 });
       toast(`Queued for ${playlist.title}`);
     } else toast(res.status === "already" ? `Already in ${playlist.title}` : `Added to ${playlist.title}`);
   } catch (err) { toast(err.message); }
@@ -1073,7 +1075,7 @@ function listenForEvents() {
     try { ev = JSON.parse(m.data); } catch { return; }
     if (ev.type === "add") {
       const known = state.adds.get(ev.video_id) || {};
-      setAdd(ev.video_id, { status: ev.status, message: ev.message, slug: ev.slug, title: known.title });
+      setAdd(ev.video_id, { status: ev.status, message: ev.message, slug: ev.slug, title: known.title || ev.title, at: known.at || Date.now() / 1000 });
       if (ev.status === "added") { toast(ev.message); if (!$("#view-playlists").hidden) renderPlaylists(); }
       if (ev.status === "error") toast(`Couldn't add that song: ${ev.message}`);
     } else if (ev.type === "job") {
@@ -1132,7 +1134,7 @@ async function boot() {
   restoreQueue();
   showHome();
   try {
-    for (const j of (await L("/adds")).reverse()) state.adds.set(j.video_id, { status: j.status, message: j.message, slug: j.slug });
+    for (const j of (await L("/adds")).reverse()) state.adds.set(j.video_id, { status: j.status, message: j.message, slug: j.slug, title: j.title, at: j.at });
     state.playlists = await L("/playlists");
     for (const p of state.playlists) {
       if (p.active_job) state.jobs.set(p.active_job.id, { slug: p.slug, title: p.title, status: p.active_job.status, current: p.active_job.current, total: p.active_job.total, message: p.active_job.message });
