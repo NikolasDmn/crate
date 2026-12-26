@@ -17,6 +17,8 @@ All notable changes to this project are documented here. Format follows
 
 ### Changed
 
+- Downloads on the Activity tab show the song's title and when it was added.
+  Finished entries drop off after a day.
 - Polish: keyboard shortcuts on desktop (space plays, `/` searches, Esc
   closes), visible focus, stronger grey text in the light theme, a loading and
   first-run message on the Playlists tab, no broken-image icon for missing

@@ -15,6 +15,7 @@ import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from pathlib import Path
 from typing import Callable
 
@@ -647,6 +648,10 @@ def run_add_job(job_id: str, slug: str, video_id: str) -> None:
     """Background worker for add_video. Every phase is stored on the job and
     broadcast, so the page shows a chip and a reload can pick it back up."""
 
+    with db.get_conn() as conn:
+        job = db.get_job(conn, job_id)
+        title = (job and job["title"]) or db.song_title(conn, video_id)
+
     def report(status: str, message: str, db_status: str = "running") -> None:
         with db.get_conn() as conn:
             db.update_job(conn, job_id, status=db_status, message=message if db_status != "running" else status)
@@ -656,6 +661,7 @@ def run_add_job(job_id: str, slug: str, video_id: str) -> None:
                 "job_id": job_id,
                 "slug": slug,
                 "video_id": video_id,
+                "title": title,
                 "status": {"success": "added"}.get(db_status, status),
                 "message": message,
             }
@@ -679,7 +685,7 @@ def run_add_job(job_id: str, slug: str, video_id: str) -> None:
         events.broadcast({"type": "playlist", **views.playlist_view(playlist)})
 
 
-def job_view(job: dict) -> dict:
+def job_view(job: dict, title: str | None = None) -> dict:
     """A stored add job as the page's chip shows it."""
     status = {"pending": "queued", "success": "added"}.get(job["status"], job["status"])
     if job["status"] == "running":
@@ -688,6 +694,8 @@ def job_view(job: dict) -> dict:
         "job_id": job["id"],
         "slug": job["slug"],
         "video_id": job["url"][len(db.ADD_JOB_PREFIX):],
+        "title": job["title"] or title,
+        "at": datetime.fromisoformat(job["created_at"]).timestamp(),
         "status": status,
         "message": job["message"] if job["status"] in ("success", "error") else "",
     }
