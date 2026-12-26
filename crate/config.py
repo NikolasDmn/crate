@@ -123,6 +123,8 @@ class Settings(BaseSettings):
     # DISCORD_WEBHOOK_URL; PUBLIC_URL (where you open crate) adds a link.
     upgrades_digest: bool = True
     discord_webhook_url: str = ""
+    # Days a swapped or pruned song stays restorable. 0 deletes at once.
+    trash_days: int = 7
     # A Discord message when a scheduled job starts failing.
     failure_alerts: bool = True
     public_url: str = ""

@@ -596,7 +596,7 @@ recModal?.addEventListener("click", (e) => {
 recApplyBtn?.addEventListener("click", async () => {
   const ids = selectedReconcileIds();
   if (!ids.length) return;
-  if (!confirm(`Delete ${ids.length} pool file(s)? This cannot be undone.`)) return;
+  if (!confirm(`Delete ${ids.length} pool file(s)? They can be restored from the trash (Activity tab) until it empties.`)) return;
 
   recApplyBtn.disabled = true;
   recSummary.textContent = "verifying against Jellyfin…";

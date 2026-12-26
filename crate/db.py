@@ -201,6 +201,20 @@ CREATE TABLE IF NOT EXISTS play_counts (
 
 -- Small persistent key/value store for crate's own bookkeeping (schema
 -- version, migration state).
+-- Swapped and pruned songs, kept for a few days (see trash.py).
+CREATE TABLE IF NOT EXISTS trash (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    video_id    TEXT NOT NULL,
+    file        TEXT NOT NULL,
+    name        TEXT NOT NULL,
+    title       TEXT,
+    artist      TEXT,
+    duration_ms INTEGER,
+    reason      TEXT NOT NULL,
+    playlists   TEXT NOT NULL DEFAULT '[]',
+    deleted_at  REAL NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS meta (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL

@@ -537,8 +537,9 @@ function meter(current, total, running) {
 
 // Scheduled jobs, for admins. Anyone else gets a refusal and sees nothing.
 let healthData = null;
+let trashData = [];
 async function loadHealth() {
-  try { healthData = await L("/jobs"); } catch { return; }
+  try { [healthData, trashData] = await Promise.all([L("/jobs"), L("/trash")]); } catch { return; }
   if (!$("#view-activity").hidden) renderActivity();
 }
 
@@ -546,6 +547,25 @@ const since = (at) => {
   const m = Math.floor((Date.now() / 1000 - at) / 60);
   return m < 1 ? "just now" : m < 60 ? `${m}m ago` : m < 1440 ? `${Math.floor(m / 60)}h ago` : `${Math.floor(m / 1440)}d ago`;
 };
+
+async function restoreSong(t, button) {
+  button.disabled = true;
+  try {
+    const { playlists } = await L(`/trash/${t.id}/restore`, { method: "POST" });
+    toast(`Back on ${playlists.join(", ")}`);
+  } catch (err) { toast(err.message); }
+  loadHealth();
+}
+
+function trashSection() {
+  if (!trashData.length) return [];
+  return [h("details", { class: "held trash", open: $(".trash")?.open },
+    h("summary", {}, `Trash (${trashData.length})`),
+    trashData.map((t) => h("div", { class: "job" },
+      h("div", { class: "job-head" }, h("b", {}, [t.title, t.artist].filter(Boolean).join(" · ")),
+        h("button", { class: "ghost", onclick: (e) => restoreSong(t, e.currentTarget) }, "Restore")),
+      h("p", {}, `${t.reason === "swapped" ? "Swapped for a library copy" : "Pruned"}. Gone for good in ${t.days_left} day${t.days_left === 1 ? "" : "s"}.`))))];
+}
 
 function healthSection() {
   if (!healthData?.jobs.length) return [];
@@ -555,7 +575,7 @@ function healthSection() {
         h("span", { class: `chip chip-${j.ok ? "added" : "error"}` }, `${j.ok ? "OK" : "Failed"} ${since(j.at)}`)),
       j.detail ? h("p", {}, j.detail) : null))];
   if (healthData.held.length) {
-    parts.push(h("details", { class: "held", open: $(".held")?.open },
+    parts.push(h("details", { class: "held kept", open: $(".kept")?.open },
       h("summary", {}, `Songs kept as MP3 (${healthData.held.length})`),
       healthData.held.map((s) => h("div", { class: "job" },
         h("div", { class: "job-head" }, h("b", {}, [s.title, s.artist].filter(Boolean).join(" · "))),
@@ -595,7 +615,7 @@ function renderActivity() {
           h("button", { class: "icon-btn", "aria-label": "Move down", disabled: i === state.queue.length - 1, onclick: () => moveInQueue(i, 1) }, icon("down")),
           h("button", { class: "icon-btn", "aria-label": "Remove", onclick: () => removeFromQueue(i) }, icon("close", true)))))));
   }
-  box.replaceChildren(...parts, ...healthSection());
+  box.replaceChildren(...parts, ...healthSection(), ...trashSection());
 }
 
 // --- queue operations ---------------------------------------------------------------------------------

@@ -20,7 +20,7 @@ from typing import Optional
 
 import musicbrainzngs
 
-from . import db, fingerprint, lidarr, media, reconcile, upgrades
+from . import db, fingerprint, lidarr, media, reconcile, trash, upgrades
 from .config import settings
 
 log = logging.getLogger(__name__)
@@ -355,7 +355,7 @@ def auto_swap(*, delay_seconds: float = 0.2) -> dict:
     held_songs: list[dict] = []
     for row in pool:
         vid = row["video_id"]
-        if vid in busy:
+        if vid in busy or trash.keeps_mp3(vid):
             continue
         outcome, detail = reconcile.reconcile_one(vid)
         if outcome == "applied":
