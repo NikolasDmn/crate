@@ -8,6 +8,9 @@ All notable changes to this project are documented here. Format follows
 
 ### Added
 
+- `AUTH_MODE=proxy` can check authentik's signed `X-authentik-jwt`
+  (`AUTH_JWT_SECRET`, `AUTH_JWT_ISSUER`, `AUTH_JWT_AUDIENCE`) instead of
+  trusting the proxy's address.
 - A trash for swapped and pruned songs: they are kept for 7 days
   (`TRASH_DAYS`, 0 to delete at once) and admins can restore them from the
   Activity tab. A restored song is not swapped by itself again.
