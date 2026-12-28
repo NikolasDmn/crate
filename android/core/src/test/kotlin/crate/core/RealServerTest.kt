@@ -105,7 +105,10 @@ class RealServerTest {
         one.sync(server)
         assertTrue(one.waiting.value.isEmpty)
         assertEquals(emptySet<String>(), server.favouriteSongs())
-        assertEquals(emptyList<LyricLine>(), server.lyrics(e))
+        val found = songs.associate { it.title to server.lyrics(it.id) }
+        assertEquals(listOf<Long?>(0, 2_500, 5_000), found.getValue("Part 1").map { it.atMs })
+        assertEquals("with a little noise", found.getValue("Part 1")[1].text)
+        assertEquals(emptyList<LyricLine>(), found.getValue("Part 2"))
         assertEquals(null, server.playlist("00000000000000000000000000000000"))
     }
 

@@ -17,6 +17,7 @@ import urllib.error
 import urllib.request
 
 RATE = 44100
+LYRICS = "[00:00.00]A steady tone\n[00:02.50]with a little noise\n[00:05.00]and no words at all"
 PARTS = (8 * RATE + 1234, 7 * RATE + 777, 8 * RATE)  # cuts that fall inside FLAC blocks
 work = pathlib.Path(sys.argv[1]).resolve()
 music = work / "music"
@@ -38,7 +39,7 @@ def make_music():
     for n, frames in enumerate(PARTS, 1):
         chunk = signal[at * 2:(at + frames) * 2].tobytes()
         at += frames
-        encode(chunk, "Test Signal", "Continuous", n, f"Part {n}", "0x2B6A78")
+        encode(chunk, "Test Signal", "Continuous", n, f"Part {n}", "0x2B6A78", LYRICS if n == 1 else None)
     names = [("Low Tide", "Harbour Lights", "0x8A3B2A"), ("Paper Moons", "Ada Finch", "0x4A3566"),
              ("Night Bus Home", "The Commuters", "0x1F3D2B"), ("Field Notes", "Ada Finch", "0xB98A3C")]
     for album, artist, colour in names:
@@ -46,7 +47,7 @@ def make_music():
             encode(signal[:RATE * 6].tobytes(), artist, album, n, f"Song {n}", colour)
 
 
-def encode(pcm, artist, album, n, title, colour):
+def encode(pcm, artist, album, n, title, colour, lyrics=None):
     folder = music / artist / album
     folder.mkdir(parents=True, exist_ok=True)
     cover = folder / "cover.jpg"
@@ -55,7 +56,8 @@ def encode(pcm, artist, album, n, title, colour):
     subprocess.run(
         ["ffmpeg", "-v", "error", "-y", "-f", "s16le", "-ar", str(RATE), "-ac", "2", "-i", "-",
          "-metadata", f"title={title}", "-metadata", f"artist={artist}", "-metadata", f"album_artist={artist}",
-         "-metadata", f"album={album}", "-metadata", f"track={n}", "-metadata", "date=2024", str(folder / f"{n:02}.flac")],
+         "-metadata", f"album={album}", "-metadata", f"track={n}", "-metadata", "date=2024",
+         *(["-metadata", f"LYRICS={lyrics}"] if lyrics else []), str(folder / f"{n:02}.flac")],
         input=pcm, check=True)
 
 

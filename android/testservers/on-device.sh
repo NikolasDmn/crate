@@ -8,8 +8,15 @@ app=io.github.nikolasdmn.crate
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 adb logcat -c
-timeout 600 adb shell am instrument -w "$app.test/androidx.test.runner.AndroidJUnitRunner" | tee "$out/result.txt" || true
+run() {
+  timeout 900 adb shell am instrument -w -e class "crate.app.$1" "$app.test/androidx.test.runner.AndroidJUnitRunner" | tee "$out/$1.txt" || true
+}
+run ListeningTest
+# The second test starts in a new process, as after the phone was restarted.
+adb shell am force-stop "$app"
+run ResumeTest
 adb pull "/sdcard/Android/data/$app/files/shots" "$out/" || true
 adb logcat -d >"$out/log.txt"
 grep GAPLESS "$out/log.txt" || true
-grep -q "^OK (" "$out/result.txt"
+grep -q "^OK (" "$out/ListeningTest.txt"
+grep -q "^OK (" "$out/ResumeTest.txt"
