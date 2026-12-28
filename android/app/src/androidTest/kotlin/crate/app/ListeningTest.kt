@@ -22,6 +22,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import crate.app.play.PlaybackService
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.ExternalResource
@@ -177,18 +178,24 @@ class ListeningTest {
         ui.tapButton("Close player")
 
         // A queue far larger than what fits in one message between the app and its player.
+        val began = System.currentTimeMillis()
         ui.runOnUiThread {
             val songs = ui.model.catalog.value!!.songs
             ui.model.player.play(List(3_000) { songs[it % songs.size] }, 1_500, "Everything")
         }
-        ui.waitUntil("the long queue", 40_000) { ear.isPlaying && ui.model.player.queue.value.entries.size == 3_000 }
-        assertEquals(1_500, ui.model.player.queue.value.index)
+        ui.waitUntil(20_000) { ear.isPlaying }
+        val heard = System.currentTimeMillis() - began
+        ui.waitUntil("the long queue", 40_000) { ui.model.player.queue.value.entries.size == 3_000 }
+        android.util.Log.i("crate-test", "QUEUE of 3000: playing after $heard ms, shown after ${System.currentTimeMillis() - began} ms")
+        ui.runOnUiThread { ui.model.player.toggle() }
+        ui.waitUntil(10_000) { !ear.isPlaying }
+        val at = ui.model.player.queue.value.index
+        assertTrue("plays from the chosen song on, was at $at", at in 1_500..1_510)
         ui.runOnUiThread { ui.model.player.shuffle() }
         ui.waitUntil("shuffled", 40_000) { ui.model.player.queue.value.let { it.index == 0 && it.entries.size == 3_000 } }
         ui.runOnUiThread { ui.model.player.shuffle() }
-        ui.waitUntil("back in order", 40_000) { ui.model.player.queue.value.let { it.index == 1_500 && it.entries.size == 3_000 } }
-        ui.runOnUiThread { ui.model.player.toggle() }
-        ui.waitUntil(10_000) { !ear.isPlaying }
+        ui.waitUntil("back in order", 40_000) { ui.model.player.queue.value.let { it.index == at && it.entries.size == 3_000 } }
+        assertEquals(List(3_000) { it.toDouble() }, ui.model.player.queue.value.entries.map { it.place })
     }
 
     private fun offline(original: ByteArray) {

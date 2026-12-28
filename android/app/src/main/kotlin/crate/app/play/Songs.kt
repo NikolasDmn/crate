@@ -2,6 +2,7 @@ package crate.app.play
 
 import android.net.Uri
 import android.os.Bundle
+import android.util.LruCache
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import crate.core.Song
@@ -57,11 +58,15 @@ fun Song.toMediaItem(
     )
     .build()
 
+// A queue is read again at every change. An entry never changes, so each is decoded once.
+private val read = LruCache<String, QueueEntry>(10_000)
+
 /** Null for an item that did not come from this app. */
 fun MediaItem.queueEntry(): QueueEntry? {
     val extras = mediaMetadata.extras ?: return null
+    val entry = extras.getString(ENTRY) ?: return null
+    read[entry]?.let { return it }
     val song = extras.getString(SONG)?.let { runCatching { json.decodeFromString<Song>(it) }.getOrNull() } ?: return null
-    return QueueEntry(
-        song, extras.getString(ENTRY).orEmpty(), extras.getDouble(PLACE), extras.getString(FROM).orEmpty(), extras.getBoolean(ADDED),
-    )
+    return QueueEntry(song, entry, extras.getDouble(PLACE), extras.getString(FROM).orEmpty(), extras.getBoolean(ADDED))
+        .also { read.put(entry, it) }
 }
