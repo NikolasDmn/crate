@@ -4,21 +4,42 @@ import android.net.Uri
 import android.os.Bundle
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
-import crate.core.Album
 import crate.core.Song
+import kotlinx.serialization.json.Json
+import java.util.UUID
 
 // Players, notifications and other apps only ever see these addresses.
 fun songUri(songId: String): Uri = Uri.Builder().scheme("crate").authority("song").appendPath(songId).build()
 fun coverUri(coverId: String): Uri = Uri.Builder().scheme("crate").authority("cover").appendPath(coverId).build()
 
-private const val ALBUM_ID = "crate.albumId"
-private const val ALBUM_ARTIST = "crate.albumArtist"
-private const val COVER_ID = "crate.coverId"
+private const val SONG = "crate.song"
+private const val ENTRY = "crate.entry"
+private const val PLACE = "crate.place"
+private const val FROM = "crate.from"
+private const val ADDED = "crate.added"
+private val json = Json { ignoreUnknownKeys = true }
 
-fun Song.toMediaItem(cacheKey: String): MediaItem = MediaItem.Builder()
+/** One place in the queue. The same song can be in it more than once. */
+data class QueueEntry(
+    val song: Song,
+    /** Tells two entries with the same song apart. */
+    val entry: String,
+    /** Its place before shuffling. */
+    val place: Double,
+    /** The album or playlist it came from. */
+    val from: String,
+    /** True when it was added to the queue by hand. */
+    val added: Boolean,
+)
+
+fun Song.toMediaItem(
+    place: Double = 0.0,
+    from: String = album,
+    added: Boolean = false,
+    entry: String = UUID.randomUUID().toString(),
+): MediaItem = MediaItem.Builder()
     .setMediaId(id)
     .setUri(songUri(id))
-    .setCustomCacheKey(cacheKey)
     .setMediaMetadata(
         MediaMetadata.Builder()
             .setTitle(title).setArtist(artist).setAlbumTitle(album).setAlbumArtist(albumArtist)
@@ -26,17 +47,21 @@ fun Song.toMediaItem(cacheKey: String): MediaItem = MediaItem.Builder()
             .setArtworkUri(coverId?.let { coverUri(it) })
             .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC).setIsPlayable(true).setIsBrowsable(false)
             .setExtras(Bundle().apply {
-                putString(ALBUM_ID, albumId)
-                putString(ALBUM_ARTIST, albumArtist)
-                putString(COVER_ID, coverId)
+                putString(SONG, json.encodeToString(this@toMediaItem))
+                putString(ENTRY, entry)
+                putDouble(PLACE, place)
+                putString(FROM, from)
+                putBoolean(ADDED, added)
             })
             .build(),
     )
     .build()
 
-val MediaMetadata.coverId: String? get() = extras?.getString(COVER_ID)
-
-val MediaMetadata.crateAlbum: Album?
-    get() = extras?.getString(ALBUM_ID)?.let {
-        Album(it, albumTitle?.toString().orEmpty(), extras?.getString(ALBUM_ARTIST).orEmpty(), coverId = coverId)
-    }
+/** Null for an item that did not come from this app. */
+fun MediaItem.queueEntry(): QueueEntry? {
+    val extras = mediaMetadata.extras ?: return null
+    val song = extras.getString(SONG)?.let { runCatching { json.decodeFromString<Song>(it) }.getOrNull() } ?: return null
+    return QueueEntry(
+        song, extras.getString(ENTRY).orEmpty(), extras.getDouble(PLACE), extras.getString(FROM).orEmpty(), extras.getBoolean(ADDED),
+    )
+}

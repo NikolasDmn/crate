@@ -8,33 +8,124 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import crate.app.data.PhoneCopy
+import crate.app.data.Recent
 import crate.app.play.PlayerLink
 import crate.core.Album
+import crate.core.Catalog
+import crate.core.Playlist
 import crate.core.ServerError
 import crate.core.Song
-import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.security.MessageDigest
 
-/** What the album page shows. */
-data class AlbumPage(val album: Album, val songs: List<Song> = emptyList(), val loading: Boolean = true, val problem: String? = null)
+enum class Tab { HOME, SEARCH, LIBRARY }
 
+/** A page opened on top of a tab. */
+sealed interface Page {
+    data class OfAlbum(val album: Album) : Page
+    data class OfPlaylist(val id: String) : Page
+    data class OfArtist(val name: String) : Page
+    data class OfGenre(val name: String) : Page
+    data object Favourites : Page
+    data object Downloads : Page
+    data object Options : Page
+}
+
+enum class Shelf(val label: String) {
+    PLAYLISTS("Playlists"), ALBUMS("Albums"), ARTISTS("Artists"), SONGS("Songs"), GENRES("Genres")
+}
+
+enum class Order(val label: String) { NAME("By name"), ARTIST("By artist"), NEWEST("Newest first") }
+
+/** The song a menu is open for, and the playlist it was opened in. */
+data class SongMenu(val song: Song, val playlistId: String? = null, val index: Int = -1)
+
+/** A short message at the bottom, with a way back when there is one. */
+data class Note(val text: String, val undo: (() -> Unit)? = null)
+
+@OptIn(ExperimentalCoroutinesApi::class)
 class AppModel(private val app: Application) : AndroidViewModel(app) {
     val graph = app.graph
     val player = PlayerLink(app)
 
-    /** Pages opened on top of the library, newest last. */
-    val pages = mutableStateListOf<AlbumPage>()
-    var playerOpen by mutableStateOf(false)
+    val catalog: StateFlow<Catalog?> = graph.store.flatMapLatest { it?.catalog ?: flowOf(null) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
-    var filter by mutableStateOf("")
+    // --- Where the person is ---
+
+    var tab by mutableStateOf(Tab.HOME)
+    val pages = mutableStateListOf<Page>()
+    var playerOpen by mutableStateOf(false)
+    var queueOpen by mutableStateOf(false)
+    var lyricsOpen by mutableStateOf(false)
+    var menu by mutableStateOf<SongMenu?>(null)
+
+    /** Songs waiting for a playlist to be picked. */
+    var adding by mutableStateOf<List<Song>?>(null)
+
+    var shelf by mutableStateOf(Shelf.PLAYLISTS)
+    var order by mutableStateOf(Order.NAME)
     var onlyOnPhone by mutableStateOf(false)
-    var refreshing by mutableStateOf(false)
+    var typed by mutableStateOf("")
+
+    var note by mutableStateOf<Note?>(null)
         private set
-    var libraryProblem by mutableStateOf<String?>(null)
-        private set
-    var noServer by mutableStateOf(false)
-        private set
+    private var noteTimer: Job? = null
+
+    fun say(text: String, undo: (() -> Unit)? = null) {
+        note = Note(text, undo)
+        noteTimer?.cancel()
+        noteTimer = viewModelScope.launch {
+            delay(if (undo == null) 3_000 else 7_000)
+            note = null
+        }
+    }
+
+    fun undo() {
+        note?.undo?.invoke()
+        note = null
+    }
+
+    fun open(page: Page) {
+        closePlayer()
+        menu = null
+        if (pages.lastOrNull() != page) pages += page
+    }
+
+    fun go(to: Tab) {
+        pages.clear()
+        tab = to
+    }
+
+    private fun closePlayer() {
+        playerOpen = false
+        queueOpen = false
+        lyricsOpen = false
+    }
+
+    /** False when there is nothing left to go back from. */
+    val canGoBack get() = playerOpen || pages.isNotEmpty() || tab != Tab.HOME
+
+    fun back() {
+        when {
+            lyricsOpen -> lyricsOpen = false
+            queueOpen -> queueOpen = false
+            playerOpen -> playerOpen = false
+            pages.isNotEmpty() -> pages.removeAt(pages.lastIndex)
+            else -> tab = Tab.HOME
+        }
+    }
+
+    // --- Signing in and out ---
 
     var signingIn by mutableStateOf(false)
         private set
@@ -48,7 +139,8 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 graph.signedIn(graph.connector.signIn(address, name, password, deviceId()))
-                refresh()
+                graph.sync.sync()
+                graph.downloads.applySettings()
             } catch (e: ServerError) {
                 signInProblem = explain(e)
             } finally {
@@ -59,62 +151,96 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
 
     fun signOut() {
         player.stop()
-        playerOpen = false
+        closePlayer()
         pages.clear()
-        filter = ""
+        tab = Tab.HOME
+        typed = ""
         onlyOnPhone = false
         graph.signOut()
     }
 
-    fun refresh() {
-        if (refreshing || graph.session.value == null) return
-        refreshing = true
-        viewModelScope.launch {
-            try {
-                graph.library.open()
-                graph.library.refresh()
-                libraryProblem = null
-                noServer = false
-            } catch (e: ServerError) {
-                noServer = e is ServerError.Unreachable
-                libraryProblem = explain(e)
-            } finally {
-                refreshing = false
-            }
+    // --- Playing ---
+
+    fun playAlbum(album: Album, songs: List<Song>, at: Int = 0, shuffle: Boolean = false) {
+        graph.settings.played(Recent(Recent.Kind.ALBUM, album.id))
+        if (shuffle) player.shuffled(songs, album.name) else player.play(songs, at, album.name)
+    }
+
+    fun playPlaylist(list: Playlist, songs: List<Song>, at: Int = 0, shuffle: Boolean = false) {
+        graph.settings.played(Recent(Recent.Kind.PLAYLIST, list.id))
+        if (shuffle) player.shuffled(songs, list.name) else player.play(songs, at, list.name)
+    }
+
+    fun play(song: Song) = player.play(listOf(song), 0, song.album)
+
+    // --- Changing things. Every change shows at once and is sent when the server can be reached. ---
+
+    fun favourite(song: Song) {
+        val now = catalog.value?.song(song.id)?.favourite ?: song.favourite
+        graph.store.value?.setFavourite(song.id, !now)
+        graph.sync.soon()
+    }
+
+    fun createPlaylist(name: String, songs: List<Song>) {
+        if (name.isBlank()) return
+        graph.store.value?.createPlaylist(name, songs.map { it.id })
+        graph.sync.soon()
+        say(if (songs.isEmpty()) "Made $name" else "Added to $name")
+    }
+
+    fun rename(list: Playlist, name: String) {
+        if (name.isBlank() || name.trim() == list.name) return
+        graph.store.value?.renamePlaylist(list.id, name)
+        graph.sync.soon()
+    }
+
+    fun addTo(list: Playlist, songs: List<Song>) = edit(list, "Added to ${list.name}") { ids -> ids + songs.map { it.id } }
+
+    fun removeFrom(listId: String, index: Int, songId: String) {
+        val list = catalog.value?.playlists?.firstOrNull { it.id == graph.store.value?.settled(listId) } ?: return
+        edit(list, "Removed from ${list.name}") { ids ->
+            // The list can have changed since the menu was opened.
+            val at = if (ids.getOrNull(index) == songId) index else ids.indexOf(songId)
+            if (at < 0) ids else ids.filterIndexed { i, _ -> i != at }
         }
     }
 
-    fun open(album: Album) {
-        playerOpen = false
-        if (pages.lastOrNull()?.album?.id != album.id) pages += AlbumPage(album)
-        load(album)
-    }
+    fun reorder(list: Playlist, ids: List<String>) = edit(list, "New order saved") { ids }
 
-    fun load(album: Album) {
-        change(album) { it.copy(loading = it.songs.isEmpty(), problem = null) }
-        viewModelScope.launch {
-            val result = try {
-                Result.success(graph.library.songs(album))
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: ServerError) {
-                Result.failure(e)
-            }
-            change(album) { page ->
-                result.fold(
-                    { page.copy(songs = it, loading = false) },
-                    { page.copy(loading = false, problem = explain(it)) },
-                )
-            }
+    fun restore(list: Playlist, ids: List<String>) = edit(list, "Earlier version restored") { ids }
+
+    private fun edit(list: Playlist, said: String, how: (List<String>) -> List<String>) {
+        val store = graph.store.value ?: return
+        val before = catalog.value?.playlists?.firstOrNull { it.id == store.settled(list.id) }?.songIds ?: list.songIds
+        store.editPlaylist(list.id, how)
+        graph.sync.soon()
+        say(said) {
+            store.editPlaylist(list.id) { before }
+            graph.sync.soon()
         }
     }
 
-    private fun change(album: Album, how: (AlbumPage) -> AlbumPage) {
-        val at = pages.indexOfLast { it.album.id == album.id }
-        if (at >= 0) pages[at] = how(pages[at])
+    fun keep(list: Playlist, keep: Boolean) {
+        graph.settings.change { it.copy(kept = if (keep) it.kept + list.id else it.kept - list.id) }
+        if (keep) graph.downloads.keepUp()
     }
 
-    private fun explain(problem: Throwable): String = when (problem) {
+    /** Removes copies from this phone, except songs another kept playlist still needs. */
+    fun removeCopies(songs: List<Song>, of: Playlist? = null) {
+        if (of != null) keep(of, false)
+        val catalog = catalog.value ?: return
+        val kept = graph.settings.choices.value.kept
+        val needed = catalog.playlists.filter { it.id in kept }.flatMapTo(mutableSetOf()) { it.songIds }
+        val removable = songs.filter { it.id !in needed }
+        graph.downloads.remove(removable)
+        if (removable.size < songs.size) say("Kept ${songs.size - removable.size} that a downloaded playlist needs")
+    }
+
+    fun sync(everything: Boolean = false) {
+        if (graph.session.value != null) graph.sync.sync(everything)
+    }
+
+    fun explain(problem: Throwable): String = when (problem) {
         is ServerError.BadAddress -> "That address doesn’t look right. Try something like music.example.com."
         is ServerError.Unreachable -> "Can’t reach your server. Check the address and your connection."
         is ServerError.NotSecure ->
@@ -134,3 +260,6 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
 
     override fun onCleared() = player.release()
 }
+
+/** The songs of this list that are on the phone. */
+fun Map<String, PhoneCopy>.has(song: Song) = this[song.id]?.state == PhoneCopy.State.DONE

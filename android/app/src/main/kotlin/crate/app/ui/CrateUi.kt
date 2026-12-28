@@ -2,10 +2,13 @@ package crate.app.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -21,20 +24,28 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import crate.app.AppModel
+import crate.app.Page
 import crate.app.R
+import crate.app.Tab
 import crate.app.play.NowPlaying
-import crate.app.play.coverId
 import kotlinx.coroutines.delay
 
 @Composable
@@ -47,23 +58,58 @@ fun CrateUi(model: AppModel) {
             return@Box
         }
         val playerOpen = model.playerOpen && now != null
-        // The mini player makes room for the system bar when it is there.
-        val room = if (now == null) Modifier.navigationBarsPadding() else Modifier
-        Column(Modifier.fillMaxSize().then(room).hiddenIf(playerOpen)) {
-            Box(Modifier.weight(1f)) {
-                // The library stays underneath, so its scroll position survives a visit to an album.
-                Box(Modifier.hiddenIf(model.pages.isNotEmpty())) { LibraryScreen(model) }
-                model.pages.lastOrNull()?.let { page ->
-                    Box(Modifier.fillMaxSize().background(Ground)) { AlbumScreen(model, page) }
-                }
-            }
-            now?.let { MiniPlayer(model, it) }
+        Column(Modifier.fillMaxSize().hiddenIf(playerOpen)) {
+            Box(Modifier.weight(1f)) { Pages(model) }
+            now?.let { if (it.isPlaying || model.tab != Tab.HOME || model.pages.isNotEmpty()) MiniPlayer(model, it) }
+            Tabs(model)
         }
-        BackHandler(model.pages.isNotEmpty() || model.playerOpen) {
-            if (model.playerOpen) model.playerOpen = false else model.pages.removeAt(model.pages.lastIndex)
-        }
+        BackHandler(model.canGoBack) { model.back() }
         AnimatedVisibility(playerOpen, enter = slideInVertically { it }, exit = slideOutVertically { it }) {
             now?.let { PlayerScreen(model, it) }
+        }
+        SongSheets(model)
+        NoteBar(model, Modifier.align(Alignment.BottomCenter))
+    }
+}
+
+@Composable
+private fun Pages(model: AppModel) {
+    // Keeps scroll positions of pages underneath.
+    val holder = rememberSaveableStateHolder()
+    val page = model.pages.lastOrNull()
+    holder.SaveableStateProvider(if (page == null) model.tab.name else "${model.pages.size} $page") {
+        when (page) {
+            null -> when (model.tab) {
+                Tab.HOME -> HomeScreen(model)
+                Tab.SEARCH -> SearchScreen(model)
+                Tab.LIBRARY -> LibraryScreen(model)
+            }
+            is Page.OfAlbum -> AlbumScreen(model, page.album)
+            is Page.OfPlaylist -> PlaylistScreen(model, page.id)
+            is Page.OfArtist -> ArtistScreen(model, page.name)
+            is Page.OfGenre -> GenreScreen(model, page.name)
+            Page.Favourites -> FavouritesScreen(model)
+            Page.Downloads -> DownloadsScreen(model)
+            Page.Options -> OptionsScreen(model)
+        }
+    }
+}
+
+@Composable
+private fun Tabs(model: AppModel) = Row(Modifier.fillMaxWidth().background(Ground).navigationBarsPadding()) {
+    listOf(
+        Triple(Tab.HOME, R.drawable.ic_home, "Home"),
+        Triple(Tab.SEARCH, R.drawable.ic_search, "Search"),
+        Triple(Tab.LIBRARY, R.drawable.ic_library, "Library"),
+    ).forEach { (tab, icon, name) ->
+        val on = model.tab == tab
+        Column(
+            Modifier.weight(1f).height(60.dp).clickable(role = Role.Tab) { model.go(tab) }
+                .semantics { selected = on }.testTag("tab-$name"),
+            Arrangement.Center, Alignment.CenterHorizontally,
+        ) {
+            Icon(icon, null, color = if (on) Paper else Muted)
+            Label(name, Modifier.padding(top = 3.dp), 12.5.sp, if (on) FontWeight.Bold else FontWeight.Medium, if (on) Paper else Muted)
         }
     }
 }
@@ -71,11 +117,33 @@ fun CrateUi(model: AppModel) {
 /** Keeps a covered page away from screen readers. */
 private fun Modifier.hiddenIf(covered: Boolean) = if (covered) clearAndSetSemantics {} else this
 
+@Composable
+private fun NoteBar(model: AppModel, modifier: Modifier) = AnimatedVisibility(
+    model.note != null, modifier.navigationBarsPadding().padding(start = 12.dp, end = 12.dp, bottom = 136.dp), enter = fadeIn(), exit = fadeOut(),
+) {
+    val note = remember { mutableNote() }.also { if (model.note != null) it.value = model.note }.value ?: return@AnimatedVisibility
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Paper).padding(start = 16.dp, end = 4.dp)
+            .semantics { liveRegion = LiveRegionMode.Polite },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Label(note.text, Modifier.weight(1f).padding(vertical = 14.dp), 15.sp, FontWeight.Medium, Ground, 2)
+        if (note.undo != null) {
+            Box(Modifier.height(48.dp).clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button) { model.undo() }.padding(horizontal = 14.dp), Alignment.Center) {
+                Label("Undo", size = 15.sp, weight = FontWeight.Bold, color = Ground)
+            }
+        }
+    }
+}
+
+// Holds the last message while it fades out.
+private fun mutableNote() = androidx.compose.runtime.mutableStateOf<crate.app.Note?>(null)
+
 /** The playing position, read again a few times a second while it moves. */
 @Composable
 fun position(model: AppModel, now: NowPlaying): Long {
-    var position by remember(now.songId) { mutableLongStateOf(model.player.positionMs) }
-    LaunchedEffect(now.songId, now.isPlaying) {
+    var position by remember(now.entry.entry) { mutableLongStateOf(model.player.positionMs) }
+    LaunchedEffect(now.entry.entry, now.isPlaying) {
         while (true) {
             position = model.player.positionMs
             delay(if (now.isPlaying) 250 else 1000)
@@ -85,32 +153,32 @@ fun position(model: AppModel, now: NowPlaying): Long {
 }
 
 @Composable
-private fun MiniPlayer(model: AppModel, now: NowPlaying) {
+fun MiniPlayer(model: AppModel, now: NowPlaying) {
     val position = position(model, now)
     Box(
-        Modifier.background(Ground).navigationBarsPadding().padding(start = 8.dp, end = 8.dp, bottom = 6.dp)
-            .fillMaxWidth().height(62.dp).clip(RoundedCornerShape(14.dp)).background(coverTone(now.metadata.coverId))
+        Modifier.background(Ground).padding(start = 8.dp, end = 8.dp, bottom = 6.dp)
+            .fillMaxWidth().height(62.dp).clip(RoundedCornerShape(14.dp)).background(coverTone(now.song.coverId))
             .clickable(onClickLabel = "Open player") { model.playerOpen = true }.testTag("mini-player"),
     ) {
         Row(Modifier.fillMaxSize().padding(start = 9.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            CoverArt(now.metadata.coverId, Modifier.size(44.dp))
+            CoverArt(now.song.coverId, Modifier.size(44.dp))
             Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                Label(now.metadata.title?.toString().orEmpty(), size = 15.sp, weight = FontWeight.SemiBold)
-                Label(now.metadata.artist?.toString().orEmpty(), size = 14.sp, color = Paper.copy(alpha = 0.82f))
+                Label(now.song.title, size = 15.sp, weight = FontWeight.SemiBold)
+                Label(now.song.artist, size = 14.sp, color = Paper.copy(alpha = 0.82f))
             }
-            PlayPause(now, model, 24)
+            val playing = now.isPlaying || now.isLoading
+            IconButton(if (playing) R.drawable.ic_pause else R.drawable.ic_play, if (playing) "Pause" else "Play", model.player::toggle)
             IconButton(R.drawable.ic_next, "Next", model.player::next, icon = 26.dp)
         }
-        val fraction = if (now.durationMs > 0) (position.toFloat() / now.durationMs).coerceIn(0f, 1f) else 0f
-        Box(Modifier.align(Alignment.BottomStart).padding(horizontal = 10.dp).fillMaxWidth().height(2.dp).background(Paper.copy(alpha = 0.25f))) {
-            Box(Modifier.fillMaxWidth(fraction).height(2.dp).background(Paper))
-        }
+        Bar(
+            if (now.durationMs > 0) position.toFloat() / now.durationMs else 0f,
+            Modifier.align(Alignment.BottomStart).padding(horizontal = 10.dp), 2,
+        )
     }
 }
 
 @Composable
-fun PlayPause(now: NowPlaying, model: AppModel, icon: Int, modifier: Modifier = Modifier) = IconButton(
-    if (now.isPlaying || now.isLoading) R.drawable.ic_pause else R.drawable.ic_play,
-    if (now.isPlaying || now.isLoading) "Pause" else "Play",
-    model.player::toggle, modifier, icon = icon.dp,
-)
+fun Bar(fraction: Float, modifier: Modifier = Modifier, height: Int = 4, color: androidx.compose.ui.graphics.Color = Paper) =
+    Box(modifier.fillMaxWidth().height(height.dp).clip(RoundedCornerShape(50)).background(Paper.copy(alpha = 0.22f))) {
+        Box(Modifier.fillMaxWidth(fraction.coerceIn(0f, 1f)).height(height.dp).clip(RoundedCornerShape(50)).background(color))
+    }

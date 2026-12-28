@@ -127,7 +127,10 @@ def start_jellyfin():
             asked["at"] = time.time()
             call(f"{base}/Library/Refresh", headers=headers, method="POST")
         items = call(f"{base}/Items?userId={user['User']['Id']}&recursive=true&includeItemTypes=Audio", headers=headers)
-        return items["TotalRecordCount"] == 15
+        albums = call(f"{base}/Items?userId={user['User']['Id']}&recursive=true&includeItemTypes=MusicAlbum", headers=headers)
+        # Albums show up before their artists and covers have been read.
+        ready = [a for a in albums["Items"] if a.get("AlbumArtist") and a.get("ImageTags", {}).get("Primary")]
+        return items["TotalRecordCount"] == 15 and len(ready) == 5
 
     until("the Jellyfin scan", scanned)
 

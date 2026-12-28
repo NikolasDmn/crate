@@ -16,7 +16,6 @@ import crate.app.Graph
 import crate.app.R
 import crate.app.graph
 import crate.app.play.songUri
-import crate.core.Album
 import crate.core.Song
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -48,14 +47,16 @@ class Downloads(
     /** By song id, for the signed-in account. */
     val copies: StateFlow<Map<String, PhoneCopy>> = _copies.asStateFlow()
 
-    private val _waitingForWifi = MutableStateFlow(false)
-    val waitingForWifi: StateFlow<Boolean> = _waitingForWifi.asStateFlow()
+    private val _waiting = MutableStateFlow<String?>(null)
+
+    /** What downloads are waiting for, in words, or null when they can run. */
+    val waiting: StateFlow<String?> = _waiting.asStateFlow()
 
     private var watching: Job? = null
 
     val manager = DownloadManager(app, database, cache, source, Executors.newFixedThreadPool(4)).apply {
         maxParallelDownloads = 3
-        requirements = Requirements(Requirements.NETWORK_UNMETERED)
+        requirements = wanted()
         addListener(object : DownloadManager.Listener {
             override fun onInitialized(manager: DownloadManager) = watch()
             override fun onDownloadChanged(manager: DownloadManager, download: Download, error: Exception?) = watch()
@@ -64,6 +65,37 @@ class Downloads(
         })
     }
 
+    val isBusy: Boolean get() = !manager.isIdle && manager.notMetRequirements == 0
+
+    private val _full = MutableStateFlow(false)
+
+    /** True when songs were left out because the limit was reached. */
+    val full: StateFlow<Boolean> = _full.asStateFlow()
+
+    private fun wanted(): Requirements {
+        val choices = graph.settings.choices.value
+        val network = if (choices.wifiOnly) Requirements.NETWORK_UNMETERED else Requirements.NETWORK
+        return Requirements(if (choices.chargingOnly) network or Requirements.DEVICE_CHARGING else network)
+    }
+
+    fun applySettings() {
+        manager.requirements = wanted()
+        KeepUpJob.schedule(app, graph.settings.choices.value.wifiOnly)
+        keepUp()
+    }
+
+    /** Fetches what is missing from the playlists that are kept on this phone. */
+    fun keepUp() {
+        val catalog = graph.store.value?.catalog?.value ?: return
+        val kept = graph.settings.choices.value.kept
+        val songs = catalog.playlists.filter { it.id in kept }.flatMap { catalog.songsOf(it) }.distinctBy { it.id }
+        val missing = songs.filter { it.id !in _copies.value }
+        if (missing.isNotEmpty() && ready) download(missing)
+    }
+
+    // False until the index has been read once, so nothing already here is asked for again.
+    private var ready = false
+
     /** Picks up downloads that were cut off. Call while the app is on screen. */
     fun resume() {
         DownloadService.start(app, MusicDownloadService::class.java)
@@ -71,29 +103,39 @@ class Downloads(
     }
 
     fun download(songs: List<Song>) {
-        songs.filter { _copies.value[it.id]?.state != PhoneCopy.State.DONE }.forEach { song ->
+        val limit = graph.settings.choices.value.limitGb?.let { it * GB } ?: Long.MAX_VALUE
+        var used = _copies.value.values.sumOf { it.song.sizeBytes }
+        val missing = songs.filter { _copies.value[it.id]?.state != PhoneCopy.State.DONE }.distinctBy { it.id }
+        val fitting = missing.filter { song ->
+            val more = if (song.id in _copies.value) 0 else song.sizeBytes
+            (used + more <= limit).also { fits -> if (fits) used += more }
+        }
+        _full.value = fitting.size < missing.size
+        fitting.forEach { song ->
             val request = DownloadRequest.Builder(key(song.id), songUri(song.id))
                 .setCustomCacheKey(key(song.id))
                 .setData(Json.encodeToString(song).toByteArray())
                 .build()
-            DownloadService.sendAddDownload(app, MusicDownloadService::class.java, request, true)
+            if (graph.onScreen) {
+                DownloadService.sendAddDownload(app, MusicDownloadService::class.java, request, true)
+            } else {
+                manager.addDownload(request)
+            }
         }
-        songs.mapNotNull { it.coverId }.distinct().forEach { keepCover(it) }
+        if (!graph.onScreen) manager.resumeDownloads()
+        fitting.mapNotNull { it.coverId }.distinct().forEach { keepCover(it) }
     }
 
     /** Frees the space on this phone. The music on the server is not touched. */
-    fun remove(songs: List<Song>) = songs.forEach {
-        DownloadService.sendRemoveDownload(app, MusicDownloadService::class.java, key(it.id), true)
+    fun remove(songs: List<Song>) {
+        _full.value = false
+        songs.forEach { DownloadService.sendRemoveDownload(app, MusicDownloadService::class.java, key(it.id), true) }
     }
 
     fun removeAll() = DownloadService.sendRemoveAllDownloads(app, MusicDownloadService::class.java, true)
 
     /** The cache key of a song, also used by the player to find the copy. */
     fun key(songId: String) = "${graph.accountKey}/$songId"
-
-    fun songsOnPhone(albumId: String): List<Song> = _copies.value.values
-        .filter { it.state == PhoneCopy.State.DONE && it.song.albumId == albumId }
-        .map { it.song }.sortedWith(compareBy({ it.disc }, { it.track }))
 
     private fun keepCover(coverId: String) {
         val file = graph.coverFile(coverId)
@@ -119,12 +161,26 @@ class Downloads(
             delay(50)
             while (true) {
                 _copies.value = read()
+                if (!ready) {
+                    ready = manager.isInitialized
+                    if (ready) keepUp()
+                }
                 val busy = manager.currentDownloads.isNotEmpty()
-                _waitingForWifi.value = busy && manager.notMetRequirements != 0
-                if (!busy || _waitingForWifi.value) break
+                val unmet = manager.notMetRequirements
+                _waiting.value = when {
+                    !busy || unmet == 0 -> null
+                    unmet and Requirements.DEVICE_CHARGING != 0 -> "Waiting for a charger"
+                    graph.settings.choices.value.wifiOnly -> "Waiting for Wi-Fi"
+                    else -> "Waiting for a connection"
+                }
+                if (!busy || unmet != 0) break
                 delay(500)
             }
         }
+    }
+
+    private companion object {
+        const val GB = 1_000_000_000L
     }
 
     private suspend fun read(): Map<String, PhoneCopy> {
@@ -153,20 +209,13 @@ class Downloads(
     }
 }
 
-/** The albums that have at least one finished song on this phone. */
-fun Map<String, PhoneCopy>.albums(): List<Album> = values
-    .filter { it.state == PhoneCopy.State.DONE }
-    .groupBy { it.song.albumId }
-    .map { (id, copies) ->
-        val song = copies.first().song
-        Album(id, song.album, song.albumArtist, coverId = song.coverId, songCount = copies.size)
-    }
-    .sortedBy { it.name.lowercase() }
-
 class MusicDownloadService : DownloadService(NOTIFICATION, 1000L, CHANNEL, R.string.downloads_channel, 0) {
     override fun getDownloadManager() = graph.downloads.manager
 
     override fun getScheduler() = PlatformScheduler(this, 1)
+
+    // Newer phones give this kind of service six hours a day. What is left continues next time.
+    override fun onTimeout(startId: Int, fgsType: Int) = stopSelf()
 
     override fun getForegroundNotification(downloads: MutableList<Download>, notMet: Int): Notification {
         val open = packageManager.getLaunchIntentForPackage(packageName)?.let {

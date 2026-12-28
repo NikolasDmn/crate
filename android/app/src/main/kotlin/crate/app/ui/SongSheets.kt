@@ -1,0 +1,148 @@
+package crate.app.ui
+
+import androidx.annotation.DrawableRes
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import crate.app.AppModel
+import crate.app.Page
+import crate.app.R
+import crate.app.has
+import crate.core.Album
+
+/** A panel from the bottom. A tap beside it or Back closes it. */
+@Composable
+fun Sheet(close: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    androidx.activity.compose.BackHandler { close() }
+    Box(Modifier.fillMaxSize().background(Color(0xA0080C0E)).clickable(onClickLabel = "Close", onClick = close)) {
+        Column(
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))
+                .background(Raised).pointerInput(Unit) { detectTapGestures {} }
+                .semantics { paneTitle = "Options" }.navigationBarsPadding().padding(top = 10.dp, bottom = 12.dp),
+        ) {
+            Box(Modifier.align(Alignment.CenterHorizontally).size(38.dp, 4.dp).clip(RoundedCornerShape(2.dp)).background(Color(0xFF6A645E)))
+            Spacer(Modifier.height(10.dp))
+            content()
+        }
+    }
+}
+
+@Composable
+fun SheetRow(@DrawableRes icon: Int, text: String, end: String = "", color: Color = Paper, onClick: () -> Unit) = Row(
+    Modifier.fillMaxWidth().height(54.dp).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 20.dp),
+    verticalAlignment = Alignment.CenterVertically,
+) {
+    Icon(icon, null, color = color)
+    Label(text, Modifier.weight(1f).padding(horizontal = 16.dp), 16.5.sp, FontWeight.Medium)
+    Label(end, size = 14.sp, color = Muted)
+}
+
+@Composable
+fun SongSheets(model: AppModel) {
+    model.menu?.let { SongMenuSheet(model) }
+    model.adding?.let { AddSheet(model) }
+}
+
+@Composable
+private fun SongMenuSheet(model: AppModel) {
+    val menu = model.menu ?: return
+    val catalog by model.catalog.collectAsStateWithLifecycle()
+    val copies by model.graph.downloads.copies.collectAsStateWithLifecycle()
+    val song = catalog?.song(menu.song.id) ?: menu.song
+    val close = { model.menu = null }
+    Sheet(close) {
+        Row(Modifier.padding(start = 20.dp, end = 6.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            CoverArt(song.coverId, Modifier.size(54.dp))
+            Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
+                Label(song.title, size = 17.sp, weight = FontWeight.SemiBold)
+                Label(song.artist, size = 14.sp, color = Muted)
+            }
+            IconButton(
+                if (song.favourite) R.drawable.ic_heart_full else R.drawable.ic_heart,
+                if (song.favourite) "Remove from favourites" else "Add to favourites", { model.favourite(song) },
+                color = if (song.favourite) Accent else Paper,
+            )
+        }
+        Column(Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState())) {
+            SheetRow(R.drawable.ic_play_next, "Play next") { close(); model.player.playNext(listOf(song)); model.say("Plays next") }
+            SheetRow(R.drawable.ic_queue, "Add to queue") { close(); model.player.addToQueue(listOf(song)); model.say("Added to the queue") }
+            SheetRow(R.drawable.ic_add_to_playlist, "Add to playlist") { close(); model.adding = listOf(song) }
+            if (menu.playlistId != null) {
+                SheetRow(R.drawable.ic_close, "Remove from this playlist") { close(); model.removeFrom(menu.playlistId, menu.index, song.id) }
+            }
+            if (copies.has(song)) {
+                SheetRow(R.drawable.ic_phone, "Remove from this phone", size(song.sizeBytes)) { close(); model.removeCopies(listOf(song)) }
+            } else {
+                SheetRow(R.drawable.ic_download, "Download", size(song.sizeBytes)) {
+                    close()
+                    model.graph.downloads.download(listOf(song))
+                    if (model.graph.downloads.full.value) model.say("That doesn’t fit in your download limit")
+                }
+            }
+            val album = catalog?.album(song.albumId) ?: Album(song.albumId, song.album, song.albumArtist, coverId = song.coverId)
+            SheetRow(R.drawable.ic_album, "Go to album", song.album.take(24)) { model.open(Page.OfAlbum(album)) }
+            SheetRow(R.drawable.ic_artist, "Go to artist", song.albumArtist.take(24)) { model.open(Page.OfArtist(song.albumArtist)) }
+        }
+    }
+}
+
+@Composable
+private fun AddSheet(model: AppModel) {
+    val songs = model.adding ?: return
+    val catalog by model.catalog.collectAsStateWithLifecycle()
+    var naming by remember { mutableStateOf(false) }
+    val close = { model.adding = null }
+    if (naming) {
+        AskName("New playlist", "", "Make it") { name ->
+            close()
+            if (name != null) model.createPlaylist(name, songs)
+        }
+        return
+    }
+    Sheet(close) {
+        Label("Add to playlist", Modifier.padding(horizontal = 20.dp, vertical = 6.dp), 20.sp, FontWeight.Bold)
+        SheetRow(R.drawable.ic_plus, "New playlist") { naming = true }
+        LazyColumn(Modifier.heightIn(max = 420.dp)) {
+            items(catalog?.playlists.orEmpty().filter { it.editable }, key = { it.id }) { list ->
+                val there = songs.size == 1 && songs[0].id in list.songIds
+                Line(list.name, if (there) "Already has this song" else songs(list.songIds.size), { close(); model.addTo(list, songs) }) {
+                    Mosaic(catalog?.songsOf(list).orEmpty())
+                }
+            }
+        }
+    }
+}
