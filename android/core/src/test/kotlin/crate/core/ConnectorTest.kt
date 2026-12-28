@@ -1,0 +1,74 @@
+package crate.core
+
+import kotlinx.coroutines.runBlocking
+import mockwebserver3.Dispatcher
+import mockwebserver3.MockResponse
+import mockwebserver3.MockWebServer
+import mockwebserver3.RecordedRequest
+import okhttp3.OkHttpClient
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
+import org.junit.Test
+
+class ConnectorTest {
+    private val web = MockWebServer()
+    private val connector = Connector(OkHttpClient(), "test")
+
+    @After fun stop() = web.close()
+
+    private fun serve(answer: (String) -> MockResponse) {
+        web.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest) = answer(request.url.encodedPath)
+        }
+        web.start()
+    }
+
+    private fun reply(body: String, type: String = "application/json", code: Int = 200) =
+        MockResponse.Builder().code(code).setHeader("Content-Type", type).body(body).build()
+
+    private fun signIn() = runBlocking { connector.signIn(web.url("/").toString(), "sam", "hunter2", "device") }
+
+    @Test fun `subsonic sign in never sends or keeps the password`() {
+        serve { path ->
+            if (path == "/rest/ping.view") reply("""{"subsonic-response":{"status":"ok","type":"navidrome"}}""")
+            else reply("nope", "text/plain", 404)
+        }
+        val session = signIn()
+        assertEquals("Navidrome", session.serverName)
+        assertFalse(session.token.contains("hunter2"))
+        repeat(web.requestCount) { assertFalse(web.takeRequest().url.toString().contains("hunter2")) }
+    }
+
+    @Test fun `a wrong subsonic password is reported as such`() {
+        serve { path ->
+            if (path == "/rest/ping.view") reply("""{"subsonic-response":{"status":"failed","error":{"code":40}}}""")
+            else reply("nope", "text/plain", 404)
+        }
+        assertThrows(ServerError.WrongLogin::class.java) { signIn() }
+    }
+
+    @Test fun `a login page in front of the server is recognised`() {
+        serve { reply("<html>Sign in</html>", "text/html; charset=utf-8") }
+        assertThrows(ServerError.LoginPageInFront::class.java) { signIn() }
+    }
+
+    @Test fun `another web server is not a music server`() {
+        serve { reply("nope", "text/plain", 404) }
+        assertThrows(ServerError.NotAMusicServer::class.java) { signIn() }
+    }
+
+    @Test fun `long album lists are read page by page`() {
+        serve { reply("") }
+        web.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val offset = request.url.queryParameter("offset")!!.toInt()
+                val albums = (offset until minOf(offset + PAGE, PAGE + 3)).joinToString(",") { """{"id":"$it","name":"A$it"}""" }
+                return reply("""{"subsonic-response":{"status":"ok","albumList2":{"album":[$albums]}}}""")
+            }
+        }
+        val session = Session(ServerKind.SUBSONIC, web.url("/").toString(), "x", "sam", token = "t", salt = "s", deviceId = "d")
+        assertEquals(PAGE + 3, runBlocking { musicServer(session, OkHttpClient(), "test").albums() }.size)
+    }
+}
