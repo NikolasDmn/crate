@@ -158,7 +158,11 @@ class PlaybackService : MediaSessionService() {
             if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) SleepTimer.off()
         }
 
-        override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) = reorder(shuffleModeEnabled)
+        // Not from inside this callback: other listeners would then hear of each step only
+        // after the last one, and the session stops the app over a queue that doesn't match.
+        override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
+            scope.launch(Dispatchers.Main) { if (player.shuffleModeEnabled == shuffleModeEnabled) reorder(shuffleModeEnabled) }
+        }
     }
 
     /** Shuffles everything around the playing song, or puts it back in order, without touching what is playing. */
@@ -171,7 +175,9 @@ class PlaybackService : MediaSessionService() {
         val (before, after) = if (shuffle) {
             emptyList<MediaItem>() to others.shuffled()
         } else {
-            val place = items[at].queueEntry()?.place ?: 0.0
+            val places = items.map { it.queueEntry()?.place ?: 0.0 }
+            if (places.zipWithNext().all { (a, b) -> a <= b }) return
+            val place = places[at]
             others.sortedBy { it.queueEntry()?.place ?: 0.0 }.partition { (it.queueEntry()?.place ?: 0.0) < place }
         }
         player.removeMediaItems(at + 1, count)
