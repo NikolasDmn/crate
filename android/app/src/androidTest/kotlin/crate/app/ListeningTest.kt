@@ -67,10 +67,12 @@ class ListeningTest {
         ui.onNodeWithTag("sign-in").performClick()
         ui.waitFor(hasText("Recently added"), 60_000)
 
-        gapless(original)
-        playlists()
-        queue()
-        offline(original)
+        ui.explaining {
+            gapless(original)
+            playlists()
+            queue()
+            offline(original)
+        }
     }
 
     private fun gapless(original: ByteArray) {

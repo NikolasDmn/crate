@@ -49,10 +49,13 @@ class Syncer(context: Context, private val graph: Graph) {
         sending?.cancel()
         sending = graph.scope.launch {
             delay(1_500)
-            val server = graph.server ?: return@launch
-            val store = graph.store.value ?: return@launch
-            attempt { withContext(Dispatchers.Default) { store.sendWaiting(server) } }
-            checkWrites()
+            // On its own from here: a later change must not stop a request halfway.
+            graph.scope.launch {
+                val server = graph.server ?: return@launch
+                val store = graph.store.value ?: return@launch
+                attempt { withContext(Dispatchers.Default) { store.sendWaiting(server) } }
+                checkWrites()
+            }
         }
     }
 

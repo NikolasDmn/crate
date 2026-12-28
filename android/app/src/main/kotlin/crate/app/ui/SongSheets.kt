@@ -48,7 +48,8 @@ import crate.core.Album
 @Composable
 fun Sheet(close: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     androidx.activity.compose.BackHandler { close() }
-    Box(Modifier.fillMaxSize().background(Color(0xA0080C0E)).clickable(onClickLabel = "Close", onClick = close)) {
+    Box(Modifier.fillMaxSize()) {
+        Box(Modifier.matchParentSize().background(Color(0xA0080C0E)).clickable(onClickLabel = "Close", onClick = close))
         Column(
             Modifier.align(Alignment.BottomCenter).fillMaxWidth().clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))
                 .background(Raised).pointerInput(Unit) { detectTapGestures {} }

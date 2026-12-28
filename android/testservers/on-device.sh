@@ -17,6 +17,7 @@ adb shell am force-stop "$app"
 run ResumeTest
 adb pull "/sdcard/Android/data/$app/files/shots" "$out/" || true
 adb logcat -d >"$out/log.txt"
-grep GAPLESS "$out/log.txt" || true
+grep "crate-test:" "$out/log.txt" || true
+grep -A 12 "FATAL EXCEPTION" "$out/log.txt" || true
 grep -q "^OK (" "$out/ListeningTest.txt"
 grep -q "^OK (" "$out/ResumeTest.txt"

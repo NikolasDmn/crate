@@ -2,6 +2,8 @@ package crate.app
 
 import android.graphics.Bitmap
 import android.os.ParcelFileDescriptor
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrElse
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
@@ -58,4 +60,18 @@ fun onServer(playlist: String): List<String>? {
     val id = (0 until lists.length()).map { lists.getJSONObject(it) }.firstOrNull { it.getString("name") == playlist }?.getString("id") ?: return null
     val songs = ask("getPlaylist", "&id=$id").getJSONObject("playlist").optJSONArray("entry") ?: return emptyList()
     return (0 until songs.length()).map { songs.getJSONObject(it).getString("title") }
+}
+
+/** Leaves what was on the screen in the log when [steps] fail. */
+fun Ui.explaining(steps: () -> Unit) = try {
+    steps()
+} catch (e: Throwable) {
+    val texts = runCatching {
+        onAllNodes(SemanticsMatcher("any") { true }).fetchSemanticsNodes().flatMap { node ->
+            node.config.getOrElse(SemanticsProperties.Text) { emptyList() }.map { it.text } +
+                node.config.getOrElse(SemanticsProperties.ContentDescription) { emptyList() }.map { "[$it]" }
+        }
+    }.getOrElse { listOf("$it") }
+    android.util.Log.i("crate-test", "SCREEN ${texts.joinToString(" | ").take(3_000)}")
+    throw e
 }
