@@ -26,6 +26,8 @@ class Syncer(context: Context, private val graph: Graph) {
     private var running: Job? = null
     private var sending: Job? = null
     private var checking: Job? = null
+    private var retrying: Job? = null
+    private var failures = 0
 
     init {
         context.getSystemService(ConnectivityManager::class.java)
@@ -77,10 +79,23 @@ class Syncer(context: Context, private val graph: Graph) {
     private suspend fun attempt(block: suspend () -> Unit): Boolean = try {
         block()
         _state.value = _state.value.copy(problem = null)
+        failures = 0
         true
     } catch (e: ServerError) {
         _state.value = _state.value.copy(problem = e)
+        failures++
+        retry()
         false
+    }
+
+    // One lost request must not leave a change on the phone until the app is opened again.
+    private fun retry() {
+        if (_state.value.problem is ServerError.WrongLogin || graph.store.value?.waiting?.value?.isEmpty != false) return
+        retrying?.cancel()
+        retrying = graph.scope.launch {
+            delay(minOf(5_000L shl minOf(failures, 8), 15 * 60_000L))
+            graph.scope.launch { sync() }
+        }
     }
 
     // Looks once more shortly after a playlist was written, in case the server lost it.
@@ -95,7 +110,7 @@ class Syncer(context: Context, private val graph: Graph) {
     }
 
     fun forget() {
-        listOf(running, sending, checking).forEach { it?.cancel() }
+        listOf(running, sending, checking, retrying).forEach { it?.cancel() }
         _state.value = SyncState()
     }
 }

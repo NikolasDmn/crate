@@ -108,6 +108,7 @@ class ListeningTest {
         // All three songs were heard to the end, so the server counts three plays.
         ui.waitUntil("plays on the server", 40_000) {
             val album = ask("search3", "&query=Continuous&songCount=0&artistCount=0").getJSONObject("searchResult3").getJSONArray("album").getJSONObject(0)
+            android.util.Log.i("crate-test", "PLAYS ${album.optInt("playCount")}, waiting ${ui.model.graph.store.value?.waiting?.value?.plays}, problem ${ui.model.graph.sync.state.value.problem}")
             album.optInt("playCount") == 3
         }
     }

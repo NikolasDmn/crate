@@ -8,8 +8,10 @@ All notable changes to this project are documented here. Format follows
 
 ### Added
 
-- `android/`: a first test build of the native Android player. Sign in to
-  Jellyfin or a Subsonic server, gapless albums with the screen off, downloads.
+- `android/`: a native Android player for Jellyfin and Subsonic servers, as a
+  test build. Gapless playback with the screen off, search, an editable queue,
+  playlists that sync both ways and can be changed offline, favourites, lyrics,
+  a sleep timer, even volume, and downloads that follow a playlist.
 - `AUTH_MODE=proxy` can check authentik's signed `X-authentik-jwt`
   (`AUTH_JWT_SECRET`, `AUTH_JWT_ISSUER`, `AUTH_JWT_AUDIENCE`) instead of
   trusting the proxy's address.

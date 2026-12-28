@@ -3,8 +3,18 @@
 The native player. It needs only a Jellyfin, Navidrome or other Subsonic server,
 and talks to it directly. The crate server in this repository is optional.
 
-This is an early test build: sign in, browse albums, gapless playback with the
-screen off, and downloads. Playlists, search across songs and syncing come next.
+These are still test builds.
+
+- **Plays** albums without gaps, with the screen off, and picks up where it
+  stopped after a restart. Even volume only ever turns songs down.
+- **Finds** songs, albums, artists, genres and playlists as you type. The library
+  is copied to the phone, so browsing and searching work without a connection.
+- **Syncs** playlists, favourites and play counts both ways. Changes made offline
+  are sent later. If a playlist was reordered in both places, the phone's order
+  wins; the replaced version stays under "Earlier versions" for 30 days.
+- **Downloads** songs, albums or whole playlists. A kept playlist fetches new
+  songs by itself, on Wi-Fi and up to 32 GB unless you change that. Songs that
+  leave the playlist stay on the phone until you remove them.
 
 ## Layout
 
@@ -28,8 +38,10 @@ CRATE_TEST_NAVIDROME=http://localhost:4533 CRATE_TEST_JELLYFIN=http://localhost:
 CRATE_TEST_MUSIC=/tmp/servers/music ./gradlew :core:test
 ```
 
-CI also runs one listening session on an emulator and compares the samples sent
-to the audio output with the original recording.
+CI also runs a listening session on an emulator (`testservers/on-device.sh`). It
+compares the samples sent to the audio output with the original recording, edits
+playlists and reads them back from the server, turns the network off and on, and
+stops the app to check that it resumes.
 
 ## Notes
 

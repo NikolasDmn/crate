@@ -3,6 +3,7 @@ package crate.app.play
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.os.SystemClock
 import androidx.annotation.VisibleForTesting
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -118,10 +119,14 @@ class PlaybackService : MediaSessionService() {
 
     private suspend fun everySecond() {
         var ticks = 0
+        var before = SystemClock.elapsedRealtime()
         while (true) {
             delay(1_000)
+            val now = SystemClock.elapsedRealtime()
+            val passed = now - before
+            before = now
             if (!player.isPlaying) continue
-            heardMs += 1_000
+            heardMs += passed
             if (++ticks % 15 == 0) save()
             val length = player.duration
             // Half the song, or four minutes of a long one.
