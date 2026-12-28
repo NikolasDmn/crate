@@ -47,7 +47,9 @@ fun CrateUi(model: AppModel) {
             return@Box
         }
         val playerOpen = model.playerOpen && now != null
-        Column(Modifier.fillMaxSize().hiddenIf(playerOpen)) {
+        // The mini player makes room for the system bar when it is there.
+        val room = if (now == null) Modifier.navigationBarsPadding() else Modifier
+        Column(Modifier.fillMaxSize().then(room).hiddenIf(playerOpen)) {
             Box(Modifier.weight(1f)) {
                 // The library stays underneath, so its scroll position survives a visit to an album.
                 Box(Modifier.hiddenIf(model.pages.isNotEmpty())) { LibraryScreen(model) }

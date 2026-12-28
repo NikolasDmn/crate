@@ -107,7 +107,8 @@ class PlayerLink(private val context: Context) {
     }
 
     fun toggle() = act {
-        if (it.isPlaying) {
+        val stopped = it.playbackState == Player.STATE_IDLE || it.playbackState == Player.STATE_ENDED
+        if (it.playWhenReady && !stopped) {
             it.pause()
         } else {
             // After an error the player is idle and has to load again, from where it stopped.

@@ -14,7 +14,7 @@ android {
         applicationId = "io.github.nikolasdmn.crate"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
+        versionCode = providers.environmentVariable("CRATE_BUILD").orNull?.toInt() ?: 1
         versionName = "0.1.0-test1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

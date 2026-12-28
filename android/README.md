@@ -36,6 +36,7 @@ to the audio output with the original recording.
 - Passwords are not stored. The server's token (or Subsonic's salted hash) is
   encrypted with a key held by the phone.
 - Plain http is tried by itself only for home-network addresses.
-- Release builds from CI are unsigned. The signing key is kept outside the repository.
+- Every change to `master` publishes the `android-test` pre-release, signed with a
+  throwaway key. Uninstall the previous test build before installing a new one.
 - The typeface is Schibsted Grotesk, under the SIL Open Font License
   (`SCHIBSTED_GROTESK_OFL.txt`).
