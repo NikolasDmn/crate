@@ -3,28 +3,31 @@ package crate.app.play
 import android.content.ComponentName
 import android.content.Context
 import androidx.core.content.ContextCompat
-import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
-import crate.app.graph
 import crate.core.Song
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 data class NowPlaying(
-    val songId: String,
-    val metadata: MediaMetadata,
+    val entry: QueueEntry,
     val isPlaying: Boolean,
     val isLoading: Boolean,
     val durationMs: Long,
     val shuffle: Boolean,
-    val repeat: Boolean,
-    val next: MediaMetadata?,
-)
+    val repeat: Int,
+) {
+    val song get() = entry.song
+}
+
+/** The queue and which entry is playing. */
+data class Queue(val entries: List<QueueEntry> = emptyList(), val index: Int = 0) {
+    val upcoming get() = entries.drop(index + 1)
+}
 
 /** The interface's end of the connection to [PlaybackService]. */
 class PlayerLink(private val context: Context) {
@@ -34,6 +37,9 @@ class PlayerLink(private val context: Context) {
 
     private val _now = MutableStateFlow<NowPlaying?>(null)
     val now: StateFlow<NowPlaying?> = _now.asStateFlow()
+
+    private val _queue = MutableStateFlow(Queue())
+    val queue: StateFlow<Queue> = _queue.asStateFlow()
 
     private val _problem = MutableStateFlow<PlaybackException?>(null)
     val problem: StateFlow<PlaybackException?> = _problem.asStateFlow()
@@ -56,8 +62,12 @@ class PlayerLink(private val context: Context) {
             }
             controller = ready
             ready.addListener(object : Player.Listener {
-                override fun onEvents(player: Player, events: Player.Events) = show(player)
+                override fun onEvents(player: Player, events: Player.Events) {
+                    if (events.contains(Player.EVENT_TIMELINE_CHANGED)) showQueue(player)
+                    show(player)
+                }
             })
+            showQueue(ready)
             show(ready)
             waiting.forEach { it(ready) }
             waiting.clear()
@@ -70,20 +80,22 @@ class PlayerLink(private val context: Context) {
         controller = null
     }
 
+    private fun showQueue(player: Player) {
+        val entries = (0 until player.mediaItemCount).mapNotNull { player.getMediaItemAt(it).queueEntry() }
+        _queue.value = Queue(entries, player.currentMediaItemIndex)
+    }
+
     private fun show(player: Player) {
         _problem.value = player.playerError
-        val item = player.currentMediaItem
-        _now.value = item?.let {
-            val next = player.nextMediaItemIndex
+        if (_queue.value.index != player.currentMediaItemIndex) _queue.value = _queue.value.copy(index = player.currentMediaItemIndex)
+        _now.value = player.currentMediaItem?.queueEntry()?.let { entry ->
             NowPlaying(
-                songId = it.mediaId,
-                metadata = player.mediaMetadata,
+                entry = entry,
                 isPlaying = player.isPlaying,
                 isLoading = player.playWhenReady && player.playbackState == Player.STATE_BUFFERING,
-                durationMs = player.duration.takeIf { ms -> ms > 0 } ?: player.mediaMetadata.durationMs ?: 0,
+                durationMs = player.duration.takeIf { it > 0 } ?: entry.song.durationMs,
                 shuffle = player.shuffleModeEnabled,
-                repeat = player.repeatMode == Player.REPEAT_MODE_ALL,
-                next = if (next >= 0 && next < player.mediaItemCount) player.getMediaItemAt(next).mediaMetadata else null,
+                repeat = player.repeatMode,
             )
         }
     }
@@ -98,12 +110,41 @@ class PlayerLink(private val context: Context) {
         }
     }
 
-    fun play(songs: List<Song>, startAt: Int, shuffle: Boolean = false) = act {
-        val downloads = context.graph.downloads
-        it.shuffleModeEnabled = shuffle
-        it.setMediaItems(songs.map { song -> song.toMediaItem(downloads.key(song.id)) }, startAt, 0)
+    fun play(songs: List<Song>, startAt: Int, from: String) = act {
+        if (songs.isEmpty()) return@act
+        // Choosing a song in a list plays that list in its order.
+        it.shuffleModeEnabled = false
+        it.setMediaItems(songs.mapIndexed { i, song -> song.toMediaItem(i.toDouble(), from) }, startAt, 0)
         it.prepare()
         it.play()
+    }
+
+    fun shuffled(songs: List<Song>, from: String) = act {
+        if (songs.isEmpty()) return@act
+        it.shuffleModeEnabled = true
+        it.setMediaItems(songs.mapIndexed { i, song -> song.toMediaItem(i.toDouble(), from) }.shuffled(), 0, 0)
+        it.prepare()
+        it.play()
+    }
+
+    /** Straight after the playing song. */
+    fun playNext(songs: List<Song>) = insert(songs) { 1 }
+
+    /** After what was already added by hand, before the rest of the album or playlist. */
+    fun addToQueue(songs: List<Song>) = insert(songs) { queue -> 1 + queue.upcoming.takeWhile { it.added }.size }
+
+    private fun insert(songs: List<Song>, offset: (Queue) -> Int) = act {
+        val now = _queue.value.entries.getOrNull(it.currentMediaItemIndex)
+        if (now == null) {
+            play(songs, 0, songs.firstOrNull()?.album.orEmpty())
+            return@act
+        }
+        val skip = offset(_queue.value)
+        val items = songs.mapIndexed { i, song ->
+            // Stays next to the playing song when shuffle is turned off.
+            song.toMediaItem(now.place + (skip + i) / 10_000.0, now.from, added = true)
+        }
+        it.addMediaItems(it.currentMediaItemIndex + skip, items)
     }
 
     fun toggle() = act {
@@ -111,18 +152,44 @@ class PlayerLink(private val context: Context) {
         if (it.playWhenReady && !stopped) {
             it.pause()
         } else {
-            // After an error the player is idle and has to load again, from where it stopped.
+            // After an error or a restart the player has to load first, from where it stopped.
             if (it.playbackState == Player.STATE_IDLE) it.prepare()
             if (it.playbackState == Player.STATE_ENDED) it.seekToDefaultPosition(0)
             it.play()
         }
     }
 
+    fun jumpTo(entry: QueueEntry) = act {
+        val at = _queue.value.entries.indexOfFirst { other -> other.entry == entry.entry }
+        if (at < 0) return@act
+        it.seekToDefaultPosition(at)
+        if (it.playbackState == Player.STATE_IDLE) it.prepare()
+        it.play()
+    }
+
+    fun remove(entry: QueueEntry) = act {
+        val at = _queue.value.entries.indexOfFirst { other -> other.entry == entry.entry }
+        if (at >= 0) it.removeMediaItem(at)
+    }
+
+    fun move(entry: QueueEntry, upcomingIndex: Int) = act {
+        val at = _queue.value.entries.indexOfFirst { other -> other.entry == entry.entry }
+        val to = it.currentMediaItemIndex + 1 + upcomingIndex
+        if (at >= 0 && to in 0 until it.mediaItemCount && at != to) it.moveMediaItem(at, to)
+    }
+
     fun next() = act { it.seekToNext() }
     fun previous() = act { it.seekToPrevious() }
     fun seek(ms: Long) = act { it.seekTo(ms) }
     fun shuffle() = act { it.shuffleModeEnabled = !it.shuffleModeEnabled }
-    fun repeat() = act { it.repeatMode = if (it.repeatMode == Player.REPEAT_MODE_ALL) Player.REPEAT_MODE_OFF else Player.REPEAT_MODE_ALL }
+
+    fun repeat() = act {
+        it.repeatMode = when (it.repeatMode) {
+            Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
+            Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
+            else -> Player.REPEAT_MODE_OFF
+        }
+    }
 
     fun stop() = controller?.run {
         stop()

@@ -2,145 +2,292 @@ package crate.app.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.verticalDrag
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import crate.app.AppModel
+import crate.app.Order
+import crate.app.Page
 import crate.app.R
-import crate.app.data.albums
-import crate.core.Album
+import crate.app.Shelf
+import crate.app.data.PhoneCopy
+import crate.app.has
+import crate.core.Artist
+import crate.core.Catalog
+import crate.core.Playlist
+import kotlinx.coroutines.launch
 
 @Composable
 fun LibraryScreen(model: AppModel) {
-    val all by model.graph.library.albums.collectAsStateWithLifecycle()
+    val catalog by model.catalog.collectAsStateWithLifecycle()
     val copies by model.graph.downloads.copies.collectAsStateWithLifecycle()
-    val session by model.graph.session.collectAsStateWithLifecycle()
-    val onPhone = remember(copies) { copies.albums() }
-    val phoneOnly = model.onlyOnPhone || (model.noServer && all == null)
-    val shown = remember(all, onPhone, phoneOnly, model.filter) {
-        val from = if (phoneOnly) onPhone else all.orEmpty()
-        val wanted = model.filter.trim()
-        if (wanted.isEmpty()) from else from.filter { it.name.contains(wanted, true) || it.artist.contains(wanted, true) }
-    }
-    var menu by remember { mutableStateOf(false) }
-    var leaving by remember { mutableStateOf(false) }
+    val sync by model.graph.sync.state.collectAsStateWithLifecycle()
+    var naming by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         Row(Modifier.padding(start = 16.dp, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Label("Library", Modifier.weight(1f), 31.sp, FontWeight.ExtraBold)
-            Box {
-                IconButton(R.drawable.ic_more, "More", { menu = true })
-                DropdownMenu(menu, { menu = false }, containerColor = Raised) {
-                    DropdownMenuItem({ Label("Refresh") }, { menu = false; model.refresh() })
-                    DropdownMenuItem({ Label("Sign out of ${session?.serverName.orEmpty()}") }, { menu = false; leaving = true })
+            if (model.shelf == Shelf.PLAYLISTS) IconButton(R.drawable.ic_plus, "New playlist", { naming = true })
+        }
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 6.dp), Arrangement.spacedBy(8.dp)) {
+            Shelf.entries.forEach { Chip(it.label, model.shelf == it) { model.shelf = it } }
+        }
+        Row(Modifier.padding(horizontal = 16.dp).height(46.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (model.shelf == Shelf.ALBUMS) {
+                Row(
+                    Modifier.height(44.dp).clickable(role = Role.Button, onClickLabel = "Change the order") {
+                        model.order = Order.entries[(model.order.ordinal + 1) % Order.entries.size]
+                    },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Label(model.order.label, size = 14.5.sp, weight = FontWeight.SemiBold)
+                    Icon(R.drawable.ic_down, null, Modifier.padding(start = 4.dp), size = 18.dp)
+                }
+            } else if (sync.running) {
+                Label("Syncing", size = 14.5.sp, color = Muted)
+            }
+            Spacer(Modifier.weight(1f))
+            val color = if (model.onlyOnPhone) Accent else Muted
+            Row(
+                Modifier.height(44.dp).clickable(role = Role.Switch) { model.onlyOnPhone = !model.onlyOnPhone },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(R.drawable.ic_phone, null, color = color, size = 18.dp)
+                Label("On this phone", Modifier.padding(start = 6.dp), 14.5.sp, FontWeight.SemiBold, color)
+            }
+        }
+        val all = remember(catalog, copies.takeIf { model.onlyOnPhone }, model.onlyOnPhone) {
+            val whole = catalog
+            if (whole == null || !model.onlyOnPhone) return@remember whole
+            val songs = whole.songs.filter { copies.has(it) }
+            val albums = songs.mapTo(mutableSetOf()) { it.albumId }
+            val ids = songs.mapTo(mutableSetOf()) { it.id }
+            Catalog(whole.albums.filter { it.id in albums }, songs, whole.playlists.filter { list -> list.songIds.any { it in ids } })
+        }
+        if (all == null) {
+            Message(sync.problem?.let { model.explain(it) } ?: "Fetching your music")
+            return@Column
+        }
+        when (model.shelf) {
+            Shelf.PLAYLISTS -> Playlists(model, all, copies)
+            Shelf.ALBUMS -> Albums(model, all)
+            Shelf.ARTISTS -> Artists(model, all)
+            Shelf.SONGS -> Songs(model, all, copies, sync.running)
+            Shelf.GENRES -> Genres(model, all)
+        }
+    }
+    if (naming) AskName("New playlist", "", "Make it") { name ->
+        naming = false
+        if (name != null) model.createPlaylist(name, emptyList())
+    }
+}
+
+@Composable
+private fun Nothing(model: AppModel, what: String) =
+    Message(if (model.onlyOnPhone) "No $what on this phone yet. Open an album or playlist and tap Download." else "No $what yet.")
+
+@Composable
+private fun Playlists(model: AppModel, all: Catalog, copies: Map<String, PhoneCopy>) {
+    val favourites = remember(all) { all.songs.count { it.favourite } }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 20.dp)) {
+        if (favourites > 0) item {
+            Line("Favourite songs", songs(favourites), { model.open(Page.Favourites) }) {
+                Box(Modifier.size(46.dp).clip(RoundedCornerShape(6.dp)).background(Raised), Alignment.Center) {
+                    Icon(R.drawable.ic_heart_full, null, color = Accent)
                 }
             }
         }
-        Row(
-            Modifier.padding(horizontal = 16.dp, vertical = 6.dp).fillMaxWidth().height(48.dp)
-                .clip(RoundedCornerShape(14.dp)).background(Raised).padding(start = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(R.drawable.ic_search, null, size = 22.dp)
-            Box(Modifier.weight(1f).padding(start = 10.dp)) {
-                if (model.filter.isEmpty()) Label("Find an album or artist", size = 17.sp, color = Muted)
-                BasicTextField(
-                    model.filter, { model.filter = it },
-                    Modifier.fillMaxWidth().semantics { contentDescription = "Find an album or artist" },
-                    singleLine = true, cursorBrush = SolidColor(Accent),
-                    textStyle = TextStyle(color = Paper, fontFamily = Grotesk, fontSize = 17.sp),
-                )
+        items(all.playlists, key = { it.id }) { PlaylistLine(model, all, it, copies) }
+        if (all.playlists.isEmpty() && favourites == 0) item { Nothing(model, "playlists") }
+    }
+}
+
+@Composable
+fun PlaylistLine(model: AppModel, all: Catalog, list: Playlist, copies: Map<String, PhoneCopy>) {
+    val songs = remember(all, list) { all.songsOf(list) }
+    val complete = songs.isNotEmpty() && songs.all { copies.has(it) }
+    Line(
+        list.name, songs(songs.size), { model.open(Page.OfPlaylist(list.id)) },
+        end = { Box(Modifier.padding(end = 18.dp)) { if (complete) CopyMark(copies[songs.first().id]) } },
+    ) { Mosaic(songs) }
+}
+
+@Composable
+private fun Albums(model: AppModel, all: Catalog) {
+    if (all.albums.isEmpty()) return Nothing(model, "albums")
+    val albums = remember(all.albums, model.order) {
+        when (model.order) {
+            Order.NAME -> all.albums.sortedBy { Catalog.sortName(it.name) }
+            Order.ARTIST -> all.albums.sortedWith(compareBy({ Catalog.sortName(it.artist) }, { it.year ?: 0 }))
+            Order.NEWEST -> all.albums.sortedByDescending { it.added }
+        }
+    }
+    val state = rememberLazyGridState()
+    val scope = rememberCoroutineScope()
+    val letters = remember(albums) {
+        if (model.order == Order.NEWEST) emptyMap() else marks(albums) { if (model.order == Order.NAME) it.name else it.artist }
+    }
+    Box(Modifier.fillMaxSize()) {
+        LazyVerticalGrid(
+            GridCells.Adaptive(98.dp), Modifier.fillMaxSize(), state,
+            contentPadding = PaddingValues(start = 16.dp, end = if (letters.isEmpty()) 16.dp else 30.dp, top = 2.dp, bottom = 20.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) { items(albums, key = { it.id }) { album -> AlbumTile(album) { model.open(Page.OfAlbum(album)) } } }
+        Letters(letters, Modifier.align(Alignment.CenterEnd)) { scope.launch { state.scrollToItem(it) } }
+    }
+}
+
+@Composable
+private fun Artists(model: AppModel, all: Catalog) {
+    if (all.artists.isEmpty()) return Nothing(model, "artists")
+    val state = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    val letters = remember(all.albums) { marks(all.artists) { it.name } }
+    Box(Modifier.fillMaxSize()) {
+        LazyColumn(Modifier.fillMaxSize(), state, contentPadding = PaddingValues(end = 26.dp, bottom = 20.dp)) {
+            items(all.artists, key = { it.name }) { ArtistLine(model, it) }
+        }
+        Letters(letters, Modifier.align(Alignment.CenterEnd)) { scope.launch { state.scrollToItem(it) } }
+    }
+}
+
+@Composable
+fun ArtistLine(model: AppModel, artist: Artist) {
+    val count = artist.albums.size
+    Line(artist.name, if (count == 1) "1 album" else "$count albums", { model.open(Page.OfArtist(artist.name)) }) {
+        CoverArt(artist.albums.firstNotNullOfOrNull { it.coverId }, corner = 23.dp)
+    }
+}
+
+@Composable
+private fun Songs(model: AppModel, all: Catalog, copies: Map<String, PhoneCopy>, syncing: Boolean) {
+    if (all.songs.isEmpty()) return if (syncing) Message("Fetching your songs") else Nothing(model, "songs")
+    val now by model.player.now.collectAsStateWithLifecycle()
+    val songs = remember(all.songs) { all.songs.map { Catalog.sortName(it.title) to it }.sortedBy { it.first }.map { it.second } }
+    val state = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    val letters = remember(songs) { marks(songs) { it.title } }
+    Box(Modifier.fillMaxSize()) {
+        LazyColumn(Modifier.fillMaxSize(), state, contentPadding = PaddingValues(end = 26.dp, bottom = 20.dp)) {
+            itemsIndexed(songs, key = { _, song -> song.id }) { index, song ->
+                SongLine(model, song, copies[song.id], now?.song?.id == song.id) {
+                    // A window around the song: a whole library is more queue than anyone needs.
+                    val from = (index - 50).coerceAtLeast(0)
+                    model.player.play(songs.subList(from, (index + 450).coerceAtMost(songs.size)), index - from, "your songs")
+                }
             }
-            if (model.filter.isNotEmpty()) IconButton(R.drawable.ic_close, "Clear", { model.filter = "" }, color = Muted, icon = 20.dp)
         }
-        Row(Modifier.padding(horizontal = 16.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Chip("All albums", !model.onlyOnPhone) { model.onlyOnPhone = false }
-            Chip("On this phone", model.onlyOnPhone) { model.onlyOnPhone = true }
-        }
-        model.libraryProblem?.let {
-            val text = if (model.noServer) "Can’t reach your server. What’s on this phone still plays." else it
-            Notice(text, Modifier.padding(horizontal = 16.dp, vertical = 6.dp).fillMaxWidth())
-        }
-        when {
-            shown.isNotEmpty() -> Albums(shown, model::open)
-            model.refreshing && !phoneOnly && all == null -> Message("Fetching your albums")
-            model.filter.isNotBlank() -> Message("Nothing called “${model.filter.trim()}” here.")
-            phoneOnly -> Message("No downloads yet. Open an album and tap Download to keep it on this phone.")
-            model.libraryProblem == null && !model.refreshing -> Message("Your server has no albums yet.")
-        }
-    }
-
-    if (leaving) {
-        AlertDialog(
-            onDismissRequest = { leaving = false },
-            containerColor = Raised,
-            title = { Label("Sign out?", size = 20.sp, weight = FontWeight.Bold) },
-            text = { Label("Downloads are removed from this phone. Nothing changes on your server.", color = Muted, lines = 4) },
-            confirmButton = { TextButton({ leaving = false; model.signOut() }) { Label("Sign out", weight = FontWeight.Bold) } },
-            dismissButton = { TextButton({ leaving = false }) { Label("Stay signed in") } },
-        )
+        Letters(letters, Modifier.align(Alignment.CenterEnd)) { scope.launch { state.scrollToItem(it) } }
     }
 }
 
 @Composable
-private fun Albums(albums: List<Album>, open: (Album) -> Unit) = LazyVerticalGrid(
-    columns = GridCells.Adaptive(100.dp),
-    modifier = Modifier.fillMaxSize(),
-    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
-    horizontalArrangement = Arrangement.spacedBy(12.dp),
-    verticalArrangement = Arrangement.spacedBy(14.dp),
-) {
-    items(albums, key = { it.id }) { album ->
-        Column(Modifier.clickable(role = Role.Button) { open(album) }) {
-            CoverArt(album.coverId, Modifier.fillMaxWidth())
-            Label(album.name, Modifier.padding(top = 6.dp), 14.sp, FontWeight.SemiBold)
-            Label(album.artist, size = 13.sp, color = Muted)
+private fun Genres(model: AppModel, all: Catalog) {
+    if (all.genres.isEmpty()) return Nothing(model, "genres")
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 20.dp)) {
+        items(all.genres, key = { it.name }) { genre ->
+            val count = genre.albums.size
+            Line(genre.name, if (count == 1) "1 album" else "$count albums", { model.open(Page.OfGenre(genre.name)) }) {
+                CoverArt(genre.albums.firstNotNullOfOrNull { it.coverId })
+            }
         }
     }
 }
 
-@Composable
-private fun Chip(text: String, on: Boolean, onClick: () -> Unit) = Box(
-    Modifier.height(40.dp).clip(RoundedCornerShape(20.dp)).background(if (on) Paper else Raised)
-        .clickable(role = Role.Tab, onClick = onClick).semantics { selected = on }.padding(horizontal = 14.dp),
-    contentAlignment = Alignment.Center,
-) { Label(text, size = 14.5.sp, weight = FontWeight.SemiBold, color = if (on) Ground else Paper) }
+/** Where each first letter starts in a sorted list. Short lists get none. */
+private fun <T> marks(items: List<T>, name: (T) -> String): Map<Char, Int> {
+    if (items.size < 30) return emptyMap()
+    val found = linkedMapOf<Char, Int>()
+    items.forEachIndexed { i, item ->
+        val first = Catalog.sortName(name(item)).firstOrNull()?.uppercaseChar() ?: '#'
+        found.putIfAbsent(if (first.isLetter()) first else '#', i)
+    }
+    return found
+}
 
+/** The strip of letters at the side. Slide along it to fly through a long list. */
 @Composable
-fun Message(text: String) = Label(text, Modifier.padding(horizontal = 16.dp, vertical = 24.dp), color = Muted, lines = 5)
+private fun Letters(letters: Map<Char, Int>, modifier: Modifier, jump: (Int) -> Unit) {
+    if (letters.isEmpty()) return
+    val all = letters.keys.toList()
+    val go by rememberUpdatedState(jump)
+    var at by remember { mutableStateOf<Int?>(null) }
+    Row(modifier.fillMaxHeight().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        at?.let {
+            Box(Modifier.padding(end = 10.dp).size(58.dp).background(Paper, CircleShape), Alignment.Center) {
+                Label("${all.getOrElse(it) { ' ' }}", size = 30.sp, weight = FontWeight.ExtraBold, color = Ground)
+            }
+        }
+        // Screen readers scroll the list itself.
+        Column(
+            Modifier.width(28.dp).fillMaxHeight().clearAndSetSemantics {}.pointerInput(all) {
+                awaitEachGesture {
+                    fun move(y: Float) {
+                        val next = (y / size.height * all.size).toInt().coerceIn(all.indices)
+                        if (next != at) {
+                            at = next
+                            go(letters.getValue(all[next]))
+                        }
+                    }
+                    val down = awaitFirstDown()
+                    move(down.position.y)
+                    verticalDrag(down.id) {
+                        move(it.position.y)
+                        it.consume()
+                    }
+                    at = null
+                }
+            },
+            Arrangement.SpaceBetween, Alignment.CenterHorizontally,
+        ) {
+            // Every second or third letter when there is not room for all.
+            val step = (all.size + 27) / 28
+            all.filterIndexed { i, _ -> i % step == 0 }.forEach {
+                Label("$it", size = 11.sp, weight = FontWeight.SemiBold, color = if (at?.let { i -> all[i] } == it) Paper else Muted)
+            }
+        }
+    }
+}

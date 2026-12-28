@@ -11,9 +11,13 @@ import androidx.media3.datasource.cache.NoOpCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import crate.app.data.Downloads
-import crate.app.data.Library
+import crate.app.data.KeepUpJob
 import crate.app.data.SecretStore
+import crate.app.data.Settings
+import crate.app.data.Syncer
 import crate.core.Connector
+import crate.core.LibraryStore
+import crate.core.LyricLine
 import crate.core.MusicServer
 import crate.core.Session
 import crate.core.musicServer
@@ -23,6 +27,9 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import java.io.File
@@ -68,6 +75,7 @@ class Graph(context: Context) {
     // Only downloads live here, so nothing is ever evicted to make room.
     private val music = SimpleCache(File(app.filesDir, "music"), NoOpCacheEvictor(), database)
     private val covers = File(app.filesDir, "covers")
+    private val lyrics = File(app.filesDir, "lyrics")
 
     /** Turns crate:// addresses into real ones at the last moment, so no link with a sign-in in it is stored or shown to other apps. */
     val source = ResolvingDataSource.Factory(
@@ -81,11 +89,30 @@ class Graph(context: Context) {
         .setUpstreamDataSourceFactory(source)
         .setCacheWriteDataSinkFactory(null)
 
+    val settings = Settings(app)
     val downloads = Downloads(app, this, database, music, source)
-    val library = Library(app, this)
+
+    private val _store = MutableStateFlow<LibraryStore?>(null)
+
+    /** The library of the signed-in account. */
+    val store: StateFlow<LibraryStore?> = _store.asStateFlow()
+
+    val sync = Syncer(app, this)
+
+    /** True while the app is on screen, when Android allows starting a download service. */
+    var onScreen = false
 
     init {
-        server = _session.value?.let { musicServer(it, http, BuildConfig.VERSION_NAME) }
+        _session.value?.let {
+            server = musicServer(it, http, BuildConfig.VERSION_NAME)
+            openStore()
+        }
+    }
+
+    private fun openStore() {
+        val store = LibraryStore(File(app.filesDir, "library/$accountKey"))
+        _store.value = store
+        scope.launch { store.open() }
     }
 
     /** Tells accounts on different servers apart, on this phone only. */
@@ -96,15 +123,34 @@ class Graph(context: Context) {
         secrets.save(session)
         server = musicServer(session, http, BuildConfig.VERSION_NAME)
         _session.value = session
+        openStore()
     }
 
     fun signOut() {
         downloads.removeAll()
-        library.forget()
+        sync.forget()
+        settings.forgetAccount()
+        KeepUpJob.cancel(app)
+        _store.value = null
+        File(app.filesDir, "library").deleteRecursively()
+        lyrics.deleteRecursively()
         covers.deleteRecursively()
         secrets.clear()
         server = null
         _session.value = null
+    }
+
+    /** From the phone when they were read before, so they are there offline too. */
+    suspend fun lyricsOf(songId: String): List<LyricLine> = withContext(Dispatchers.IO) {
+        val file = File(lyrics, digest("$accountKey/$songId"))
+        val saved = runCatching { Json.decodeFromString<List<LyricLine>>(file.readText()) }.getOrNull()
+        if (!saved.isNullOrEmpty()) return@withContext saved
+        val found = server?.lyrics(songId).orEmpty()
+        if (found.isNotEmpty()) {
+            lyrics.mkdirs()
+            file.writeText(Json.encodeToString(found))
+        }
+        found
     }
 
     fun coverFile(coverId: String) = File(covers, digest("$accountKey/$coverId"))

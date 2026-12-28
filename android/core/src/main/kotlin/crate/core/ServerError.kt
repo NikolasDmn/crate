@@ -10,5 +10,7 @@ sealed class ServerError(message: String, cause: Throwable? = null) : IOExceptio
     class NotAMusicServer : ServerError("No Jellyfin or Subsonic server at this address")
     class LoginPageInFront : ServerError("A web page answered instead of the music server")
     class WrongLogin : ServerError("Name or password not accepted")
+    /** The song or playlist is not on the server any more. */
+    class Gone : ServerError("Not on the server any more")
     class Failed(detail: String) : ServerError(detail)
 }

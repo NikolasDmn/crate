@@ -1,0 +1,454 @@
+package crate.app.ui
+
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import crate.app.AppModel
+import crate.app.Page
+import crate.app.R
+import crate.app.SongMenu
+import crate.app.data.PhoneCopy
+import crate.app.has
+import crate.core.Album
+import crate.core.Playlist
+import crate.core.PlaylistVersion
+import crate.core.ServerError
+import crate.core.Song
+import java.text.DateFormat
+import java.util.Date
+
+/** The coloured top of an album or playlist. */
+@Composable
+private fun Header(
+    title: String,
+    coverId: String?,
+    back: () -> Unit,
+    lines: @Composable () -> Unit,
+    menu: @Composable () -> Unit = {},
+    picture: @Composable () -> Unit,
+) {
+    val tone = coverTone(coverId)
+    Column(
+        Modifier.fillMaxWidth().background(Brush.verticalGradient(0f to tone, 0.8f to tone.shade(0.5f), 1f to Ground)).statusBarsPadding(),
+    ) {
+        Row(Modifier.fillMaxWidth().padding(4.dp), Arrangement.SpaceBetween) {
+            IconButton(R.drawable.ic_back, "Back", back)
+            menu()
+        }
+        Row(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp), verticalAlignment = Alignment.Bottom) {
+            Box(Modifier.size(148.dp)) { picture() }
+            Column(Modifier.weight(1f).padding(start = 16.dp)) {
+                Label(
+                    title, Modifier.semantics { heading() }, if (title.length > 22) 22.sp else 28.sp, FontWeight.ExtraBold, lines = 4,
+                )
+                lines()
+            }
+        }
+    }
+}
+
+@Composable
+private fun Actions(shuffle: () -> Unit, play: () -> Unit, playName: String, first: @Composable () -> Unit) =
+    Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        first()
+        Spacer(Modifier.weight(1f))
+        IconButton(R.drawable.ic_shuffle, "Shuffle", shuffle, Modifier.padding(end = 8.dp))
+        IconButton(R.drawable.ic_play, playName, play, color = Ground, icon = 28.dp, size = 56.dp, fill = Paper)
+    }
+
+private val soft = Paper.copy(alpha = 0.8f)
+
+private fun length(songs: List<Song>): String {
+    val minutes = songs.sumOf { it.durationMs } / 60_000
+    return if (minutes >= 60) "${minutes / 60} h ${minutes % 60} min" else "$minutes min"
+}
+
+// --- Album ---
+
+@Composable
+fun AlbumScreen(model: AppModel, album: Album) {
+    val catalog by model.catalog.collectAsStateWithLifecycle()
+    val copies by model.graph.downloads.copies.collectAsStateWithLifecycle()
+    val now by model.player.now.collectAsStateWithLifecycle()
+    val saved = remember(catalog, album.id) { catalog?.songsOf(album).orEmpty() }
+    var fetched by remember(album.id) { mutableStateOf(emptyList<Song>()) }
+    var problem by remember(album.id) { mutableStateOf<String?>(null) }
+    var attempt by remember { mutableStateOf(0) }
+    val songs = saved.ifEmpty { fetched }
+
+    // Until the first sync has read every song, an album is fetched when it is opened.
+    LaunchedEffect(album.id, saved.isEmpty(), attempt) {
+        if (saved.isNotEmpty()) return@LaunchedEffect
+        problem = null
+        try {
+            fetched = model.graph.server?.songs(album).orEmpty()
+        } catch (e: ServerError) {
+            problem = model.explain(e)
+        }
+    }
+
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+        item {
+            Header(album.name, album.coverId, model::back, lines = {
+                Box(Modifier.padding(top = 4.dp).heightIn(min = 40.dp).clickable(onClickLabel = "Go to artist") { model.open(Page.OfArtist(album.artist)) }, Alignment.CenterStart) {
+                    Label(album.artist, weight = FontWeight.SemiBold, lines = 2)
+                }
+                val count = if (songs.isEmpty()) album.songCount else songs.size
+                Label(listOfNotNull(album.year?.toString(), songs(count)).joinToString(", "), size = 14.5.sp, color = soft)
+                val format = songs.mapNotNull { it.format?.uppercase() }.distinct().singleOrNull()
+                if (songs.isNotEmpty()) Label(listOfNotNull(length(songs), format).joinToString(", "), size = 14.5.sp, color = soft)
+            }) { CoverArt(album.coverId, corner = 10.dp) }
+        }
+        if (songs.isNotEmpty()) item {
+            Actions({ model.playAlbum(album, songs, shuffle = true) }, { model.playAlbum(album, songs) }, "Play album") {
+                DownloadButton(model, album.name, songs, copies)
+                IconButton(R.drawable.ic_add_to_playlist, "Add album to playlist", { model.adding = songs }, Modifier.padding(start = 4.dp))
+            }
+        } else {
+            item {
+                val text = problem
+                if (text == null) Message("Fetching songs") else Column(Modifier.padding(16.dp)) {
+                    Notice(text, Modifier.fillMaxWidth())
+                    TextButton({ attempt++ }) { Label("Try again", weight = FontWeight.Bold) }
+                }
+            }
+        }
+        val discs = songs.map { it.disc }.distinct().size > 1
+        itemsIndexed(songs, key = { _, song -> song.id }) { index, song ->
+            if (discs && (index == 0 || songs[index - 1].disc != song.disc)) {
+                Label("Disc ${song.disc}", Modifier.padding(start = 16.dp, top = 16.dp, bottom = 6.dp), 15.sp, FontWeight.Bold)
+            }
+            TrackLine(model, song, album.artist, now?.song?.id == song.id, copies[song.id]) { model.playAlbum(album, songs, index) }
+        }
+    }
+}
+
+@Composable
+private fun TrackLine(model: AppModel, song: Song, albumArtist: String, current: Boolean, copy: PhoneCopy?, play: () -> Unit) = Row(
+    Modifier.fillMaxWidth().heightIn(min = 56.dp)
+        .combinedClickable(role = Role.Button, onClickLabel = "Play", onLongClick = { model.menu = SongMenu(song) }, onClick = play)
+        .padding(start = 16.dp),
+    verticalAlignment = Alignment.CenterVertically,
+) {
+    Label(if (song.track > 0) "${song.track}" else "", Modifier.width(32.dp), 15.sp, color = if (current) Accent else Muted)
+    Column(Modifier.weight(1f).padding(end = 10.dp)) {
+        Label(song.title, weight = FontWeight.SemiBold, color = if (current) Accent else Paper)
+        if (song.artist != albumArtist) Label(song.artist, size = 14.sp, color = Muted)
+    }
+    CopyMark(copy)
+    Label(clock(song.durationMs), Modifier.padding(start = 10.dp), 14.sp, color = Muted)
+    IconButton(R.drawable.ic_more, "More for ${song.title}", { model.menu = SongMenu(song) }, color = Muted, icon = 22.dp)
+}
+
+// --- Playlist ---
+
+@Composable
+fun PlaylistScreen(model: AppModel, id: String) {
+    val catalog by model.catalog.collectAsStateWithLifecycle()
+    val copies by model.graph.downloads.copies.collectAsStateWithLifecycle()
+    val now by model.player.now.collectAsStateWithLifecycle()
+    val choices by model.graph.settings.choices.collectAsStateWithLifecycle()
+    var menu by remember { mutableStateOf(false) }
+    var renaming by remember { mutableStateOf(false) }
+    var history by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf(false) }
+
+    val all = catalog
+    val list = all?.playlists?.firstOrNull { it.id == (model.graph.store.value?.settled(id) ?: id) }
+    if (all == null || list == null) {
+        Column(Modifier.statusBarsPadding()) {
+            TopBar("Playlist", model::back)
+            Message("This playlist is no longer on your server.")
+        }
+        return
+    }
+    if (editing) {
+        EditPlaylist(model, list) { editing = false }
+        return
+    }
+    // Places in the playlist, kept with each song: one the library lacks must not shift the rest.
+    val rows = remember(all, list) { list.songIds.mapIndexedNotNull { i, songId -> all.song(songId)?.let { i to it } } }
+    val songs = remember(rows) { rows.map { it.second } }
+
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+        item {
+            Header(list.name, songs.firstNotNullOfOrNull { it.coverId }, model::back, lines = {
+                Label("${songs(songs.size)}, ${length(songs)}", Modifier.padding(top = 8.dp), 14.5.sp, color = soft, lines = 2)
+                val missing = list.songIds.size - songs.size
+                if (missing > 0) Label("$missing not in your library", size = 14.5.sp, color = soft)
+            }, menu = {
+                Box {
+                    IconButton(R.drawable.ic_more, "More", { menu = true })
+                    DropdownMenu(menu, { menu = false }, containerColor = Raised) {
+                        if (list.editable) DropdownMenuItem({ Label("Rename") }, { menu = false; renaming = true })
+                        if (list.editable) DropdownMenuItem({ Label("Change the order") }, { menu = false; editing = true })
+                        DropdownMenuItem({ Label("Add to the queue") }, { menu = false; model.player.addToQueue(songs); model.say("Added to the queue") })
+                        DropdownMenuItem({ Label("Earlier versions") }, { menu = false; history = true })
+                    }
+                }
+            }) { Mosaic(songs, corner = 10.dp) }
+        }
+        if (songs.isNotEmpty()) item {
+            Actions({ model.playPlaylist(list, songs, shuffle = true) }, { model.playPlaylist(list, songs) }, "Play playlist") {
+                DownloadButton(model, list.name, songs, copies, list, list.id in choices.kept)
+                if (list.editable) IconButton(R.drawable.ic_grip, "Change the order", { editing = true }, Modifier.padding(start = 4.dp))
+            }
+        } else {
+            item { Message("Nothing here yet. Open the menu next to any song and choose Add to playlist.") }
+        }
+        itemsIndexed(rows, key = { _, row -> "${row.first} ${row.second.id}" }) { index, (place, song) ->
+            SongLine(
+                model, song, copies[song.id], now?.song?.id == song.id,
+                SongMenu(song, list.id.takeIf { list.editable }, place),
+            ) { model.playPlaylist(list, songs, index) }
+        }
+    }
+
+    if (renaming) AskName("Rename playlist", list.name, "Rename") { name ->
+        renaming = false
+        if (name != null) model.rename(list, name)
+    }
+    if (history) Versions(model, list) { history = false }
+}
+
+@Composable
+private fun Versions(model: AppModel, list: Playlist, close: () -> Unit) {
+    val versions = remember { model.graph.store.value?.versionsOf(list.id).orEmpty().take(12) }
+    val format = remember { DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT) }
+    Sheet(close) {
+        Label("Earlier versions", Modifier.padding(horizontal = 20.dp, vertical = 8.dp), 20.sp, FontWeight.Bold)
+        Label(
+            if (versions.isEmpty()) "Every change made here keeps the version before it for 30 days. There are none yet."
+            else "Kept for 30 days. Restoring one can be undone too.",
+            Modifier.padding(horizontal = 20.dp), 15.sp, color = Muted, lines = 3,
+        )
+        versions.forEach { version: PlaylistVersion ->
+            SheetRow(R.drawable.ic_repeat, format.format(Date(version.at)), songs(version.songIds.size)) {
+                model.restore(list, version.songIds)
+                close()
+            }
+        }
+    }
+}
+
+private class EditRow(val key: Int, val songId: String)
+
+@Composable
+private fun EditPlaylist(model: AppModel, list: Playlist, close: () -> Unit) {
+    val catalog by model.catalog.collectAsStateWithLifecycle()
+    val rows = remember { mutableStateListOf<EditRow>().apply { list.songIds.forEachIndexed { i, id -> add(EditRow(i, id)) } } }
+    val state = rememberLazyListState()
+    val drag = remember { DragState(state) }
+    val done = {
+        val ids = rows.map { it.songId }
+        if (ids != list.songIds) model.reorder(list, ids)
+        close()
+    }
+    fun swap(key: Int, over: Any) {
+        val from = rows.indexOfFirst { it.key == key }
+        val to = rows.indexOfFirst { it.key == over }
+        if (from >= 0 && to >= 0) rows.add(to, rows.removeAt(from))
+    }
+    androidx.activity.compose.BackHandler { done() }
+    DragEdges(drag) { over -> (drag.dragging as? Int)?.let { swap(it, over) } }
+
+    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+        TopBar(list.name, done) { TextButton(done) { Label("Done", weight = FontWeight.Bold) } }
+        LazyColumn(Modifier.fillMaxSize(), state, contentPadding = PaddingValues(bottom = 24.dp)) {
+            itemsIndexed(rows, key = { _, row -> row.key }) { index, row ->
+                val song = catalog?.song(row.songId)
+                val held = drag.dragging == row.key
+                Row(
+                    Modifier.fillMaxWidth().zIndex(if (held) 1f else 0f).graphicsLayer { translationY = drag.shift(row.key) }
+                        .background(if (held) Raised else Ground).height(62.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val title = song?.title ?: "Not in your library"
+                    IconButton(R.drawable.ic_close, "Remove $title", { rows.remove(row) }, color = Muted, icon = 20.dp)
+                    CoverArt(song?.coverId, Modifier.size(44.dp))
+                    Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                        Label(title, weight = FontWeight.SemiBold)
+                        Label(song?.artist.orEmpty(), size = 14.sp, color = Muted)
+                    }
+                    Grip(drag, row.key, title, { swap(row.key, it) }, {}) { by ->
+                        val to = index + by
+                        if (to in rows.indices) rows.add(to, rows.removeAt(index))
+                    }
+                }
+            }
+        }
+    }
+}
+
+// --- Artist, genre, favourites ---
+
+@Composable
+fun ArtistScreen(model: AppModel, name: String) {
+    val catalog by model.catalog.collectAsStateWithLifecycle()
+    val artist = remember(catalog, name) { catalog?.artists?.firstOrNull { it.name.equals(name, ignoreCase = true) } }
+    val songs = remember(catalog, name) {
+        val all = catalog ?: return@remember emptyList()
+        artist?.albums?.flatMap { all.songsOf(it) }?.ifEmpty { null } ?: all.songs.filter { it.artist.equals(name, ignoreCase = true) }
+    }
+    AlbumsPage(model, artist?.name ?: name, artist?.albums.orEmpty(), songs) { it.year?.toString().orEmpty() }
+}
+
+@Composable
+fun GenreScreen(model: AppModel, name: String) {
+    val catalog by model.catalog.collectAsStateWithLifecycle()
+    val genre = remember(catalog, name) { catalog?.genres?.firstOrNull { it.name == name } }
+    val songs = remember(genre) { genre?.albums?.flatMap { catalog?.songsOf(it).orEmpty() }.orEmpty() }
+    AlbumsPage(model, name, genre?.albums.orEmpty(), songs) { it.artist }
+}
+
+@Composable
+private fun AlbumsPage(model: AppModel, title: String, albums: List<Album>, songs: List<Song>, about: (Album) -> String) =
+    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+        TopBar(title, model::back) {
+            if (songs.isNotEmpty()) {
+                IconButton(R.drawable.ic_shuffle, "Shuffle", { model.player.shuffled(songs, title) }, Modifier.padding(end = 4.dp))
+                IconButton(R.drawable.ic_play, "Play all", { model.player.play(songs, 0, title) }, Modifier.padding(end = 12.dp), Ground, fill = Paper)
+            }
+        }
+        if (albums.isEmpty() && songs.isNotEmpty()) {
+            SongsOf(model, songs, title)
+            return@Column
+        }
+        LazyVerticalGrid(
+            GridCells.Adaptive(140.dp), Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(18.dp),
+        ) { items(albums, key = { it.id }) { album -> AlbumTile(album, about = about(album)) { model.open(Page.OfAlbum(album)) } } }
+    }
+
+@Composable
+private fun SongsOf(model: AppModel, songs: List<Song>, from: String) {
+    val copies by model.graph.downloads.copies.collectAsStateWithLifecycle()
+    val now by model.player.now.collectAsStateWithLifecycle()
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+        itemsIndexed(songs, key = { _, song -> song.id }) { index, song ->
+            SongLine(model, song, copies[song.id], now?.song?.id == song.id) { model.player.play(songs, index, from) }
+        }
+    }
+}
+
+@Composable
+fun FavouritesScreen(model: AppModel) {
+    val catalog by model.catalog.collectAsStateWithLifecycle()
+    val copies by model.graph.downloads.copies.collectAsStateWithLifecycle()
+    val songs = remember(catalog) { catalog?.songs?.filter { it.favourite }.orEmpty() }
+    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+        TopBar("Favourite songs", model::back)
+        if (songs.isEmpty()) {
+            Message("Tap the heart on a song to keep it here.")
+            return@Column
+        }
+        Actions({ model.player.shuffled(songs, "Favourite songs") }, { model.player.play(songs, 0, "Favourite songs") }, "Play favourites") {
+            DownloadButton(model, "Favourite songs", songs, copies)
+        }
+        SongsOf(model, songs, "Favourite songs")
+    }
+}
+
+// --- Download button ---
+
+@Composable
+fun DownloadButton(
+    model: AppModel,
+    name: String,
+    songs: List<Song>,
+    copies: Map<String, PhoneCopy>,
+    list: Playlist? = null,
+    kept: Boolean = false,
+) {
+    // The progress notification needs asking for on newer phones. Downloads run either way.
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    val waiting by model.graph.downloads.waiting.collectAsStateWithLifecycle()
+    var removing by remember { mutableStateOf(false) }
+    val unique = remember(songs) { songs.distinctBy { it.id } }
+    val mine = unique.mapNotNull { copies[it.id] }
+    val done = mine.count { it.state == PhoneCopy.State.DONE }
+    val failed = mine.any { it.state == PhoneCopy.State.FAILED }
+    val moving = mine.any { it.state == PhoneCopy.State.WAITING || it.state == PhoneCopy.State.DOWNLOADING }
+    val complete = done == unique.size && (list == null || kept)
+    val text = when {
+        complete -> "Downloaded"
+        moving && waiting != null -> waiting.orEmpty()
+        moving -> "$done of ${unique.size}"
+        failed -> "Try again"
+        else -> "Download"
+    }
+    Row(
+        Modifier.height(48.dp).clip(RoundedCornerShape(24.dp)).background(Raised)
+            .clickable(role = Role.Button) {
+                if (complete || moving) {
+                    removing = true
+                } else {
+                    if (Build.VERSION.SDK_INT >= 33) ask.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    model.graph.downloads.download(unique)
+                    if (list != null) model.keep(list, true)
+                    if (model.graph.downloads.full.value) model.say("Not everything fits in your download limit")
+                }
+            }.padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(R.drawable.ic_download, null, color = if (complete) Accent else Paper, size = 22.dp)
+        Label(text, Modifier.padding(start = 8.dp), 14.5.sp, FontWeight.SemiBold)
+    }
+    if (removing) Confirm(
+        if (moving) "Stop and remove?" else "Remove from this phone?",
+        "$name stays on your server. You can download it again any time." +
+            if (kept) " New songs will no longer download by themselves." else "",
+        "Remove", "Keep",
+    ) { yes ->
+        removing = false
+        if (yes) model.removeCopies(unique, list)
+    }
+}

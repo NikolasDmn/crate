@@ -21,8 +21,14 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        model.graph.onScreen = true
         model.player.connect()
         model.graph.downloads.resume()
-        model.refresh()
+        model.sync()
+    }
+
+    override fun onStop() {
+        model.graph.onScreen = false
+        super.onStop()
     }
 }

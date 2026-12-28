@@ -1,0 +1,192 @@
+package crate.core
+
+import kotlinx.coroutines.runBlocking
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.IOException
+
+class LibraryStoreTest {
+    @get:Rule val folder = TemporaryFolder()
+
+    private var time = 1_000_000_000_000L
+    private val server = FakeServer()
+    private fun store() = LibraryStore(folder.root) { time }
+    private fun LibraryStore.sync() = runBlocking { sync(server) }
+    private fun LibraryStore.list(id: String) = catalog.value!!.playlists.first { it.id == settled(id) }.songIds.joinToString("")
+
+    @Test fun `the library is there after a restart without the server`() {
+        store().sync()
+        val again = store().also { runBlocking { it.open() } }
+        assertEquals(6, again.catalog.value!!.songs.size)
+        assertEquals("abc", again.list("mix"))
+    }
+
+    @Test fun `an edit made offline survives a restart and is merged later`() {
+        store().sync()
+        server.offline = true
+        store().apply {
+            runBlocking { open() }
+            editPlaylist("mix") { it - "b" + "d" }
+            assertEquals("acd", list("mix"))
+            assertThrows(ServerError.Unreachable::class.java) { sync() }
+        }
+        server.lists["mix"] = "Mix" to listOf("a", "b", "c", "e")
+        server.offline = false
+        val store = store()
+        store.sync()
+        val merged = server.lists.getValue("mix").second
+        assertEquals(setOf("a", "c", "d", "e"), merged.toSet())
+        assertEquals(merged.joinToString(""), store.list("mix"))
+        assertTrue(store.waiting.value.isEmpty)
+        assertEquals(listOf("a", "b", "c", "e"), store.versionsOf("mix").single().songIds)
+    }
+
+    @Test fun `a change made while the last one is being sent is not lost`() {
+        val store = store()
+        store.sync()
+        store.editPlaylist("mix") { it + "d" }
+        server.onWrite = {
+            server.onWrite = {}
+            store.editPlaylist("mix") { it + "e" }
+        }
+        store.sync()
+        assertEquals("abcde", store.list("mix"))
+        store.sync()
+        assertEquals(listOf("a", "b", "c", "d", "e"), server.lists.getValue("mix").second)
+    }
+
+    @Test fun `a playlist made offline is created once and can be edited before and after`() {
+        val store = store()
+        store.sync()
+        val id = store.createPlaylist(" Kitchen ", listOf("a"))
+        store.editPlaylist(id) { it + "b" }
+        store.sync()
+        store.editPlaylist(id) { it + "c" }
+        assertEquals("abc", store.list(id))
+        store.sync()
+        assertEquals("Kitchen" to listOf("a", "b", "c"), server.lists.getValue(store.settled(id)))
+        assertEquals(2, server.lists.size)
+    }
+
+    @Test fun `a playlist deleted on the server while edited here lives on`() {
+        val store = store()
+        store.sync()
+        store.editPlaylist("mix") { it + "d" }
+        server.lists.remove("mix")
+        store.sync()
+        assertEquals("Mix" to listOf("a", "b", "c", "d"), server.lists.values.single())
+    }
+
+    @Test fun `a playlist deleted on the server goes when nothing changed here`() {
+        val store = store()
+        store.sync()
+        server.lists.remove("mix")
+        store.sync()
+        assertTrue(store.catalog.value!!.playlists.isEmpty())
+    }
+
+    @Test fun `a write the server forgets is sent again, but not for ever`() {
+        val store = store()
+        store.sync()
+        store.editPlaylist("mix") { it.reversed() }
+        runBlocking { store.sendWaiting(server) }
+        server.lists["mix"] = "Mix" to listOf("a", "b", "c")
+        store.sync()
+        assertEquals(listOf("c", "b", "a"), server.lists.getValue("mix").second)
+        repeat(10) {
+            server.lists["mix"] = "Mix" to listOf("a", "b", "c")
+            store.sync()
+        }
+        assertEquals(listOf("a", "b", "c"), server.lists.getValue("mix").second)
+    }
+
+    @Test fun `someone putting the old order back later is respected`() {
+        val store = store()
+        store.sync()
+        store.editPlaylist("mix") { it.reversed() }
+        store.sync()
+        time += 3600_000
+        server.lists["mix"] = "Mix" to listOf("a", "b", "c")
+        store.sync()
+        assertEquals("abc", store.list("mix"))
+    }
+
+    @Test fun `favourites and plays wait for the server and are sent once`() {
+        val store = store()
+        store.sync()
+        server.offline = true
+        store.setFavourite("a", true)
+        store.addPlay("b")
+        store.addPlay("gone")
+        assertTrue(store.catalog.value!!.song("a")!!.favourite)
+        assertThrows(ServerError.Unreachable::class.java) { store.sync() }
+        server.offline = false
+        store.sync()
+        store.sync()
+        assertEquals(setOf("a"), server.favourites)
+        assertEquals(listOf("b" to time), server.plays)
+        assertTrue(store.catalog.value!!.song("a")!!.favourite)
+    }
+
+    @Test fun `every song is only read again when albums changed or a day has passed`() {
+        val store = store()
+        repeat(3) { store.sync() }
+        assertEquals(1, server.fullReads)
+        time += 25 * 3600_000L
+        store.sync()
+        assertEquals(2, server.fullReads)
+    }
+
+    @Test fun `search ignores accents and puts names first`() {
+        val song = Song("1", "Hoppípolla", "Sigur Rós", "x", "Takk...", "Sigur Rós")
+        val other = Song("2", "Ros", "Someone", "y", "Other", "Someone")
+        val catalog = Catalog(albums = listOf(Album("x", "Takk...", "Sigur Rós")), songs = listOf(song, other))
+        assertEquals(listOf("2", "1"), catalog.search("ros").songs.map { it.id })
+        assertEquals(listOf("1"), catalog.search("sigur hoppi").songs.map { it.id })
+        assertEquals("Sigur Rós", catalog.search("SIGUR").artists.single().name)
+        assertTrue(catalog.search("  ").isEmpty)
+    }
+
+    private inner class FakeServer : MusicServer {
+        var offline = false
+        var fullReads = 0
+        var onWrite = {}
+        val lists = mutableMapOf("mix" to ("Mix" to listOf("a", "b", "c")))
+        val favourites = mutableSetOf<String>()
+        val plays = mutableListOf<Pair<String, Long>>()
+        private val songs = "abcdef".map { Song("$it", "Song $it", "Artist", "one", "One", "Artist") }
+
+        private fun <T> online(answer: () -> T): T = if (offline) throw ServerError.Unreachable(IOException()) else answer()
+
+        override val session = Session(ServerKind.SUBSONIC, "https://x/", "x", "x", token = "t", deviceId = "d")
+        override val authHeader = null
+        override suspend fun albums() = online { listOf(Album("one", "One", "Artist", songCount = 6)) }
+        override suspend fun songs(album: Album) = allSongs()
+        override suspend fun allSongs() = online { fullReads++; songs.map { it.copy(favourite = it.id in favourites) } }
+        override suspend fun playlists(known: List<Playlist>) = online { lists.map { (id, list) -> Playlist(id, list.first, list.second) } }
+        override suspend fun playlist(id: String) = online { lists[id]?.let { Playlist(id, it.first, it.second) } }
+        override suspend fun createPlaylist(name: String, songIds: List<String>) = online {
+            "made-${lists.size}".also { lists[it] = name to songIds }
+        }
+        override suspend fun renamePlaylist(id: String, name: String) = online { lists[id] = name to lists.getValue(id).second }
+        override suspend fun writePlaylist(id: String, songIds: List<String>) = online {
+            lists[id] = lists.getValue(id).first to songIds
+            onWrite()
+        }
+        override suspend fun favouriteSongs() = online { favourites.toSet() }
+        override suspend fun setFavourite(songId: String, favourite: Boolean) {
+            online { if (favourite) favourites += songId else favourites -= songId }
+        }
+        override suspend fun reportPlay(songId: String, atMs: Long) {
+            online { if (songs.none { it.id == songId }) throw ServerError.Gone() else plays += songId to atMs }
+        }
+        override suspend fun lyrics(songId: String) = emptyList<LyricLine>()
+        override fun streamUrl(songId: String) = "https://x/".toHttpUrl()
+        override fun coverUrl(coverId: String, size: Int) = "https://x/".toHttpUrl()
+    }
+}

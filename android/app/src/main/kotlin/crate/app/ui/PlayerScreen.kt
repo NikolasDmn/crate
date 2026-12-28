@@ -1,11 +1,12 @@
 package crate.app.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -13,9 +14,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -25,75 +29,113 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.media3.common.Player
 import crate.app.AppModel
+import crate.app.Page
 import crate.app.R
+import crate.app.SongMenu
 import crate.app.play.NowPlaying
-import crate.app.play.coverId
-import crate.app.play.crateAlbum
+import crate.app.play.QueueEntry
+import crate.app.play.Sleep
+import crate.app.play.SleepTimer
+import crate.core.LyricLine
+import crate.core.ServerError
 
 @Composable
 fun PlayerScreen(model: AppModel, now: NowPlaying) {
-    val tone = coverTone(now.metadata.coverId)
-    val problem by model.player.problem.collectAsStateWithLifecycle()
-    val soft = Paper.copy(alpha = 0.82f)
-    val player = model.player
-
-    Column(
+    val tone = coverTone(now.song.coverId)
+    var sleeping by remember { mutableStateOf(false) }
+    Box(
         Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(tone, tone.shade(0.7f), tone.shade(0.35f))))
             // Taps between the buttons must not reach the page underneath.
-            .pointerInput(Unit) {}
-            .systemBarsPadding(),
-        horizontalAlignment = Alignment.CenterHorizontally,
+            .pointerInput(Unit) {},
     ) {
-        Row(Modifier.padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(R.drawable.ic_down, "Close player", { model.playerOpen = false }, icon = 26.dp)
-            val album = now.metadata.crateAlbum
-            Box(
-                Modifier.weight(1f).height(48.dp).clip(RoundedCornerShape(12.dp))
-                    .clickable(enabled = album != null, onClickLabel = "Go to album") { album?.let(model::open) },
-                contentAlignment = Alignment.Center,
-            ) { Label(now.metadata.albumTitle?.toString().orEmpty(), size = 15.sp, weight = FontWeight.SemiBold) }
-            Spacer(Modifier.size(48.dp))
+        when {
+            model.queueOpen -> QueuePage(model, now, tone)
+            model.lyricsOpen -> LyricsPage(model, now)
+            else -> NowPage(model, now) { sleeping = true }
         }
-        Column(Modifier.weight(1f).widthIn(max = 480.dp).padding(horizontal = 26.dp)) {
-            Box(Modifier.weight(1f, fill = false).padding(top = 12.dp), contentAlignment = Alignment.Center) {
-                CoverArt(now.metadata.coverId, Modifier.shadow(24.dp, RoundedCornerShape(12.dp)), 12.dp)
-            }
-            Label(now.metadata.title?.toString().orEmpty(), Modifier.padding(top = 24.dp), 26.sp, FontWeight.Bold, lines = 2)
-            Label(now.metadata.artist?.toString().orEmpty(), Modifier.padding(top = 3.dp), 17.sp, color = soft)
+        if (sleeping) SleepSheet { sleeping = false }
+    }
+}
 
-            var dragged by remember(now.songId) { mutableStateOf<Float?>(null) }
-            val position = position(model, now)
-            val length = now.durationMs.coerceAtLeast(1).toFloat()
-            val shown = dragged ?: position.toFloat().coerceIn(0f, length)
-            SeekBar(
-                fraction = shown / length,
-                description = "${clock(shown.toLong())} of ${clock(now.durationMs)}",
-                onDrag = { dragged = it * length },
-                onSeek = {
-                    player.seek((it * length).toLong())
-                    dragged = null
-                },
-                modifier = Modifier.padding(top = 8.dp),
-            )
-            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
-                Label(clock(shown.toLong()), size = 14.sp, color = soft)
-                Label(clock(now.durationMs), size = 14.sp, color = soft)
+@Composable
+private fun Top(name: String, close: () -> Unit, title: @Composable (Modifier) -> Unit, end: @Composable () -> Unit) =
+    Row(Modifier.padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        IconButton(R.drawable.ic_down, name, close, icon = 26.dp)
+        title(Modifier.weight(1f))
+        end()
+    }
+
+@Composable
+private fun NowPage(model: AppModel, now: NowPlaying, sleep: () -> Unit) {
+    val problem by model.player.problem.collectAsStateWithLifecycle()
+    val catalog by model.catalog.collectAsStateWithLifecycle()
+    val queue by model.player.queue.collectAsStateWithLifecycle()
+    val timer by SleepTimer.sleep.collectAsStateWithLifecycle()
+    val player = model.player
+    val song = catalog?.song(now.song.id) ?: now.song
+    val soft = Paper.copy(alpha = 0.82f)
+
+    Column(Modifier.fillMaxSize().systemBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
+        Top("Close player", { model.playerOpen = false }, {
+            val album = catalog?.album(song.albumId)
+            Box(
+                it.height(48.dp).clip(RoundedCornerShape(12.dp))
+                    .clickable(enabled = album != null, onClickLabel = "Go to album") { album?.let { a -> model.open(Page.OfAlbum(a)) } },
+                Alignment.Center,
+            ) { Label(now.entry.from.ifEmpty { song.album }, size = 15.sp, weight = FontWeight.SemiBold) }
+        }) { IconButton(R.drawable.ic_more, "More", { model.menu = SongMenu(song) }) }
+        Column(Modifier.weight(1f).widthIn(max = 480.dp).padding(horizontal = 26.dp), Arrangement.SpaceEvenly) {
+            Box(Modifier.weight(1f, fill = false).padding(top = 8.dp), Alignment.Center) {
+                CoverArt(song.coverId, Modifier.shadow(24.dp, RoundedCornerShape(12.dp)), 12.dp)
+            }
+            Row(Modifier.padding(top = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Label(song.title, size = 25.sp, weight = FontWeight.Bold, lines = 2)
+                    Label(song.artist, Modifier.padding(top = 3.dp), 17.sp, color = soft)
+                }
+                IconButton(
+                    if (song.favourite) R.drawable.ic_heart_full else R.drawable.ic_heart,
+                    if (song.favourite) "Remove from favourites" else "Add to favourites", { model.favourite(song) }, icon = 27.dp,
+                )
+            }
+            Column {
+                var dragged by remember(now.entry.entry) { mutableStateOf<Float?>(null) }
+                val position = position(model, now)
+                val length = now.durationMs.coerceAtLeast(1).toFloat()
+                val shown = dragged ?: position.toFloat().coerceIn(0f, length)
+                SeekBar(
+                    fraction = shown / length,
+                    description = "${clock(shown.toLong())} of ${clock(now.durationMs)}",
+                    onDrag = { dragged = it * length },
+                    onSeek = {
+                        player.seek((it * length).toLong())
+                        dragged = null
+                    },
+                )
+                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
+                    Label(clock(shown.toLong()), size = 14.sp, color = soft)
+                    Label(clock(now.durationMs), size = 14.sp, color = soft)
+                }
             }
             if (problem != null) {
                 Notice("This song couldn’t be played. Check your connection, then press play.", Modifier.fillMaxWidth().padding(top = 8.dp))
             }
-            Row(
-                Modifier.fillMaxWidth().padding(vertical = 14.dp), Arrangement.SpaceBetween, Alignment.CenterVertically,
-            ) {
+            Row(Modifier.fillMaxWidth().padding(top = 8.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
                 IconButton(
                     R.drawable.ic_shuffle, if (now.shuffle) "Shuffle, on" else "Shuffle, off", player::shuffle,
-                    color = if (now.shuffle) Accent else Paper,
+                    fill = if (now.shuffle) Paper.copy(alpha = 0.2f) else Color.Transparent,
                 )
                 IconButton(R.drawable.ic_previous, "Previous", player::previous, icon = 32.dp, size = 60.dp)
                 val playing = now.isPlaying || now.isLoading
@@ -102,24 +144,181 @@ fun PlayerScreen(model: AppModel, now: NowPlaying) {
                     color = Ground, icon = 34.dp, size = 76.dp, fill = Paper,
                 )
                 IconButton(R.drawable.ic_next, "Next", player::next, icon = 32.dp, size = 60.dp)
+                val repeating = now.repeat != Player.REPEAT_MODE_OFF
+                Box(contentAlignment = Alignment.Center) {
+                    IconButton(
+                        R.drawable.ic_repeat,
+                        when (now.repeat) {
+                            Player.REPEAT_MODE_ONE -> "Repeat, this song"
+                            Player.REPEAT_MODE_ALL -> "Repeat, everything"
+                            else -> "Repeat, off"
+                        },
+                        player::repeat, fill = if (repeating) Paper.copy(alpha = 0.2f) else Color.Transparent,
+                    )
+                    if (now.repeat == Player.REPEAT_MODE_ONE) Label("1", size = 10.sp, weight = FontWeight.ExtraBold)
+                }
+            }
+            Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), Arrangement.SpaceBetween) {
+                IconButton(R.drawable.ic_lyrics, "Lyrics", { model.lyricsOpen = true })
                 IconButton(
-                    R.drawable.ic_repeat, if (now.repeat) "Repeat, on" else "Repeat, off", player::repeat,
-                    color = if (now.repeat) Accent else Paper,
+                    R.drawable.ic_moon, if (timer == null) "Sleep timer" else "Sleep timer, on", sleep,
+                    fill = if (timer != null) Paper.copy(alpha = 0.2f) else Color.Transparent,
                 )
+                IconButton(R.drawable.ic_add_to_playlist, "Add to playlist", { model.adding = listOf(song) })
+                IconButton(R.drawable.ic_queue, "Queue", { model.queueOpen = true })
             }
         }
-        now.next?.let { next ->
+        queue.upcoming.firstOrNull()?.let { next ->
             Row(
-                Modifier.padding(horizontal = 10.dp, vertical = 10.dp).fillMaxWidth().height(60.dp)
-                    .clip(RoundedCornerShape(14.dp)).background(Paper.copy(alpha = 0.08f)).padding(start = 8.dp, end = 14.dp),
+                Modifier.padding(horizontal = 10.dp, vertical = 8.dp).fillMaxWidth().height(60.dp).clip(RoundedCornerShape(14.dp))
+                    .background(Paper.copy(alpha = 0.08f)).clickable(onClickLabel = "Open queue") { model.queueOpen = true }
+                    .padding(start = 8.dp, end = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                CoverArt(next.coverId, Modifier.size(44.dp))
+                CoverArt(next.song.coverId, Modifier.size(44.dp))
                 Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                    Label(next.title?.toString().orEmpty(), size = 15.sp, weight = FontWeight.SemiBold)
-                    Label("Next, ${next.artist ?: ""}", size = 14.sp, color = soft)
+                    Label(next.song.title, size = 15.sp, weight = FontWeight.SemiBold)
+                    Label("Next, ${next.song.artist}", size = 14.sp, color = soft)
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun QueuePage(model: AppModel, now: NowPlaying, tone: Color) {
+    val queue by model.player.queue.collectAsStateWithLifecycle()
+    var naming by remember { mutableStateOf(false) }
+    // Shown in this order while a row is held; the player is told once it is let go.
+    var held by remember { mutableStateOf<List<QueueEntry>?>(null) }
+    val upcoming = held ?: queue.upcoming
+    val state = rememberLazyListState()
+    val drag = remember { DragState(state) }
+    fun swap(key: String, over: Any) {
+        val rows = (held ?: queue.upcoming).toMutableList()
+        val from = rows.indexOfFirst { it.entry == key }
+        val to = rows.indexOfFirst { it.entry == over }
+        if (from < 0 || to < 0) return
+        rows.add(to, rows.removeAt(from))
+        held = rows
+    }
+    DragEdges(drag) { over -> (drag.dragging as? String)?.let { swap(it, over) } }
+    LaunchedEffect(queue) { held = null }
+
+    Column(Modifier.fillMaxSize().systemBarsPadding()) {
+        Top("Close queue", { model.queueOpen = false }, { Label("Queue", it.semantics { heading() }, 20.sp, FontWeight.Bold) }) {
+            Box(
+                Modifier.padding(end = 8.dp).height(40.dp).clip(RoundedCornerShape(20.dp)).background(Paper.copy(alpha = 0.14f))
+                    .clickable { naming = true }.padding(horizontal = 14.dp),
+                Alignment.Center,
+            ) { Label("Save as playlist", size = 14.5.sp, weight = FontWeight.SemiBold) }
+        }
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            CoverArt(now.song.coverId, Modifier.size(64.dp), 8.dp)
+            Column(Modifier.weight(1f).padding(start = 14.dp)) {
+                Label(now.song.title, size = 18.sp, weight = FontWeight.SemiBold)
+                Label("${now.song.artist}, ${clock(now.durationMs - position(model, now))} left", size = 14.sp, color = Paper.copy(alpha = 0.82f))
+            }
+        }
+        if (upcoming.isEmpty()) Message("Nothing comes after this song.")
+        LazyColumn(Modifier.fillMaxSize(), state, contentPadding = PaddingValues(bottom = 24.dp)) {
+            itemsIndexed(upcoming, key = { _, entry -> entry.entry }) { index, entry ->
+                val before = upcoming.getOrNull(index - 1)
+                Column(Modifier.zIndex(if (drag.dragging == entry.entry) 1f else 0f)) {
+                    if (held == null && (before == null || before.added != entry.added)) {
+                        Heading(if (entry.added) "Added by you" else "Then from ${entry.from}")
+                    }
+                    Row(
+                        Modifier.fillMaxWidth().graphicsLayer { translationY = drag.shift(entry.entry) }
+                            .background(if (drag.dragging == entry.entry) tone.shade(1.25f) else Color.Transparent)
+                            .clickable(onClickLabel = "Play") { model.player.jumpTo(entry) }.height(60.dp).padding(start = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        CoverArt(entry.song.coverId, Modifier.size(44.dp))
+                        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                            Label(entry.song.title, weight = FontWeight.SemiBold)
+                            Label(entry.song.artist, size = 14.sp, color = Paper.copy(alpha = 0.75f))
+                        }
+                        IconButton(R.drawable.ic_close, "Remove ${entry.song.title}", { model.player.remove(entry) }, icon = 18.dp, size = 44.dp)
+                        Grip(drag, entry.entry, entry.song.title, { swap(entry.entry, it) }, drop = {
+                            val to = held?.indexOfFirst { it.entry == entry.entry } ?: -1
+                            if (to >= 0 && to != queue.upcoming.indexOfFirst { it.entry == entry.entry }) model.player.move(entry, to) else held = null
+                        }) { by -> if (index + by in upcoming.indices) model.player.move(entry, index + by) }
+                    }
+                }
+            }
+        }
+    }
+    if (naming) AskName("Save the queue as a playlist", "", "Save") { name ->
+        naming = false
+        if (name != null) model.createPlaylist(name, queue.entries.map { it.song })
+    }
+}
+
+@Composable
+private fun LyricsPage(model: AppModel, now: NowPlaying) {
+    var lines by remember(now.song.id) { mutableStateOf<List<LyricLine>?>(null) }
+    var problem by remember(now.song.id) { mutableStateOf(false) }
+    LaunchedEffect(now.song.id) {
+        try {
+            lines = model.graph.lyricsOf(now.song.id)
+        } catch (e: ServerError) {
+            problem = true
+        }
+    }
+    val found = lines
+    val position = position(model, now)
+    val timed = found.orEmpty().any { it.atMs != null }
+    val current = if (timed) found.orEmpty().indexOfLast { (it.atMs ?: Long.MAX_VALUE) <= position + 200 } else -1
+    val state = rememberLazyListState()
+    LaunchedEffect(current) { if (current >= 0) state.animateScrollToItem((current - 2).coerceAtLeast(0)) }
+
+    Column(Modifier.fillMaxSize().systemBarsPadding()) {
+        Top("Close lyrics", { model.lyricsOpen = false }, {
+            Column(it) {
+                Label(now.song.title, size = 17.sp, weight = FontWeight.Bold)
+                Label(now.song.artist, size = 14.sp, color = Paper.copy(alpha = 0.82f))
+            }
+        }) {
+            val playing = now.isPlaying || now.isLoading
+            IconButton(if (playing) R.drawable.ic_pause else R.drawable.ic_play, if (playing) "Pause" else "Play", model.player::toggle)
+        }
+        when {
+            problem -> Message("Lyrics need your server, and it can’t be reached right now.")
+            found == null -> Message("Looking for lyrics")
+            found.isEmpty() -> Message("Your server has no lyrics for this song.")
+            else -> LazyColumn(Modifier.fillMaxSize(), state, contentPadding = PaddingValues(horizontal = 22.dp, vertical = 16.dp)) {
+                itemsIndexed(found) { index, line ->
+                    val dim = timed && index != current
+                    Label(
+                        line.text.ifBlank { " " },
+                        Modifier.fillMaxWidth().clickable(enabled = line.atMs != null, onClickLabel = "Play from here") { line.atMs?.let(model.player::seek) }
+                            .padding(vertical = 8.dp),
+                        22.sp, FontWeight.SemiBold, if (dim) Paper.copy(alpha = 0.6f) else Paper, 6,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SleepSheet(close: () -> Unit) {
+    val timer by SleepTimer.sleep.collectAsStateWithLifecycle()
+    Sheet(close) {
+        Label("Sleep timer", Modifier.padding(horizontal = 20.dp, vertical = 6.dp), 20.sp, FontWeight.Bold)
+        when (val set = timer) {
+            is Sleep.At -> {
+                val minutes = ((set.time - System.currentTimeMillis()) / 60_000 + 1).coerceAtLeast(1)
+                Label("Stops in about $minutes min, fading out", Modifier.padding(horizontal = 20.dp), 15.sp, color = Muted)
+            }
+            Sleep.EndOfSong -> Label("Stops when this song ends", Modifier.padding(horizontal = 20.dp), 15.sp, color = Muted)
+            null -> Unit
+        }
+        listOf(15, 30, 45, 60).forEach { minutes ->
+            SheetRow(R.drawable.ic_moon, "In $minutes minutes") { SleepTimer.inMinutes(minutes); close() }
+        }
+        SheetRow(R.drawable.ic_moon, "At the end of this song") { SleepTimer.atEndOfSong(); close() }
+        if (timer != null) SheetRow(R.drawable.ic_close, "Turn off") { SleepTimer.off(); close() }
     }
 }
