@@ -1,5 +1,6 @@
 package crate.core
 
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -8,11 +9,14 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import java.io.File
 
 /** Runs against the servers that testservers/start.py starts. Skipped without them. */
 class RealServerTest {
+    @get:Rule val folder = TemporaryFolder()
     private val http = OkHttpClient()
     private val connector = Connector(http, "test")
 
@@ -39,6 +43,74 @@ class RealServerTest {
         val original = File(System.getenv("CRATE_TEST_MUSIC"), "Test Signal/Continuous/01.flac").readBytes()
         assertArrayEquals("the stream must be the untouched file", original, get(server.streamUrl(songs[0].id)))
         assertTrue(get(server.coverUrl(album.coverId!!)).size > 500)
+        syncBothWays(server)
+    }
+
+    /** Two phones and one server: every edit must end up the same everywhere. */
+    private suspend fun syncBothWays(server: MusicServer) {
+        val one = LibraryStore(folder.newFolder())
+        val two = LibraryStore(folder.newFolder())
+        one.sync(server)
+        val songs = one.catalog.value!!.songs
+        assertEquals(15, songs.size)
+        assertEquals(5, one.catalog.value!!.albums.size)
+        assertEquals("Continuous", songs.single { it.title == "Part 2" }.album)
+        assertTrue(songs.all { it.coverId != null && it.durationMs > 0 && it.sizeBytes > 0 && it.added > 0 })
+
+        fun LibraryStore.list(id: String) = catalog.value!!.playlists.single { it.id == one.settled(id) }
+        val (a, b, c, d, e) = songs.map { it.id }
+        val name = "Sync & test ${System.nanoTime()}"
+        val id = one.createPlaylist(name, listOf(a, b, a, c)) // the same song twice, on purpose
+        one.sync(server)
+        two.sync(server)
+        assertEquals(listOf(a, b, a, c), two.list(id).songIds)
+        assertEquals(name, two.list(id).name)
+        assertTrue(two.list(id).editable)
+        delay(SETTLE)
+
+        // One phone reorders and removes while the other adds.
+        one.editPlaylist(id) { listOf(c, a, b) }
+        two.editPlaylist(one.settled(id)) { it + d }
+        two.sync(server)
+        one.sync(server)
+        delay(SETTLE)
+        one.sync(server)
+        two.sync(server)
+        assertEquals(listOf(c, d, a, b), one.list(id).songIds)
+        assertEquals(one.list(id), two.list(id))
+
+        one.renamePlaylist(id, "$name, renamed")
+        one.editPlaylist(id) { emptyList() }
+        one.sync(server)
+        delay(SETTLE)
+        one.sync(server)
+        two.sync(server)
+        assertEquals(emptyList<String>(), two.list(id).songIds)
+        assertEquals("$name, renamed", two.list(id).name)
+
+        // Long enough that it does not fit in an address.
+        val long = List(400) { songs[it % songs.size].id }
+        one.editPlaylist(id) { long }
+        one.sync(server)
+        delay(SETTLE)
+        two.sync(server)
+        assertEquals(long, two.list(id).songIds)
+
+        one.setFavourite(e, true)
+        one.addPlay(e)
+        one.sync(server)
+        two.sync(server)
+        assertTrue(two.catalog.value!!.song(e)!!.favourite)
+        one.setFavourite(e, false)
+        one.sync(server)
+        assertTrue(one.waiting.value.isEmpty)
+        assertEquals(emptySet<String>(), server.favouriteSongs())
+        assertEquals(emptyList<LyricLine>(), server.lyrics(e))
+        assertEquals(null, server.playlist("00000000000000000000000000000000"))
+    }
+
+    private companion object {
+        const val SETTLE = 6_000L
     }
 
     @Test fun navidrome() = check("CRATE_TEST_NAVIDROME", ServerKind.SUBSONIC)

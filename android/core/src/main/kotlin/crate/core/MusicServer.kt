@@ -10,11 +10,14 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.floatOrNull
+import kotlinx.serialization.json.booleanOrNull
 import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 import java.io.IOException
+import java.time.OffsetDateTime
 import javax.net.ssl.SSLException
 
 /** The one seam between the player and whichever server holds the music. */
@@ -25,6 +28,36 @@ interface MusicServer {
 
     /** Songs in album order: disc, then track. */
     suspend fun songs(album: Album): List<Song>
+
+    /** Every song in the library. */
+    suspend fun allSongs(): List<Song>
+
+    /**
+     * Every playlist this account can see, with its songs.
+     *
+     * [known] holds the copies already on the phone. A server that marks changes
+     * is only asked for the ones that are different.
+     */
+    suspend fun playlists(known: List<Playlist> = emptyList()): List<Playlist>
+
+    /** Null when the playlist is gone. */
+    suspend fun playlist(id: String): Playlist?
+
+    suspend fun createPlaylist(name: String, songIds: List<String>): String
+
+    suspend fun renamePlaylist(id: String, name: String)
+
+    /** Makes the playlist hold exactly these songs, in one step, so it is never half written. */
+    suspend fun writePlaylist(id: String, songIds: List<String>)
+
+    suspend fun favouriteSongs(): Set<String>
+
+    suspend fun setFavourite(songId: String, favourite: Boolean)
+
+    /** Counts a play that happened at [atMs], which can be long ago. */
+    suspend fun reportPlay(songId: String, atMs: Long)
+
+    suspend fun lyrics(songId: String): List<LyricLine>
 
     /** The original file, never transcoded. */
     fun streamUrl(songId: String): HttpUrl
@@ -46,6 +79,10 @@ internal val json = Json { ignoreUnknownKeys = true }
 internal fun JsonObject.str(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotEmpty() }
 internal fun JsonObject.int(key: String): Int? = (this[key] as? JsonPrimitive)?.intOrNull
 internal fun JsonObject.long(key: String): Long? = (this[key] as? JsonPrimitive)?.longOrNull
+internal fun JsonObject.float(key: String): Float? = (this[key] as? JsonPrimitive)?.floatOrNull
+internal fun JsonObject.bool(key: String): Boolean? = (this[key] as? JsonPrimitive)?.booleanOrNull
+internal fun JsonObject.time(key: String): Long =
+    str(key)?.let { runCatching { OffsetDateTime.parse(it).toInstant().toEpochMilli() }.getOrNull() } ?: 0
 internal fun JsonObject.obj(key: String): JsonObject? = this[key] as? JsonObject
 
 /** Runs a request off the main thread and turns network failures into [ServerError]s. */

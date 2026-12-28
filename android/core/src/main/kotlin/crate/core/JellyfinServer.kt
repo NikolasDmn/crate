@@ -1,6 +1,7 @@
 package crate.core
 
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
@@ -10,6 +11,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.time.Instant
 
 class JellyfinServer(
     override val session: Session,
@@ -20,26 +22,76 @@ class JellyfinServer(
 
     override val authHeader = header(session.deviceId, clientVersion, session.token)
 
-    override suspend fun albums(): List<Album> {
-        val found = mutableListOf<Album>()
-        while (true) {
-            val page = items(
-                "includeItemTypes" to "MusicAlbum",
-                "sortBy" to "SortName",
-                "fields" to "ChildCount",
-                "startIndex" to "${found.size}",
-                "limit" to "$PAGE",
-            )
-            page.mapTo(found) { it.toAlbum() }
-            if (page.size < PAGE) return found.distinctBy { it.id }
+    override suspend fun albums(): List<Album> =
+        pages("includeItemTypes" to "MusicAlbum", "sortBy" to "SortName", "fields" to "ChildCount,DateCreated,Genres")
+            .map { it.toAlbum() }.distinctBy { it.id }
+
+    override suspend fun allSongs(): List<Song> =
+        pages("includeItemTypes" to "Audio", "sortBy" to "SortName", "fields" to SONG_FIELDS)
+            .map { it.toSong(null) }.distinctBy { it.id }
+
+    // Jellyfin has no usable mark of a changed playlist, so each one is read again.
+    override suspend fun playlists(known: List<Playlist>): List<Playlist> =
+        items("includeItemTypes" to "Playlist", "sortBy" to "SortName", "fields" to "CanDelete")
+            .filter { it.str("MediaType").let { type -> type == null || type == "Audio" || type == "Unknown" } }
+            .mapNotNull { playlist(it.str("Id")!!, it.str("Name") ?: "Playlist", it.bool("CanDelete") ?: true) }
+
+    override suspend fun playlist(id: String): Playlist? {
+        val item = try {
+            send("GET", url("Items/$id", "userId" to session.userId))!!.jsonObject
+        } catch (e: ServerError.Gone) {
+            return null
         }
+        return playlist(id, item.str("Name") ?: "Playlist", item.bool("CanDelete") ?: true)
+    }
+
+    private suspend fun playlist(id: String, name: String, editable: Boolean): Playlist? = try {
+        val answer = send("GET", url("Playlists/$id/Items", "userId" to session.userId))!!.jsonObject
+        val songs = (answer["Items"] as? JsonArray).orEmpty().map { it.jsonObject }.filter { it.str("Type") == "Audio" }
+        Playlist(id, name, songs.map { it.str("Id")!! }, editable)
+    } catch (e: ServerError.Gone) {
+        null
+    }
+
+    override suspend fun createPlaylist(name: String, songIds: List<String>): String {
+        val body = mapOf(
+            "Name" to JsonPrimitive(name), "Ids" to JsonArray(songIds.map { JsonPrimitive(it) }),
+            "UserId" to JsonPrimitive(session.userId), "MediaType" to JsonPrimitive("Audio"), "IsPublic" to JsonPrimitive(false),
+        )
+        return send("POST", url("Playlists"), JsonObject(body))!!.jsonObject.str("Id")!!
+    }
+
+    override suspend fun renamePlaylist(id: String, name: String) {
+        send("POST", url("Playlists/$id"), JsonObject(mapOf("Name" to JsonPrimitive(name))))
+    }
+
+    override suspend fun writePlaylist(id: String, songIds: List<String>) {
+        send("POST", url("Playlists/$id"), JsonObject(mapOf("Ids" to JsonArray(songIds.map { JsonPrimitive(it) }))))
+    }
+
+    override suspend fun favouriteSongs(): Set<String> =
+        pages("includeItemTypes" to "Audio", "filters" to "IsFavorite").mapTo(mutableSetOf()) { it.str("Id")!! }
+
+    override suspend fun setFavourite(songId: String, favourite: Boolean) {
+        send(if (favourite) "POST" else "DELETE", url("UserFavoriteItems/$songId", "userId" to session.userId))
+    }
+
+    override suspend fun reportPlay(songId: String, atMs: Long) {
+        send("POST", url("UserPlayedItems/$songId", "userId" to session.userId, "datePlayed" to Instant.ofEpochMilli(atMs).toString()))
+    }
+
+    override suspend fun lyrics(songId: String): List<LyricLine> = try {
+        val lines = send("GET", url("Audio/$songId/Lyrics"))!!.jsonObject["Lyrics"] as? JsonArray
+        lines.orEmpty().map { it.jsonObject }.map { LyricLine(it.str("Text").orEmpty(), it.long("Start")?.div(10_000)) }
+    } catch (e: ServerError.Gone) {
+        emptyList()
     }
 
     override suspend fun songs(album: Album): List<Song> = items(
         "parentId" to album.id,
         "includeItemTypes" to "Audio",
         "sortBy" to "ParentIndexNumber,IndexNumber,SortName",
-        "fields" to "MediaSources",
+        "fields" to SONG_FIELDS,
     ).map { it.toSong(album) }.sortedWith(compareBy({ it.disc }, { it.track }))
 
     override fun streamUrl(songId: String): HttpUrl =
@@ -50,15 +102,38 @@ class JellyfinServer(
         base.newBuilder().addPathSegments("Items").addPathSegment(coverId).addPathSegments("Images/Primary")
             .addQueryParameter("maxWidth", "$size").addQueryParameter("quality", "90").build()
 
-    private suspend fun items(vararg query: Pair<String, String>): List<JsonObject> {
-        val url = base.newBuilder().addPathSegment("Items")
-            .addQueryParameter("userId", session.userId).addQueryParameter("recursive", "true")
+    private fun url(path: String, vararg query: Pair<String, String>): HttpUrl {
+        val url = base.newBuilder().addPathSegments(path)
         query.forEach { (key, value) -> url.addQueryParameter(key, value) }
-        val request = Request.Builder().url(url.build()).header("Authorization", authHeader).build()
-        return http.ask(request) { response, body ->
-            if (response.code == 401) throw ServerError.WrongLogin()
-            if (!response.isSuccessful) throw ServerError.Failed("Jellyfin answered HTTP ${response.code}")
-            (parse(response, body).jsonObject["Items"] as? JsonArray).orEmpty().map { it.jsonObject }
+        return url.build()
+    }
+
+    /** The answer, or null when it is empty. */
+    private suspend fun send(method: String, url: HttpUrl, body: JsonObject? = null): JsonElement? {
+        val content = (body?.toString() ?: "").toRequestBody("application/json".toMediaType()).takeIf { method == "POST" }
+        val request = Request.Builder().url(url).header("Authorization", authHeader).method(method, content).build()
+        return http.ask(request) { response, text ->
+            when {
+                response.code == 401 -> throw ServerError.WrongLogin()
+                response.code == 404 -> throw ServerError.Gone()
+                !response.isSuccessful -> throw ServerError.Failed("Jellyfin answered HTTP ${response.code}")
+                text.isEmpty() -> null
+                else -> parse(response, text)
+            }
+        }
+    }
+
+    private suspend fun items(vararg query: Pair<String, String>): List<JsonObject> {
+        val answer = send("GET", url("Items", "userId" to session.userId, "recursive" to "true", *query))!!.jsonObject
+        return (answer["Items"] as? JsonArray).orEmpty().map { it.jsonObject }
+    }
+
+    private suspend fun pages(vararg query: Pair<String, String>): List<JsonObject> {
+        val found = mutableListOf<JsonObject>()
+        while (true) {
+            val page = items(*query, "startIndex" to "${found.size}", "limit" to "$PAGE")
+            found += page
+            if (page.size < PAGE) return found
         }
     }
 
@@ -69,28 +144,41 @@ class JellyfinServer(
         year = int("ProductionYear"),
         coverId = str("Id").takeIf { obj("ImageTags")?.str("Primary") != null },
         songCount = int("ChildCount") ?: 0,
+        genre = genre(),
+        added = time("DateCreated"),
     )
 
-    private fun JsonObject.toSong(album: Album): Song {
+    private fun JsonObject.genre() = ((this["Genres"] as? JsonArray)?.firstOrNull() as? JsonPrimitive)?.content
+
+    private fun JsonObject.toSong(album: Album?): Song {
+        val albumArtist = album?.artist ?: str("AlbumArtist")
         val source = (this["MediaSources"] as? JsonArray)?.firstOrNull() as? JsonObject
         val artists = (this["Artists"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.content }
         return Song(
             id = str("Id")!!,
             title = str("Name") ?: "Unknown song",
-            artist = artists.joinToString(", ").ifEmpty { album.artist },
-            albumId = album.id,
-            album = album.name,
-            albumArtist = album.artist,
+            artist = artists.joinToString(", ").ifEmpty { albumArtist ?: "Unknown artist" },
+            albumId = album?.id ?: str("AlbumId").orEmpty(),
+            album = album?.name ?: str("Album") ?: "Unknown album",
+            albumArtist = albumArtist ?: artists.firstOrNull() ?: "Unknown artist",
             disc = int("ParentIndexNumber") ?: 1,
             track = int("IndexNumber") ?: 0,
             durationMs = (long("RunTimeTicks") ?: 0) / 10_000,
-            coverId = album.coverId ?: str("Id").takeIf { obj("ImageTags")?.str("Primary") != null },
+            coverId = album?.coverId ?: str("AlbumId").takeIf { str("AlbumPrimaryImageTag") != null }
+                ?: str("Id").takeIf { obj("ImageTags")?.str("Primary") != null },
             format = source?.str("Container"),
             sizeBytes = source?.long("Size") ?: 0,
+            genre = genre(),
+            trackGain = float("NormalizationGain"),
+            albumGain = float("AlbumNormalizationGain"),
+            favourite = obj("UserData")?.bool("IsFavorite") ?: false,
+            added = time("DateCreated"),
         )
     }
 
     companion object {
+        private const val SONG_FIELDS = "MediaSources,DateCreated,Genres"
+
         fun header(deviceId: String, clientVersion: String, token: String? = null) = buildString {
             append("MediaBrowser Client=\"crate\", Device=\"Android\", DeviceId=\"$deviceId\", Version=\"$clientVersion\"")
             if (token != null) append(", Token=\"$token\"")

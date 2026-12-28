@@ -10,6 +10,9 @@ data class Album(
     val year: Int? = null,
     val coverId: String? = null,
     val songCount: Int = 0,
+    val genre: String? = null,
+    /** When the server first saw it, in milliseconds. */
+    val added: Long = 0,
 )
 
 @Serializable
@@ -26,7 +29,28 @@ data class Song(
     val coverId: String? = null,
     val format: String? = null,
     val sizeBytes: Long = 0,
+    val genre: String? = null,
+    /** Loudness corrections in decibels, when the server knows them. */
+    val trackGain: Float? = null,
+    val albumGain: Float? = null,
+    val favourite: Boolean = false,
+    val added: Long = 0,
 )
+
+@Serializable
+data class Playlist(
+    val id: String,
+    val name: String,
+    /** In playlist order. A song can be here more than once. */
+    val songIds: List<String> = emptyList(),
+    /** False for lists the server fills in by itself, or that belong to someone else. */
+    val editable: Boolean = true,
+    /** The server's own mark of the last change. Null when it has none. */
+    val version: String? = null,
+)
+
+@Serializable
+data class LyricLine(val text: String, /** Null when the lyrics are not timed. */ val atMs: Long? = null)
 
 enum class ServerKind { JELLYFIN, SUBSONIC }
 
