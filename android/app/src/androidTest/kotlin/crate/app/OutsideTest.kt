@@ -1,0 +1,97 @@
+package crate.app
+
+import android.appwidget.AppWidgetHost
+import android.appwidget.AppWidgetManager
+import android.content.ComponentName
+import android.graphics.BitmapFactory
+import android.view.Gravity
+import android.view.View
+import android.widget.FrameLayout
+import android.widget.TextView
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.media3.common.MediaItem
+import androidx.media3.session.MediaBrowser
+import androidx.media3.session.SessionToken
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.google.common.util.concurrent.ListenableFuture
+import crate.app.play.PlaybackService
+import crate.app.play.PlayerWidget
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.util.concurrent.TimeUnit
+
+/** Runs signed in: the library as Android Auto browses it, and the home screen widget. */
+@RunWith(AndroidJUnit4::class)
+class OutsideTest {
+    @get:Rule
+    val ui = createAndroidComposeRule<MainActivity>()
+
+    private fun <T> main(block: () -> T): T {
+        var result: T? = null
+        ui.runOnUiThread { result = block() }
+        @Suppress("UNCHECKED_CAST")
+        return result as T
+    }
+
+    private fun <T> ListenableFuture<T>.wait(): T = get(20, TimeUnit.SECONDS)
+
+    @Test
+    fun carAndWidget() = ui.explaining {
+        ui.waitFor(hasTestTag("tab-Library"), 30_000)
+        val app = ui.activity.applicationContext
+        val browser = main { MediaBrowser.Builder(app, SessionToken(app, ComponentName(app, PlaybackService::class.java))).buildAsync() }.wait()
+        fun list(id: String) = main { browser.getChildren(id, 0, 500, null) }.wait().value!!
+
+        val root = main { browser.getLibraryRoot(null) }.wait().value!!
+        val tabs = list(root.mediaId)
+        assertEquals(listOf("Jump back in", "Playlists", "Albums", "Favourites"), tabs.map { it.mediaMetadata.title.toString() })
+        val album = list(tabs[2].mediaId).single { it.mediaMetadata.title == "Continuous" }
+        val cover = app.contentResolver.openInputStream(album.mediaMetadata.artworkUri!!)!!.use { BitmapFactory.decodeStream(it) }
+        assertTrue("a real cover", cover.width > 100)
+        val songs = list(album.mediaId)
+        assertEquals(listOf("Part 1", "Part 2", "Part 3"), songs.map { it.mediaMetadata.title.toString() })
+
+        fun choose(item: MediaItem) = main {
+            browser.setMediaItem(item)
+            browser.prepare()
+            browser.play()
+        }
+        choose(songs[1])
+        ui.waitUntil("the album plays from its second song", 20_000) {
+            ui.model.player.queue.value.entries.size == 3 && ui.model.player.now.value?.let { it.song.title == "Part 2" && it.isPlaying } == true
+        }
+        choose(MediaItem.Builder().setRequestMetadata(MediaItem.RequestMetadata.Builder().setSearchQuery("low tide").build()).build())
+        ui.waitUntil("the album that was asked for", 20_000) { ui.model.player.now.value?.song?.album == "Low Tide" }
+        choose(songs[0])
+        ui.waitUntil("the first song again", 20_000) { ui.model.player.now.value?.song?.title == "Part 1" }
+
+        val host = AppWidgetHost(app, 1)
+        val manager = AppWidgetManager.getInstance(app)
+        val id = host.allocateAppWidgetId()
+        try {
+            assertTrue(manager.bindAppWidgetIdIfAllowed(id, ComponentName(app, PlayerWidget::class.java)))
+            val widget = main {
+                host.startListening()
+                host.createView(app, id, manager.getAppWidgetInfo(id)).also {
+                    val dp = app.resources.displayMetrics.density
+                    ui.activity.addContentView(it, FrameLayout.LayoutParams(-1, (90 * dp).toInt(), Gravity.CENTER))
+                }
+            }
+            fun title() = main { widget.findViewById<TextView>(R.id.widget_title)?.text?.toString() }
+            ui.waitUntil("the song on the widget", 20_000) { title() == "Part 1" }
+            Thread.sleep(500)
+            ui.shot("16-widget")
+            main { widget.findViewById<View>(R.id.widget_next).performClick() }
+            ui.waitUntil("the next song on the widget", 20_000) { title() == "Part 2" }
+            main { widget.findViewById<View>(R.id.widget_play).performClick() }
+            ui.waitUntil("a pause from the widget", 10_000) { ui.model.player.now.value?.isPlaying == false }
+        } finally {
+            host.deleteAppWidgetId(id)
+            main { browser.release() }
+        }
+    }
+}

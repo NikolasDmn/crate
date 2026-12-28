@@ -3,6 +3,7 @@ package crate.app.play
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.media.audiofx.AudioEffect
 import android.os.SystemClock
 import androidx.annotation.VisibleForTesting
 import androidx.media3.common.AudioAttributes
@@ -18,12 +19,18 @@ import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.ShuffleOrder
 import androidx.media3.session.CacheBitmapLoader
+import androidx.media3.session.LibraryResult
+import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
-import androidx.media3.session.MediaSessionService
+import androidx.media3.session.SessionError
+import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import com.google.common.util.concurrent.SettableFuture
 import crate.app.MainActivity
 import crate.app.graph
+import crate.core.Catalog
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -31,7 +38,11 @@ import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.Executors
 import kotlin.math.pow
 
@@ -41,11 +52,11 @@ import kotlin.math.pow
  * The whole queue is handed to one ExoPlayer. It opens the next song early and
  * writes it to the same audio output, which is what makes albums gapless.
  */
-class PlaybackService : MediaSessionService() {
+class PlaybackService : MediaLibraryService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val saver = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
     private lateinit var player: ExoPlayer
-    private var session: MediaSession? = null
+    private var session: MediaLibrarySession? = null
 
     private var fade = 1f
     private var heardMs = 0L
@@ -68,11 +79,12 @@ class PlaybackService : MediaSessionService() {
         player.addListener(Listener())
         probe?.onPlayer(player)
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
-        session = MediaSession.Builder(this, player)
+        session = MediaLibrarySession.Builder(this, player, Requests())
             .setSessionActivity(open)
             .setBitmapLoader(CacheBitmapLoader(DataSourceBitmapLoader.Builder(this).setDataSourceFactory(graph.source).build()))
-            .setCallback(Requests())
             .build()
+        audioSession = player.audioSessionId
+        tellEqualiser(AudioEffect.ACTION_OPEN_AUDIO_EFFECT_CONTROL_SESSION)
         scope.launch { everySecond() }
         scope.launch { SleepTimer.sleep.collectLatest { sleep(it) } }
         scope.launch { graph.settings.choices.collectLatest { setVolume() } }
@@ -82,6 +94,9 @@ class PlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         save()
+        PlayerWidget.show(this, player.currentMediaItem?.queueEntry()?.song, false)
+        tellEqualiser(AudioEffect.ACTION_CLOSE_AUDIO_EFFECT_CONTROL_SESSION)
+        audioSession = 0
         scope.cancel()
         saver.close()
         SleepTimer.off()
@@ -92,6 +107,11 @@ class PlaybackService : MediaSessionService() {
         session = null
         super.onDestroy()
     }
+
+    // The phone's own equaliser, or an app for it, works on this sound only when it knows about it.
+    private fun tellEqualiser(action: String) = sendBroadcast(
+        Intent(action).putExtra(AudioEffect.EXTRA_AUDIO_SESSION, player.audioSessionId).putExtra(AudioEffect.EXTRA_PACKAGE_NAME, packageName),
+    )
 
     // --- Remembering the queue ---
 
@@ -141,6 +161,9 @@ class PlaybackService : MediaSessionService() {
     }
 
     private inner class Listener : Player.Listener {
+        override fun onEvents(player: Player, events: Player.Events) =
+            PlayerWidget.show(this@PlaybackService, player.currentMediaItem?.queueEntry()?.song, player.isPlaying)
+
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             heardMs = 0
             counted = false
@@ -229,13 +252,97 @@ class PlaybackService : MediaSessionService() {
     private fun ready(item: MediaItem): MediaItem =
         item.buildUpon().setUri(songUri(item.mediaId)).setCustomCacheKey(graph.downloads.key(item.mediaId)).build()
 
-    /** Controllers send songs by id. Their addresses are rebuilt here, never taken from the caller. */
-    private inner class Requests : MediaSession.Callback {
+    /**
+     * Controllers send songs by id. Their addresses are rebuilt here, never taken from the caller.
+     * Android Auto browses [CarLibrary] and sends one of its ids, or the words that were spoken.
+     */
+    private inner class Requests : MediaLibrarySession.Callback {
         override fun onAddMediaItems(
-            mediaSession: MediaSession,
-            controller: MediaSession.ControllerInfo,
-            mediaItems: MutableList<MediaItem>,
-        ): ListenableFuture<MutableList<MediaItem>> = Futures.immediateFuture(mediaItems.map { ready(it) }.toMutableList())
+            mediaSession: MediaSession, controller: MediaSession.ControllerInfo, mediaItems: MutableList<MediaItem>,
+        ): ListenableFuture<MutableList<MediaItem>> {
+            if (mediaItems.all { it.queueEntry() != null }) return Futures.immediateFuture(mediaItems.map { ready(it) }.toMutableList())
+            return later { library -> mediaItems.flatMap { item -> library?.pickFor(item)?.items().orEmpty() }.toMutableList() }
+        }
+
+        override fun onSetMediaItems(
+            mediaSession: MediaSession, controller: MediaSession.ControllerInfo, mediaItems: MutableList<MediaItem>,
+            startIndex: Int, startPositionMs: Long,
+        ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+            val asked = mediaItems.singleOrNull()?.takeIf { it.queueEntry() == null }
+                ?: return super.onSetMediaItems(mediaSession, controller, mediaItems, startIndex, startPositionMs)
+            return later { library ->
+                val pick = library?.pickFor(asked) ?: throw UnsupportedOperationException("Nothing to play")
+                pick.recent?.let(graph.settings::played)
+                player.shuffleModeEnabled = pick.shuffle
+                MediaSession.MediaItemsWithStartPosition(pick.items(), if (pick.shuffle) 0 else pick.start, 0)
+            }
+        }
+
+        // Play on a headphone, or the phone's own media card, after the app was stopped.
+        override fun onPlaybackResumption(
+            mediaSession: MediaSession, controller: MediaSession.ControllerInfo, isForPlayback: Boolean,
+        ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+            if (player.mediaItemCount == 0) return Futures.immediateFailedFuture(UnsupportedOperationException("Nothing to resume"))
+            return Futures.immediateFuture(
+                MediaSession.MediaItemsWithStartPosition(
+                    List(player.mediaItemCount) { player.getMediaItemAt(it) }, player.currentMediaItemIndex, player.currentPosition,
+                ),
+            )
+        }
+
+        override fun onGetLibraryRoot(
+            session: MediaLibrarySession, browser: MediaSession.ControllerInfo, params: LibraryParams?,
+        ): ListenableFuture<LibraryResult<MediaItem>> =
+            Futures.immediateFuture(LibraryResult.ofItem(CarLibrary(this@PlaybackService, Catalog(), emptyList()).root(), params))
+
+        override fun onGetItem(
+            session: MediaLibrarySession, browser: MediaSession.ControllerInfo, mediaId: String,
+        ): ListenableFuture<LibraryResult<MediaItem>> = later { library ->
+            library?.item(mediaId)?.let { LibraryResult.ofItem(it, null) } ?: LibraryResult.ofError(SessionError.ERROR_BAD_VALUE)
+        }
+
+        override fun onGetChildren(
+            session: MediaLibrarySession, browser: MediaSession.ControllerInfo, parentId: String, page: Int, pageSize: Int, params: LibraryParams?,
+        ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> = later { library ->
+            withContext(Dispatchers.Default) { library?.children(parentId) }?.let { page(it, page, pageSize, params) }
+                ?: LibraryResult.ofError(SessionError.ERROR_SESSION_AUTHENTICATION_EXPIRED)
+        }
+
+        override fun onSearch(
+            session: MediaLibrarySession, browser: MediaSession.ControllerInfo, query: String, params: LibraryParams?,
+        ): ListenableFuture<LibraryResult<Void>> = later { library ->
+            session.notifySearchResultChanged(browser, query, withContext(Dispatchers.Default) { library?.search(query)?.size } ?: 0, params)
+            LibraryResult.ofVoid()
+        }
+
+        override fun onGetSearchResult(
+            session: MediaLibrarySession, browser: MediaSession.ControllerInfo, query: String, page: Int, pageSize: Int, params: LibraryParams?,
+        ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> = later { library ->
+            page(withContext(Dispatchers.Default) { library?.search(query) }.orEmpty(), page, pageSize, params)
+        }
+
+        private fun page(all: List<MediaItem>, page: Int, size: Int, params: LibraryParams?) =
+            LibraryResult.ofItemList(ImmutableList.copyOf(all.drop((page.toLong() * size).coerceAtMost(all.size.toLong()).toInt()).take(size)), params)
+
+        private fun CarLibrary.pickFor(item: MediaItem) = item.requestMetadata.searchQuery?.let(::asked) ?: pick(item.mediaId)
+
+        private fun CarLibrary.Pick.items(): List<MediaItem> =
+            songs.mapIndexed { i, song -> ready(song.toMediaItem(i.toDouble(), from)) }.let { if (shuffle) it.shuffled() else it }
+
+        /** Answers once the library was read from the phone. Null when nobody is signed in. */
+        private fun <T : Any> later(answer: suspend (CarLibrary?) -> T): ListenableFuture<T> {
+            val future = SettableFuture.create<T>()
+            scope.launch {
+                try {
+                    val catalog = withTimeoutOrNull(8_000) { graph.store.value?.catalog?.filterNotNull()?.first() }
+                    future.set(answer(catalog?.let { CarLibrary(this@PlaybackService, it, graph.settings.choices.value.recent) }))
+                } catch (e: Exception) {
+                    future.setException(e)
+                    if (e is CancellationException) throw e
+                }
+            }
+            return future
+        }
     }
 
     private class Renderers(context: Context) : DefaultRenderersFactory(context) {
@@ -256,5 +363,10 @@ class PlaybackService : MediaSessionService() {
         @VisibleForTesting
         @Volatile
         var probe: Probe? = null
+
+        /** For the phone's equaliser. 0 while there is no player. */
+        @Volatile
+        var audioSession = 0
+            private set
     }
 }

@@ -23,6 +23,8 @@ data class SavedQueue(
         private val json = Json { ignoreUnknownKeys = true }
         private fun file(context: Context) = File(context.filesDir, "queue.json")
 
+        fun exists(context: Context) = file(context).exists()
+
         fun load(context: Context): SavedQueue? =
             runCatching { json.decodeFromString<SavedQueue>(file(context).readText()) }.getOrNull()
 

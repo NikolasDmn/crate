@@ -1,5 +1,8 @@
 package crate.app.ui
 
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.media.audiofx.AudioEffect
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -32,6 +35,7 @@ import crate.app.Page
 import crate.app.data.Choices
 import crate.app.data.PhoneCopy
 import crate.app.has
+import crate.app.play.PlaybackService
 
 @Composable
 fun DownloadsScreen(model: AppModel) {
@@ -114,6 +118,24 @@ fun OptionsScreen(model: AppModel) {
         item {
             Toggle("Even volume", "Louder songs are turned down to match. Albums keep their own quiet and loud parts.", choices.evenVolume) { on ->
                 model.graph.settings.change { it.copy(evenVolume = on) }
+            }
+        }
+        item {
+            // Not every phone has one. Then there is nothing to show.
+            val context = LocalContext.current
+            val equaliser = remember {
+                Intent(AudioEffect.ACTION_DISPLAY_AUDIO_EFFECT_CONTROL_PANEL)
+                    .putExtra(AudioEffect.EXTRA_AUDIO_SESSION, PlaybackService.audioSession)
+                    .putExtra(AudioEffect.EXTRA_PACKAGE_NAME, context.packageName)
+                    .putExtra(AudioEffect.EXTRA_CONTENT_TYPE, AudioEffect.CONTENT_TYPE_MUSIC)
+                    .takeIf { it.resolveActivity(context.packageManager) != null }
+            }
+            if (equaliser != null) Choice("Equaliser", "Opens the one that came with your phone") {
+                try {
+                    context.startActivity(equaliser)
+                } catch (e: ActivityNotFoundException) {
+                    model.say("Your phone’s equaliser didn’t open")
+                }
             }
         }
         item { Heading("Library") }
