@@ -14,11 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -30,9 +26,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -43,7 +36,6 @@ import crate.app.play.NowPlaying
 import crate.app.play.coverId
 import crate.app.play.crateAlbum
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PlayerScreen(model: AppModel, now: NowPlaying) {
     val tone = coverTone(now.metadata.coverId)
@@ -79,26 +71,15 @@ fun PlayerScreen(model: AppModel, now: NowPlaying) {
             val position = position(model, now)
             val length = now.durationMs.coerceAtLeast(1).toFloat()
             val shown = dragged ?: position.toFloat().coerceIn(0f, length)
-            val colors = SliderDefaults.colors(activeTrackColor = Paper, inactiveTrackColor = Paper.copy(alpha = 0.28f))
-            Slider(
-                value = shown,
-                onValueChange = { dragged = it },
-                onValueChangeFinished = {
-                    dragged?.let { player.seek(it.toLong()) }
+            SeekBar(
+                fraction = shown / length,
+                description = "${clock(shown.toLong())} of ${clock(now.durationMs)}",
+                onDrag = { dragged = it * length },
+                onSeek = {
+                    player.seek((it * length).toLong())
                     dragged = null
                 },
-                valueRange = 0f..length,
-                modifier = Modifier.padding(top = 8.dp).semantics {
-                    contentDescription = "Position"
-                    stateDescription = "${clock(shown.toLong())} of ${clock(now.durationMs)}"
-                },
-                thumb = { Box(Modifier.size(16.dp).background(Paper, CircleShape)) },
-                track = {
-                    SliderDefaults.Track(
-                        it, Modifier.height(5.dp), colors = colors, thumbTrackGapSize = 0.dp,
-                        drawStopIndicator = null,
-                    )
-                },
+                modifier = Modifier.padding(top = 8.dp),
             )
             Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
                 Label(clock(shown.toLong()), size = 14.sp, color = soft)
