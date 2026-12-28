@@ -119,7 +119,13 @@ def start_jellyfin():
     call(f"{base}/Library/VirtualFolders?name=Music&collectionType=music&refreshLibrary=true",
          {"LibraryOptions": {"EnableInternetProviders": False, "PathInfos": [{"Path": "/music"}]}}, headers)
 
+    asked = {"at": time.time()}
+
     def scanned():
+        # A scan asked for while Jellyfin is still settling in can be dropped.
+        if time.time() - asked["at"] > 20:
+            asked["at"] = time.time()
+            call(f"{base}/Library/Refresh", headers=headers, method="POST")
         items = call(f"{base}/Items?userId={user['User']['Id']}&recursive=true&includeItemTypes=Audio", headers=headers)
         return items["TotalRecordCount"] == 15
 
