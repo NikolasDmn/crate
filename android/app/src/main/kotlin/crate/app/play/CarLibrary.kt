@@ -143,6 +143,7 @@ class CarLibrary(private val context: Context, private val catalog: Catalog, pri
         private const val ALBUM = "album/"
         private const val PLAYLIST = "playlist/"
         private const val SONG = "song/"
+        val LISTS = listOf(RECENT, PLAYLISTS, ALBUMS, FAVOURITES)
         private const val SHUFFLE = "shuffle"
     }
 }

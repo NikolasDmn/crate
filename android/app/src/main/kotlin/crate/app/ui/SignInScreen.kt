@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -46,12 +47,20 @@ import crate.app.AppModel
 import crate.app.R
 
 @Composable
-fun SignInScreen(model: AppModel) {
-    var address by rememberSaveable { mutableStateOf("") }
-    var name by rememberSaveable { mutableStateOf("") }
-    var password by remember { mutableStateOf("") } // never written to saved state
-    val send = { model.signIn(address, name, password) }
-
+fun SignInScreen(model: AppModel, another: Boolean = false) {
+    if (another) {
+        Column(Modifier.fillMaxSize().statusBarsPadding().imePadding().verticalScroll(rememberScrollState())) {
+            TopBar("Add a server", model::back)
+            Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
+                Label(
+                    "Each server keeps its own library, playlists, downloads and queue. Switch between them in Settings.",
+                    color = Muted, lines = 4,
+                )
+                Form(model)
+            }
+        }
+        return
+    }
     Column(
         Modifier.fillMaxSize().imePadding().systemBarsPadding().verticalScroll(rememberScrollState())
             .padding(horizontal = 22.dp, vertical = 48.dp),
@@ -64,6 +73,17 @@ fun SignInScreen(model: AppModel) {
             "Connect Jellyfin, Navidrome or another Subsonic server. That’s all crate needs.",
             color = Muted, lines = 4,
         )
+        Form(model)
+    }
+}
+
+@Composable
+private fun Form(model: AppModel) {
+    var address by rememberSaveable { mutableStateOf("") }
+    var name by rememberSaveable { mutableStateOf("") }
+    var password by remember { mutableStateOf("") } // never written to saved state
+    val send = { model.signIn(address, name, password) }
+    Column {
         Field("Server address", address, { address = it }, KeyboardType.Uri, hint = "music.example.com")
         Field("Name", name, { name = it }, KeyboardType.Text, fill = ContentType.Username)
         Field("Password", password, { password = it }, KeyboardType.Password, fill = ContentType.Password, last = true, onDone = send)

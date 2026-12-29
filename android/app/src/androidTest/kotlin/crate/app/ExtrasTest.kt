@@ -16,7 +16,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.net.URL
 
-/** Runs last, signed in: the optional crate server from testservers/crate_server.py, from first link to disconnecting. */
+/** Runs signed in: the optional crate server from testservers/crate_server.py, from first link to disconnecting. */
 @RunWith(AndroidJUnit4::class)
 class ExtrasTest {
     @get:Rule

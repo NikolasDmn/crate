@@ -19,6 +19,7 @@ adb shell appwidget grantbind --package "$app" --user 0
 run OutsideTest
 adb shell am force-stop "$app"
 run ExtrasTest
+run ServersTest
 adb pull "/sdcard/Android/data/$app/files/shots" "$out/" || true
 adb logcat -d >"$out/log.txt"
 grep "crate-test:" "$out/log.txt" || true
@@ -27,3 +28,4 @@ grep -q "^OK (" "$out/ListeningTest.txt"
 grep -q "^OK (" "$out/ResumeTest.txt"
 grep -q "^OK (" "$out/OutsideTest.txt"
 grep -q "^OK (" "$out/ExtrasTest.txt"
+grep -q "^OK (" "$out/ServersTest.txt"

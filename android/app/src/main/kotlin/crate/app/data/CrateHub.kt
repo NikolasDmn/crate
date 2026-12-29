@@ -32,19 +32,20 @@ data class KeepTask(
     val problem: String? = null,
 )
 
-/** The optional crate server: whether this phone is connected, and songs being kept through it. */
-class CrateHub(context: Context, private val graph: Graph, private val secrets: SecretStore) {
-    private val prefs = context.getSharedPreferences("crate-server", Context.MODE_PRIVATE)
+/** The optional crate server: whether this phone is connected, and songs being kept through it. Each account has its own. */
+class CrateHub(private val context: Context, private val graph: Graph, private val secrets: SecretStore) {
+    private var account: String? = null
+    private var prefs = prefsOf(null)
 
-    private val _server = MutableStateFlow(load())
+    private val _server = MutableStateFlow<CrateServer?>(null)
     val server: StateFlow<CrateServer?> = _server.asStateFlow()
 
-    private val _extras = MutableStateFlow(read<Extras>("extras") ?: Extras())
+    private val _extras = MutableStateFlow(Extras())
 
     /** What to show in the app. Nothing at all without a crate server. */
     val extras: StateFlow<Extras> = _extras.asStateFlow()
 
-    private val _tasks = MutableStateFlow(read<List<KeepTask>>("tasks").orEmpty())
+    private val _tasks = MutableStateFlow(emptyList<KeepTask>())
     val tasks: StateFlow<List<KeepTask>> = _tasks.asStateFlow()
 
     private val _news = MutableSharedFlow<String>(extraBufferCapacity = 8)
@@ -52,7 +53,22 @@ class CrateHub(context: Context, private val graph: Graph, private val secrets: 
 
     private var working: Job? = null
 
-    private fun load(): CrateServer? = secrets.read(LINK)
+    private fun prefsOf(account: String?) = context.getSharedPreferences("crate-server-$account", Context.MODE_PRIVATE)
+
+    private val field get() = "crate-server-$account"
+
+    /** Shows what this account is connected to. The songs on their way for the last one wait until it is back. */
+    fun use(account: String?) {
+        if (account == this.account) return
+        working?.cancel()
+        this.account = account
+        prefs = prefsOf(account)
+        _server.value = if (account == null) null else load()
+        _extras.value = read<Extras>("extras") ?: Extras()
+        _tasks.value = read<List<KeepTask>>("tasks").orEmpty()
+    }
+
+    private fun load(): CrateServer? = secrets.read(field)
         ?.let { runCatching { Json.decodeFromString<CrateLink>(it) }.getOrNull() }
         ?.let { CrateServer(it, graph.http) }
 
@@ -60,8 +76,10 @@ class CrateHub(context: Context, private val graph: Graph, private val secrets: 
         prefs.getString(name, null)?.let { runCatching { Json.decodeFromString<T>(it) }.getOrNull() }
 
     suspend fun connect(address: String, code: String) {
+        val mine = account
         val link = CrateServer.connect(address, code, "${Build.MANUFACTURER} ${Build.MODEL}", graph.http)
-        secrets.write(LINK, Json.encodeToString(link))
+        if (account != mine) return
+        secrets.write(field, Json.encodeToString(link))
         _server.value = CrateServer(link, graph.http)
         refresh()
     }
@@ -70,8 +88,11 @@ class CrateHub(context: Context, private val graph: Graph, private val secrets: 
     suspend fun refresh() {
         val crate = _server.value ?: return
         try {
-            show(crate.extras())
+            val extras = crate.extras()
+            if (_server.value !== crate) return
+            show(extras)
         } catch (e: ServerError.WrongLogin) {
+            if (_server.value !== crate) return
             forget()
             _news.tryEmit("This phone was disconnected on your crate server")
         } catch (e: ServerError) {
@@ -93,7 +114,7 @@ class CrateHub(context: Context, private val graph: Graph, private val secrets: 
 
     private fun forget() {
         working?.cancel()
-        secrets.clear(LINK)
+        secrets.clear(field)
         prefs.edit { clear() }
         _server.value = null
         _extras.value = Extras()
@@ -150,6 +171,7 @@ class CrateHub(context: Context, private val graph: Graph, private val secrets: 
             } catch (e: ServerError) {
                 Keeping.Failed(e.message ?: "That didn't work")
             }
+            if (_server.value !== crate) return true
             when (state) {
                 Keeping.Working -> Unit
                 is Keeping.Failed -> {
@@ -165,16 +187,14 @@ class CrateHub(context: Context, private val graph: Graph, private val secrets: 
     private suspend fun arrived(videoId: String, songId: String) {
         // Read again: it may have been put on another playlist while it was on its way.
         val task = _tasks.value.firstOrNull { it.song.id == videoId } ?: return
+        val mine = account
         graph.sync.sync(everything = true).join()
+        if (account != mine) return
         val store = graph.store.value ?: return
         task.playlists.forEach { id -> store.editPlaylist(id) { if (songId in it) it else it + songId } }
         drop(task)
         if (task.playlists.isNotEmpty()) graph.sync.soon()
         if (task.download) store.catalog.value?.song(songId)?.let { graph.downloads.download(listOf(it)) }
         _news.tryEmit("${task.song.title} is in your library")
-    }
-
-    private companion object {
-        const val LINK = "crate-server"
     }
 }

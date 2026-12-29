@@ -59,6 +59,9 @@ class PlaybackService : MediaLibraryService() {
     private lateinit var player: ExoPlayer
     private var session: MediaLibrarySession? = null
 
+    /** The account the queue belongs to. Empty while there is none, or while queues are being swapped. */
+    private var account = ""
+
     private var fade = 1f
     private var heardMs = 0L
     private var counted = false
@@ -76,7 +79,8 @@ class PlaybackService : MediaLibraryService() {
             .build()
         // Shuffling really reorders the queue, so the queue page always shows what comes next.
         player.setShuffleOrder(ShuffleOrder.UnshuffledShuffleOrder(0))
-        restore()
+        restore(SavedQueue.load(this, graph.accountKey))
+        account = graph.accountKey
         player.addListener(Listener())
         probe?.onPlayer(player)
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
@@ -87,6 +91,7 @@ class PlaybackService : MediaLibraryService() {
         audioSession = player.audioSessionId
         tellEqualiser(AudioEffect.ACTION_OPEN_AUDIO_EFFECT_CONTROL_SESSION)
         scope.launch { everySecond() }
+        scope.launch { graph.session.collectLatest { if (graph.accountKey != account) swap(graph.accountKey) } }
         scope.launch { SleepTimer.sleep.collectLatest { sleep(it) } }
         scope.launch { graph.settings.choices.collectLatest { setVolume() } }
     }
@@ -116,8 +121,8 @@ class PlaybackService : MediaLibraryService() {
 
     // --- Remembering the queue ---
 
-    private fun restore() {
-        val saved = SavedQueue.load(this)?.takeIf { it.account == graph.accountKey && it.entries.isNotEmpty() } ?: return
+    private fun restore(saved: SavedQueue?) {
+        if (saved == null || saved.entries.isEmpty()) return
         player.repeatMode = saved.repeat
         player.shuffleModeEnabled = saved.shuffle
         player.setMediaItems(
@@ -126,14 +131,29 @@ class PlaybackService : MediaLibraryService() {
         )
     }
 
+    /** Another account is on screen: its queue comes back where it stopped, and this one is put away. */
+    private suspend fun swap(to: String) {
+        if (graph.account(account) != null) save()
+        account = ""
+        SleepTimer.off()
+        player.stop()
+        player.clearMediaItems()
+        player.shuffleModeEnabled = false
+        val saved = withContext(saver) { SavedQueue.load(this@PlaybackService, to) }
+        if (player.mediaItemCount == 0) restore(saved)
+        account = to
+        CarLibrary.LISTS.forEach { session?.notifyChildrenChanged(it, Int.MAX_VALUE, null) }
+    }
+
     private fun save() {
+        val account = account.ifEmpty { return }
         val entries = (0 until player.mediaItemCount).mapNotNull { player.getMediaItemAt(it).queueEntry() }
         val queue = if (entries.isEmpty()) null else SavedQueue(
-            graph.accountKey, entries.map { SavedQueue.Entry(it.song, it.place, it.from, it.added) },
+            entries.map { SavedQueue.Entry(it.song, it.place, it.from, it.added) },
             player.currentMediaItemIndex, player.currentPosition, player.shuffleModeEnabled, player.repeatMode,
         )
         val context = applicationContext
-        saver.executor.execute { runCatching { SavedQueue.save(context, queue) } }
+        saver.executor.execute { runCatching { SavedQueue.save(context, account, queue) } }
     }
 
     // --- Every second while playing: count the play, now and then save the position ---
@@ -190,6 +210,7 @@ class PlaybackService : MediaLibraryService() {
         // Not from inside this callback: other listeners would then hear of each step only
         // after the last one, and the session stops the app over a queue that doesn't match.
         override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
+            if (account.isEmpty()) return // A queue that comes back is already in its order.
             scope.launch(Dispatchers.Main) { if (player.shuffleModeEnabled == shuffleModeEnabled) reorder(shuffleModeEnabled) }
         }
     }

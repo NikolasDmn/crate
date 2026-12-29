@@ -42,6 +42,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -247,7 +248,7 @@ fun Confirm(title: String, text: String, action: String, keep: String, onDone: (
     containerColor = Raised,
     title = { Label(title, size = 20.sp, weight = FontWeight.Bold, lines = 2) },
     text = { Label(text, color = Muted, lines = 6) },
-    confirmButton = { TextButton({ onDone(true) }) { Label(action, weight = FontWeight.Bold) } },
+    confirmButton = { TextButton({ onDone(true) }, Modifier.testTag("confirm-yes")) { Label(action, weight = FontWeight.Bold) } },
     dismissButton = { TextButton({ onDone(false) }) { Label(keep) } },
 )
 
