@@ -68,7 +68,7 @@ class ServersTest {
             graph.accountKey != firstKey && ui.model.catalog.value?.songs?.isNotEmpty() == true
         }
         ui.waitFor(hasText("Recently added"), 20_000)
-        assertEquals("Jellyfin", graph.session.value!!.serverName.take(8))
+        assertEquals("http://10.0.2.2:8096", graph.session.value!!.baseUrl.trimEnd('/'))
         ui.waitUntil("the first server's queue is put away", 15_000) { ui.model.player.queue.value.entries.isEmpty() }
         assertTrue(graph.downloads.copies.value.isEmpty())
         assertTrue(graph.settings.choices.value.recent.isEmpty())
