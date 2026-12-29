@@ -71,7 +71,8 @@ class DiaryTest {
         ui.shot("27-plays-waiting")
 
         URL("http://10.0.2.2:8124/test/busy?on=false").readText()
-        ui.waitUntil("both arrive after the second", 90_000) { titles() == listOf("Song 1", "Song 2") && waiting().isEmpty() }
+        // The songs are three seconds long, so the third may have been played by now too.
+        ui.waitUntil("both arrive after the second", 90_000) { titles().take(2) == listOf("Song 1", "Song 2") && waiting().isEmpty() }
         ui.runOnUiThread { ui.model.player.toggle() }
         val at = arrived().map { it.getLong("listened_at") }
         assertTrue("started at $at, test at $before", at[0] in before - 2..before + 15 && at[1] > at[0])

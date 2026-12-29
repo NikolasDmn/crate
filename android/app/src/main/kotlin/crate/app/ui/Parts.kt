@@ -1,10 +1,15 @@
 package crate.app.ui
 
 import androidx.annotation.DrawableRes
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -48,6 +53,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.graphics.ColorUtils
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.palette.graphics.Palette
 import coil3.SingletonImageLoader
 import coil3.compose.AsyncImage
@@ -78,10 +84,15 @@ fun IconButton(
     icon: Dp = 24.dp,
     size: Dp = 48.dp,
     fill: Color = Color.Transparent,
-) = Box(
-    modifier.size(size).clip(CircleShape).background(fill).clickable(role = Role.Button, onClick = onClick),
-    contentAlignment = Alignment.Center,
-) { Icon(id, name, color = color, size = icon) }
+) {
+    val touch = remember { MutableInteractionSource() }
+    val ground by animateColorAsState(fill, label = "fill")
+    Box(
+        modifier.size(size).gives(touch).clip(CircleShape).background(ground)
+            .clickable(touch, LocalIndication.current, role = Role.Button, onClick = onClick).semantics { contentDescription = name },
+        contentAlignment = Alignment.Center,
+    ) { ChangingIcon(id, color, icon) }
+}
 
 /** An album cover. Albums without one get the crate mark on a plain ground. */
 @Composable
@@ -114,7 +125,8 @@ fun coverTone(coverId: String?): Color {
             Color(ColorUtils.HSLToColor(hsl))
         }
     }
-    return tone
+    // Slides from one song's colour to the next.
+    return animateColorAsState(tone, tween(450), label = "tone").value
 }
 
 fun Color.shade(amount: Float) = Color(red * amount, green * amount, blue * amount, 1f)
@@ -183,7 +195,7 @@ fun Line(
     color: Color = Paper,
     onLongClick: (() -> Unit)? = null,
     end: @Composable RowScope.() -> Unit = {},
-    picture: @Composable () -> Unit,
+    picture: @Composable BoxScope.() -> Unit,
 ) = Row(
     modifier.fillMaxWidth().heightIn(min = 62.dp)
         .combinedClickable(role = Role.Button, onLongClick = onLongClick, onClick = onClick).padding(start = 16.dp),
@@ -206,7 +218,13 @@ fun SongLine(model: AppModel, song: Song, copy: PhoneCopy?, playing: Boolean, me
             CopyMark(copy)
             IconButton(R.drawable.ic_more, "More for ${song.title}", { model.menu = menu }, color = Muted, icon = 22.dp)
         },
-    ) { CoverArt(song.coverId) }
+    ) {
+        CoverArt(song.coverId)
+        if (playing) Box(Modifier.matchParentSize().clip(RoundedCornerShape(6.dp))) {
+            val now by model.player.now.collectAsStateWithLifecycle()
+            PlayingBars(now?.isPlaying == true)
+        }
+    }
 
 @Composable
 fun CopyMark(copy: PhoneCopy?) {

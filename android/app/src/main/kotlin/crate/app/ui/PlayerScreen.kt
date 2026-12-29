@@ -1,5 +1,9 @@
 package crate.app.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -64,19 +68,28 @@ import kotlinx.coroutines.delay
 fun PlayerScreen(model: AppModel, now: NowPlaying) {
     val tone = coverTone(now.song.coverId)
     var sleeping by remember { mutableStateOf(false) }
+    val pull = rememberPullDown()
+    // Opened again while it was still on its way down.
+    LaunchedEffect(model.playerOpen) { if (model.playerOpen) pull.offset.snapTo(0f) }
     Box(
-        Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(tone, tone.shade(0.7f), tone.shade(0.35f))))
+        Modifier.fillMaxSize().graphicsLayer { translationY = pull.offset.value }
+            .background(Brush.verticalGradient(listOf(tone, tone.shade(0.7f), tone.shade(0.35f))))
             // Taps between the buttons must not reach the page underneath.
             .pointerInput(Unit) {},
     ) {
-        when {
-            model.queueOpen -> QueuePage(model, now, tone)
-            model.lyricsOpen -> LyricsPage(model, now)
-            else -> NowPage(model, now) { sleeping = true }
+        val face = if (model.queueOpen) Face.QUEUE else if (model.lyricsOpen) Face.LYRICS else Face.SONG
+        AnimatedContent(face, Modifier.fillMaxSize(), { overlay(opening = targetState != Face.SONG) }, label = "player") {
+            when (it) {
+                Face.QUEUE -> QueuePage(model, now, tone)
+                Face.LYRICS -> LyricsPage(model, now)
+                Face.SONG -> NowPage(model, now, pull) { sleeping = true }
+            }
         }
         if (sleeping) SleepSheet { sleeping = false }
     }
 }
+
+private enum class Face { SONG, QUEUE, LYRICS }
 
 @Composable
 private fun Top(name: String, close: () -> Unit, title: @Composable (Modifier) -> Unit, end: @Composable () -> Unit) =
@@ -98,8 +111,10 @@ private fun BesideOrBelow(modifier: Modifier, wide: Boolean, cover: @Composable 
     }
 }
 
+private data class Picture(val entry: String, val index: Int, val coverId: String?)
+
 @Composable
-private fun NowPage(model: AppModel, now: NowPlaying, sleep: () -> Unit) {
+private fun NowPage(model: AppModel, now: NowPlaying, pull: PullDown, sleep: () -> Unit) {
     val problem by model.player.problem.collectAsStateWithLifecycle()
     val catalog by model.catalog.collectAsStateWithLifecycle()
     val queue by model.player.queue.collectAsStateWithLifecycle()
@@ -123,8 +138,20 @@ private fun NowPage(model: AppModel, now: NowPlaying, sleep: () -> Unit) {
             IconButton(R.drawable.ic_more, "More", { model.menu = SongMenu(song) })
         }
         BesideOrBelow(Modifier.weight(1f), wide, { modifier ->
-            Box(modifier.padding(top = 8.dp), Alignment.Center) {
-                CoverArt(song.coverId, Modifier.shadow(24.dp, RoundedCornerShape(12.dp)), 12.dp)
+            val playing = now.isPlaying || now.isLoading
+            val scale by animateFloatAsState(if (playing) 1f else 0.9f, spring(0.7f, Spring.StiffnessLow), label = "cover")
+            AnimatedContent(
+                Picture(now.entry.entry, queue.index, song.coverId),
+                modifier.pullsDown(pull) { model.playerOpen = false }.skipsSideways(player::previous, player::next),
+                transitionSpec = { deeper(targetState.index >= initialState.index) }, contentAlignment = Alignment.Center,
+                contentKey = { it.entry }, label = "cover",
+            ) { shown ->
+                Box(Modifier.padding(top = 8.dp), Alignment.Center) {
+                    CoverArt(
+                        shown.coverId,
+                        Modifier.graphicsLayer { scaleX = scale; scaleY = scale }.shadow(24.dp, RoundedCornerShape(12.dp)), 12.dp,
+                    )
+                }
             }
         }) {
             Row(Modifier.padding(top = 20.dp), verticalAlignment = Alignment.CenterVertically) {

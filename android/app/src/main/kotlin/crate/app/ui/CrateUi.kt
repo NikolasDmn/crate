@@ -1,9 +1,12 @@
 package crate.app.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
@@ -73,8 +76,9 @@ fun CrateUi(model: AppModel) {
                 val covered = with(LocalDensity.current) { below.toDp() }
                 Box(Modifier.weight(1f).consumeWindowInsets(PaddingValues(bottom = covered))) { Pages(model) }
                 Column(Modifier.onSizeChanged { below = it.height }) {
-                    now?.takeIf { room != Room.WIDE }?.let {
-                        if (it.isPlaying || model.tab != Tab.HOME || model.pages.isNotEmpty()) MiniPlayer(model, it)
+                    val small = now?.takeIf { room != Room.WIDE && (it.isPlaying || model.tab != Tab.HOME || model.pages.isNotEmpty()) }
+                    AnimatedVisibility(small != null, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+                        now?.let { MiniPlayer(model, it) }
                     }
                     if (room == Room.PHONE) Tabs(model)
                 }
@@ -94,10 +98,24 @@ fun CrateUi(model: AppModel) {
 private fun Pages(model: AppModel) {
     // Keeps scroll positions of pages underneath.
     val holder = rememberSaveableStateHolder()
-    val page = model.pages.lastOrNull()
-    holder.SaveableStateProvider(if (page == null) model.tab.name else "${model.pages.size} $page") {
-        when (page) {
-            null -> when (model.tab) {
+    AnimatedContent(
+        Place(model.tab, model.pages.size, model.pages.lastOrNull()), Modifier.fillMaxSize(),
+        transitionSpec = { if (initialState.depth == targetState.depth) swap() else deeper(targetState.depth > initialState.depth) },
+        contentKey = { it.key }, label = "pages",
+    ) { place -> holder.SaveableStateProvider(place.key) { Shown(model, place) } }
+}
+
+/** Where someone is: a tab, and how many pages deep. */
+private data class Place(val tab: Tab, val depth: Int, val page: Page?) {
+    val key get() = if (page == null) tab.name else "$depth $page"
+}
+
+@Composable
+private fun Shown(model: AppModel, place: Place) {
+    // While one page moves over another, taps meant for the new one must not reach the old one.
+    Box(Modifier.fillMaxSize().background(Ground)) {
+        when (val page = place.page) {
+            null -> when (place.tab) {
                 Tab.HOME -> HomeScreen(model)
                 Tab.SEARCH -> SearchScreen(model)
                 Tab.LIBRARY -> LibraryScreen(model)
@@ -185,10 +203,14 @@ fun MiniPlayer(model: AppModel, now: NowPlaying) {
             .clickable(onClickLabel = "Open player") { model.playerOpen = true }.testTag("mini-player"),
     ) {
         Row(Modifier.fillMaxSize().padding(start = 9.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            CoverArt(now.song.coverId, Modifier.size(44.dp))
-            Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                Label(now.song.title, size = 15.sp, weight = FontWeight.SemiBold)
-                Label(now.song.artist, size = 14.sp, color = Paper.copy(alpha = 0.82f))
+            AnimatedContent(now.song, Modifier.weight(1f), { swap() }, contentKey = { it.id }, label = "song") { song ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CoverArt(song.coverId, Modifier.size(44.dp))
+                    Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                        Label(song.title, size = 15.sp, weight = FontWeight.SemiBold)
+                        Label(song.artist, size = 14.sp, color = Paper.copy(alpha = 0.82f))
+                    }
+                }
             }
             val playing = now.isPlaying || now.isLoading
             IconButton(if (playing) R.drawable.ic_pause else R.drawable.ic_play, if (playing) "Pause" else "Play", model.player::toggle)
