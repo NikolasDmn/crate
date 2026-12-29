@@ -1,0 +1,154 @@
+package crate.core
+
+import kotlinx.coroutines.delay
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+
+/** This phone's own key to a crate server. */
+@Serializable
+data class CrateLink(val baseUrl: String, val key: String) {
+    override fun toString() = "CrateLink($baseUrl)"
+}
+
+/** What the crate server has switched on. */
+@Serializable
+data class Extras(val youtube: Boolean = false)
+
+/** Songs from YouTube are ordinary [Song]s with an id of their own kind. No music server knows them. */
+private const val VIDEO = "yt:"
+val Song.isVideo get() = isVideo(id)
+fun isVideo(songId: String) = songId.startsWith(VIDEO)
+
+/** How far a song is on its way into the library. */
+sealed interface Keeping {
+    data object Working : Keeping
+
+    /** The id of the song on the music server. */
+    data class Ready(val songId: String) : Keeping
+    data class Failed(val why: String) : Keeping
+}
+
+/** The optional crate server. The player works the same without one. */
+class CrateServer(val link: CrateLink, private val http: OkHttpClient) {
+    private val base = link.baseUrl.toHttpUrl()
+    val authHeader = "Bearer ${link.key}"
+
+    /** True for addresses that may be sent this phone's key. */
+    fun owns(url: HttpUrl) = url.scheme == base.scheme && url.host == base.host && url.port == base.port &&
+        url.encodedPath.startsWith(base.encodedPath + API)
+
+    suspend fun extras(): Extras = Extras(youtube = get("about").bool("youtube") == true)
+
+    /** Songs on YouTube Music that the library does not have. */
+    suspend fun searchVideos(typed: String): List<Song> =
+        (get("youtube/search", "q" to typed)["songs"] as? JsonArray).orEmpty().map { it.jsonObject }.mapNotNull { found ->
+            val artist = found.str("artist") ?: "Unknown artist"
+            Song(
+                id = VIDEO + (found.str("video_id") ?: return@mapNotNull null),
+                title = found.str("title") ?: "Unknown title",
+                artist = artist, albumArtist = artist,
+                albumId = "", album = found.str("album") ?: "YouTube",
+                durationMs = found.long("duration_ms") ?: 0,
+                coverId = found.str("art")?.takeIf { it.startsWith("https://") },
+            )
+        }
+
+    /** Waits until crate has fetched the song, and returns where its audio is. */
+    suspend fun audioOf(songId: String): HttpUrl {
+        val video = songId.removePrefix(VIDEO)
+        repeat(FETCH_TRIES) {
+            val state = post("youtube/$video/fetch")
+            when (state.str("status")) {
+                "ready" -> return url("youtube/$video/audio")
+                "error" -> throw ServerError.Failed(state.str("error") ?: "YouTube gave no audio for that song")
+            }
+            delay(FETCH_PAUSE_MS)
+        }
+        throw ServerError.Failed("YouTube is taking too long")
+    }
+
+    /** Starts putting a song in the library, or looks how far it is. */
+    suspend fun keep(song: Song): Keeping {
+        val state = post("youtube/${song.id.removePrefix(VIDEO)}/keep") { put("title", song.title); put("artist", song.artist) }
+        return when (state.str("status")) {
+            "ready" -> Keeping.Ready(state.str("item_id") ?: throw ServerError.Failed("The crate server gave no song"))
+            "error" -> Keeping.Failed(state.str("error") ?: "That didn't work")
+            else -> Keeping.Working
+        }
+    }
+
+    /** Makes the server forget this phone's key. */
+    suspend fun leave() {
+        http.ask(request("device").delete().build()) { _, _ -> }
+    }
+
+    private suspend fun get(path: String, vararg query: Pair<String, String>) = send(request(path, *query).build())
+
+    private suspend fun post(path: String, body: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit = {}) =
+        send(request(path).post(buildJsonObject(body).toString().toRequestBody(JSON)).build())
+
+    private fun url(path: String, vararg query: Pair<String, String>) = address(base, path).newBuilder()
+        .apply { query.forEach { (name, value) -> addQueryParameter(name, value) } }.build()
+
+    private fun request(path: String, vararg query: Pair<String, String>) =
+        Request.Builder().url(url(path, *query)).header("Authorization", authHeader)
+
+    private suspend fun send(request: Request) = http.ask(request) { response, body ->
+        when (response.code) {
+            401 -> throw ServerError.WrongLogin()
+            404 -> throw ServerError.Gone()
+        }
+        read(response, body)
+    }
+
+    companion object {
+        private const val API = "app/api/"
+        private const val FETCH_PAUSE_MS = 700L
+        private const val FETCH_TRIES = 200
+        private val JSON = "application/json".toMediaType()
+
+        private fun address(base: HttpUrl, path: String) = base.newBuilder().addPathSegments(API + path).build()
+
+        private fun read(response: okhttp3.Response, body: String): JsonObject {
+            val answer = parse(response, body) as? JsonObject ?: throw ServerError.Failed("Not a crate server's answer")
+            if (!response.isSuccessful) {
+                throw ServerError.Failed((answer["detail"] as? JsonPrimitive)?.content ?: "The crate server answered ${response.code}")
+            }
+            return answer
+        }
+
+        /** Swaps a one-time [code] for this phone's own key. */
+        suspend fun connect(typedAddress: String, code: String, phone: String, http: OkHttpClient): CrateLink {
+            val candidates = ServerAddress.candidates(typedAddress)
+            if (candidates.isEmpty()) throw ServerError.BadAddress()
+            var failure: ServerError? = null
+            for (base in candidates) {
+                val body = buildJsonObject { put("code", code.trim()); put("name", phone) }
+                val request = Request.Builder().url(address(base, "pair")).post(body.toString().toRequestBody(JSON)).build()
+                try {
+                    val key = http.ask(request) { response, text ->
+                        if (response.code == 404 || response.code == 405) throw ServerError.Failed("There’s no crate server at that address, or it needs an update.")
+                        read(response, text).str("key")
+                    } ?: throw ServerError.Failed("The crate server gave no key")
+                    return CrateLink(base.toString(), key)
+                } catch (e: ServerError.Unreachable) {
+                    failure = failure ?: e
+                } catch (e: ServerError.NotSecure) {
+                    failure = failure ?: e
+                }
+            }
+            throw failure!!
+        }
+    }
+}

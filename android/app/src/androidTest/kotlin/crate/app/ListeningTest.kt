@@ -164,13 +164,14 @@ class ListeningTest {
         ui.tapText("Paper Moons")
         ui.tapButton("Play album")
         ui.waitUntil(20_000) { ear.isPlaying }
+        ui.runOnUiThread { ui.model.player.toggle() } // the songs are shorter than the steps below
+        ui.waitUntil(10_000) { !ear.isPlaying }
         ui.tapTab("Library")
         ui.tapText("Albums")
         ui.tapText("Field Notes")
         ui.tapButton("More for Song 3")
         ui.tapText("Add to queue")
         ui.tap(hasTestTag("mini-player"))
-        ui.tapButton("Pause")
         ui.tapButton("Queue")
         ui.waitFor(hasText("Added by you"))
         ui.shot("11-queue")

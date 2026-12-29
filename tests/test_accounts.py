@@ -356,7 +356,7 @@ def test_parallel_guesses_cannot_pass_the_limit():
 
     auth_api._failures.clear()
     with ThreadPoolExecutor(20) as pool:
-        allowed = list(pool.map(lambda _: auth_api._take_try(("1.2.3.4", "nick")), range(100)))
+        allowed = list(pool.map(lambda _: auth_api.take_try(("1.2.3.4", "nick")), range(100)))
     assert sum(allowed) == auth_api._MAX_FAILURES
     auth_api._failures.clear()
 

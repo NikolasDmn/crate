@@ -290,3 +290,12 @@ body.fetching .mini-progress i { width: 100% !important; animation: pulse 1s eas
 .upgrade { flex-wrap: wrap; }
 .upgrade-actions { display: flex; flex-basis: 100%; justify-content: flex-end; }
 .upgrade .row-text span { white-space: normal; }
+
+/* phones and extras */
+.panel { padding: 0 1rem 2rem; max-width: 34rem; }
+.panel p { margin: .8rem 0; line-height: 1.5; }
+.panel .qr { display: block; width: 220px; height: 220px; margin: 1rem 0; border-radius: 6px; background: #fff; }
+.panel .pair-code { font-size: 1.6rem; letter-spacing: .08em; font-weight: 700; user-select: all; }
+.extra { display: flex; gap: 1rem; align-items: center; justify-content: space-between; cursor: pointer; }
+.extra span span { display: block; color: var(--muted); font-size: .8rem; margin-top: .3rem; line-height: 1.45; }
+.extra input { width: 24px; height: 24px; flex: none; accent-color: var(--accent); }

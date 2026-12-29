@@ -16,6 +16,7 @@ import crate.core.Catalog
 import crate.core.Playlist
 import crate.core.ServerError
 import crate.core.Song
+import crate.core.isVideo
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -38,6 +39,7 @@ sealed interface Page {
     data object Favourites : Page
     data object Downloads : Page
     data object Options : Page
+    data object Crate : Page
 }
 
 enum class Shelf(val label: String) {
@@ -183,9 +185,11 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
 
     fun createPlaylist(name: String, songs: List<Song>) {
         if (name.isBlank()) return
-        graph.store.value?.createPlaylist(name, songs.map { it.id })
+        val (videos, own) = songs.partition { it.isVideo }
+        val id = graph.store.value?.createPlaylist(name, own.map { it.id }) ?: return
         graph.sync.soon()
-        say(if (songs.isEmpty()) "Made $name" else "Added to $name")
+        videos.forEach { graph.crate.keep(it, id) }
+        say(if (songs.isEmpty()) "Made $name" else if (videos.isEmpty()) "Added to $name" else ON_THE_WAY)
     }
 
     fun rename(list: Playlist, name: String) {
@@ -194,7 +198,61 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
         graph.sync.soon()
     }
 
-    fun addTo(list: Playlist, songs: List<Song>) = edit(list, "Added to ${list.name}") { ids -> ids + songs.map { it.id } }
+    fun addTo(list: Playlist, songs: List<Song>) {
+        val (videos, own) = songs.partition { it.isVideo }
+        if (own.isNotEmpty()) edit(list, "Added to ${list.name}") { ids -> ids + own.map { it.id } }
+        videos.forEach { graph.crate.keep(it, list.id) }
+        if (videos.isNotEmpty()) say(ON_THE_WAY)
+    }
+
+    /** Puts a song from YouTube in the library. */
+    fun keepVideo(song: Song, download: Boolean = false) {
+        graph.crate.keep(song, download = download)
+        say(ON_THE_WAY)
+    }
+
+    // --- The optional crate server ---
+
+    var crateAddress by mutableStateOf("")
+    var crateCode by mutableStateOf("")
+    var connecting by mutableStateOf(false)
+        private set
+    var crateProblem by mutableStateOf<String?>(null)
+        private set
+
+    /** Fills in the form from a scanned code. */
+    fun offerCrate(address: String, code: String) {
+        crateAddress = address.take(300)
+        crateCode = code.take(40)
+        crateProblem = null
+        if (graph.session.value != null) open(Page.Crate)
+    }
+
+    fun connectCrate() {
+        if (connecting) return
+        connecting = true
+        crateProblem = null
+        viewModelScope.launch {
+            try {
+                graph.crate.connect(crateAddress, crateCode)
+                crateAddress = ""
+                crateCode = ""
+                say("Connected to crate")
+            } catch (e: ServerError) {
+                crateProblem = if (e is ServerError.Unreachable) "Can’t reach that address. Check it and your connection." else explain(e)
+            } finally {
+                connecting = false
+            }
+        }
+    }
+
+    fun refreshCrate() {
+        viewModelScope.launch { graph.crate.refresh() }
+    }
+
+    init {
+        viewModelScope.launch { graph.crate.news.collect { say(it) } }
+    }
 
     fun removeFrom(listId: String, index: Int, songId: String) {
         val list = catalog.value?.playlists?.firstOrNull { it.id == graph.store.value?.settled(listId) } ?: return
@@ -247,7 +305,7 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
             "That server has no working https. If you trust the network, type http:// in front of the address."
         is ServerError.NotAMusicServer -> "There’s no Jellyfin or Subsonic server at that address."
         is ServerError.LoginPageInFront ->
-            "A web page answered instead of your music server. If a login page sits in front of it, use an address that skips it."
+            "A web page answered instead of your server. If a login page sits in front of it, use an address that skips it."
         is ServerError.WrongLogin -> "The server didn’t accept that name and password."
         else -> problem.message ?: "Something went wrong."
     }
@@ -260,6 +318,8 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
 
     override fun onCleared() = player.release()
 }
+
+private const val ON_THE_WAY = "On its way to your library. It shows up when it’s there."
 
 /** The songs of this list that are on the phone. */
 fun Map<String, PhoneCopy>.has(song: Song) = this[song.id]?.state == PhoneCopy.State.DONE

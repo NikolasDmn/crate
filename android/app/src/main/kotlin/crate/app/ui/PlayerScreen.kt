@@ -5,8 +5,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.displayCutoutPadding
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -32,6 +35,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -50,6 +54,7 @@ import crate.app.play.Sleep
 import crate.app.play.SleepTimer
 import crate.core.LyricLine
 import crate.core.ServerError
+import crate.core.isVideo
 
 @Composable
 fun PlayerScreen(model: AppModel, now: NowPlaying) {
@@ -77,6 +82,18 @@ private fun Top(name: String, close: () -> Unit, title: @Composable (Modifier) -
         end()
     }
 
+/** The cover above the controls, or next to them when the screen is wider than it is high. */
+@Composable
+private fun BesideOrBelow(modifier: Modifier, wide: Boolean, cover: @Composable (Modifier) -> Unit, controls: @Composable ColumnScope.() -> Unit) {
+    if (wide) Row(modifier.padding(horizontal = 26.dp), Arrangement.spacedBy(32.dp), Alignment.CenterVertically) {
+        cover(Modifier.weight(1f).fillMaxHeight().padding(bottom = 16.dp))
+        Column(Modifier.weight(1f).widthIn(max = 480.dp), content = controls)
+    } else Column(modifier.widthIn(max = 480.dp).padding(horizontal = 26.dp), Arrangement.SpaceEvenly) {
+        cover(Modifier.weight(1f, fill = false))
+        controls()
+    }
+}
+
 @Composable
 private fun NowPage(model: AppModel, now: NowPlaying, sleep: () -> Unit) {
     val problem by model.player.problem.collectAsStateWithLifecycle()
@@ -86,8 +103,10 @@ private fun NowPage(model: AppModel, now: NowPlaying, sleep: () -> Unit) {
     val player = model.player
     val song = catalog?.song(now.song.id) ?: now.song
     val soft = Paper.copy(alpha = 0.82f)
+    // A phone on its side, or a tablet.
+    val wide = LocalWindowInfo.current.containerSize.let { it.width > it.height }
 
-    Column(Modifier.fillMaxSize().systemBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(Modifier.fillMaxSize().systemBarsPadding().displayCutoutPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
         Top("Close player", { model.playerOpen = false }, {
             val album = catalog?.album(song.albumId)
             Box(
@@ -96,16 +115,17 @@ private fun NowPage(model: AppModel, now: NowPlaying, sleep: () -> Unit) {
                 Alignment.Center,
             ) { Label(now.entry.from.ifEmpty { song.album }, size = 15.sp, weight = FontWeight.SemiBold) }
         }) { IconButton(R.drawable.ic_more, "More", { model.menu = SongMenu(song) }) }
-        Column(Modifier.weight(1f).widthIn(max = 480.dp).padding(horizontal = 26.dp), Arrangement.SpaceEvenly) {
-            Box(Modifier.weight(1f, fill = false).padding(top = 8.dp), Alignment.Center) {
+        BesideOrBelow(Modifier.weight(1f), wide, { modifier ->
+            Box(modifier.padding(top = 8.dp), Alignment.Center) {
                 CoverArt(song.coverId, Modifier.shadow(24.dp, RoundedCornerShape(12.dp)), 12.dp)
             }
+        }) {
             Row(Modifier.padding(top = 20.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Label(song.title, size = 25.sp, weight = FontWeight.Bold, lines = 2)
                     Label(song.artist, Modifier.padding(top = 3.dp), 17.sp, color = soft)
                 }
-                IconButton(
+                if (!song.isVideo) IconButton(
                     if (song.favourite) R.drawable.ic_heart_full else R.drawable.ic_heart,
                     if (song.favourite) "Remove from favourites" else "Add to favourites", { model.favourite(song) }, icon = 27.dp,
                 )
@@ -168,7 +188,7 @@ private fun NowPage(model: AppModel, now: NowPlaying, sleep: () -> Unit) {
                 IconButton(R.drawable.ic_queue, "Queue", { model.queueOpen = true })
             }
         }
-        queue.upcoming.firstOrNull()?.let { next ->
+        queue.upcoming.firstOrNull()?.takeIf { !wide }?.let { next ->
             Row(
                 Modifier.padding(horizontal = 10.dp, vertical = 8.dp).fillMaxWidth().height(60.dp).clip(RoundedCornerShape(14.dp))
                     .background(Paper.copy(alpha = 0.08f)).clickable(onClickLabel = "Open queue") { model.queueOpen = true }

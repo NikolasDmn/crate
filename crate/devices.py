@@ -1,0 +1,112 @@
+"""Phones that may use crate without the browser's sign-in.
+
+A signed-in person asks for a code and types or scans it on the phone, which
+swaps it for its own key. A code works once, for ten minutes. Only hashes are
+stored, so neither a code nor a key can be read back.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import secrets
+import time
+from dataclasses import dataclass
+
+from . import accounts, db, media
+
+CODE_SECONDS = 600
+# No letters or digits that look alike.
+_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+_CODE_LENGTH = 10
+
+
+@dataclass(frozen=True)
+class Device:
+    id: int
+    name: str
+    created_at: float
+    seen_at: float | None
+
+
+def _hash(value: str) -> str:
+    return hashlib.sha256(value.encode()).hexdigest()
+
+
+def _plain(code: str) -> str:
+    return "".join(c for c in code.upper() if c.isalnum())
+
+
+def new_code(who: accounts.Viewer) -> str:
+    """A fresh code for this person. Their earlier one stops working."""
+    code = "".join(secrets.choice(_ALPHABET) for _ in range(_CODE_LENGTH))
+    now = time.time()
+    with db.get_conn() as conn:
+        conn.execute("DELETE FROM device_codes WHERE expires_at < ? OR user_id = ?", (now, who.user_id))
+        conn.execute(
+            "INSERT INTO device_codes (code_hash, user_id, user_name, expires_at) VALUES (?, ?, ?, ?)",
+            (_hash(code), who.user_id, who.name, now + CODE_SECONDS),
+        )
+    return f"{code[:5]}-{code[5:]}"
+
+
+def pair(code: str, name: str) -> str | None:
+    """The new device's key, or None if the code is wrong, used or too old."""
+    key = secrets.token_urlsafe(32)
+    now = time.time()
+    with db.get_conn() as conn:
+        # Deleting is the claim, so two phones can't both use one code.
+        row = conn.execute(
+            "DELETE FROM device_codes WHERE code_hash = ? AND expires_at > ? RETURNING user_id, user_name",
+            (_hash(_plain(code)), now),
+        ).fetchone()
+        if row is None:
+            return None
+        conn.execute(
+            "INSERT INTO devices (key_hash, user_id, user_name, name, created_at) VALUES (?, ?, ?, ?, ?)",
+            (_hash(key), row["user_id"], row["user_name"], name.strip()[:60] or "Phone", now),
+        )
+    return key
+
+
+def viewer(key: str) -> accounts.Viewer | None:
+    """Who the phone with this key belongs to, or None if it isn't allowed in."""
+    now = time.time()
+    with db.get_conn() as conn:
+        row = conn.execute(
+            "SELECT id, user_id, user_name, seen_at FROM devices WHERE key_hash = ?", (_hash(key),)
+        ).fetchone()
+        if row is None:
+            return None
+        if now - (row["seen_at"] or 0) > 3600:
+            conn.execute("UPDATE devices SET seen_at = ? WHERE id = ?", (now, row["id"]))
+    if not accounts.enabled():
+        return accounts.EVERYONE
+    if not row["user_id"]:
+        return None  # paired while accounts were off, so it belongs to nobody
+    try:
+        account = next((a for a in accounts.server_accounts() if a.id == row["user_id"]), None)
+    except media.LookupFailed:
+        # Server down: still theirs, but without admin rights.
+        account = media.Account(id=row["user_id"], name=row["user_name"])
+    return accounts.viewer_for(account) if account else None
+
+
+def of(who: accounts.Viewer) -> list[Device]:
+    """This person's phones. With accounts off, everybody's."""
+    where, args = ("", ()) if who.owner is None else ("WHERE user_id = ?", (who.user_id,))
+    with db.get_conn() as conn:
+        rows = conn.execute(
+            f"SELECT id, name, created_at, seen_at FROM devices {where} ORDER BY created_at DESC", args
+        ).fetchall()
+    return [Device(**dict(r)) for r in rows]
+
+
+def forget(who: accounts.Viewer, device_id: int) -> bool:
+    where, args = ("", ()) if who.owner is None else (" AND user_id = ?", (who.user_id,))
+    with db.get_conn() as conn:
+        return conn.execute(f"DELETE FROM devices WHERE id = ?{where}", (device_id, *args)).rowcount > 0
+
+
+def forget_key(key: str) -> None:
+    with db.get_conn() as conn:
+        conn.execute("DELETE FROM devices WHERE key_hash = ?", (_hash(key),))

@@ -30,6 +30,7 @@ import com.google.common.util.concurrent.SettableFuture
 import crate.app.MainActivity
 import crate.app.graph
 import crate.core.Catalog
+import crate.core.isVideo
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -152,7 +153,7 @@ class PlaybackService : MediaLibraryService() {
             // Half the song, or four minutes of a long one.
             if (!counted && length > 0 && heardMs >= minOf(length / 2, 240_000)) {
                 counted = true
-                player.currentMediaItem?.queueEntry()?.let { entry ->
+                player.currentMediaItem?.queueEntry()?.takeIf { !it.song.isVideo }?.let { entry ->
                     graph.store.value?.addPlay(entry.song.id)
                     graph.sync.soon()
                 }

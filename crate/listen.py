@@ -25,6 +25,7 @@ from . import (
     downloader,
     events,
     fingerprint,
+    integrations,
     m3u,
     matching,
     media,
@@ -180,6 +181,10 @@ def merge_artists(library: list[dict], youtube: list[dict]) -> list[dict]:
     return library + [{**a, "owned": False} for a in youtube if matching.normalize(a["name"]) not in have]
 
 
+def _nothing(_term: str) -> dict:
+    return {"songs": [], "albums": [], "artists": []}
+
+
 def search(term: str) -> dict:
     """{songs, albums, artists, unavailable}. If one source is down the other
     still answers, and `unavailable` says which one is missing."""
@@ -195,7 +200,7 @@ def search(term: str) -> dict:
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         lib_f = pool.submit(ask_library)
-        yt_f = pool.submit(ytmusic.search, term)
+        yt_f = pool.submit(ytmusic.search if integrations.youtube() else _nothing, term)
         try:
             lib = lib_f.result()
         except media.LookupFailed as exc:
@@ -213,6 +218,19 @@ def search(term: str) -> dict:
         "artists": merge_artists(lib["artists"], yt["artists"]),
         "unavailable": unavailable,
     }
+
+
+def youtube_songs(term: str) -> list[dict]:
+    """Songs on YouTube Music, without the ones the library already has."""
+    try:
+        found = ytmusic.search(term)["songs"]
+    except ytmusic.SearchFailed as exc:
+        raise AddError("YouTube Music didn't answer. Try again in a moment.") from exc
+    return [
+        {k: song.get(k) for k in ("video_id", "title", "artist", "album", "duration_ms", "art")}
+        for song in found
+        if song.get("video_id") and _indexed_owner(song) is None
+    ]
 
 
 def album(ref: str) -> dict:
@@ -581,11 +599,11 @@ def _fingerprint_owner(video_id: str, path: Path, duration_ms: int | None):
         return None
 
 
-def add_video(slug: str, video_id: str, report: Report) -> str:
-    """Add a YouTube song to a playlist. Returns a sentence saying what
-    happened. Order of preference: already in the pool, the user's own copy
-    found by name, a fresh download that the audio fingerprint then checks
-    against the library."""
+def obtain(video_id: str, report: Report) -> dict:
+    """Make sure a YouTube song is here, and return it as a playlist item with
+    `how` it was found. Order of preference: already in the pool, the user's
+    own copy found by name, a fresh download that the audio fingerprint then
+    checks against the library."""
     core._require_migrated()
     if not VIDEO_ID_RE.match(video_id):
         raise AddError("That isn't a YouTube song id.")
@@ -594,7 +612,7 @@ def add_video(slug: str, video_id: str, report: Report) -> str:
     with db.get_conn() as conn:
         pooled = db.get_pool_track(conn, video_id) is not None
     if pooled:
-        return _added(slug, {"source": "pool", "video_id": video_id}, "from your crate")
+        return {"source": "pool", "video_id": video_id, "how": "from your crate"}
 
     report("matching", "Looking in your library…")
     entries = downloader.list_playlist_entries(url)
@@ -606,7 +624,7 @@ def add_video(slug: str, video_id: str, report: Report) -> str:
     if video_id in external:
         with downloader.pool_lock():
             downloader.add_to_archive(video_id)
-        return _added(slug, {"source": "external", "external_id": external[video_id]}, "from your library")
+        return {"source": "external", "external_id": external[video_id], "how": "from your library"}
 
     report("downloading", "Downloading…")
     with downloader.pool_lock():
@@ -632,8 +650,14 @@ def add_video(slug: str, video_id: str, report: Report) -> str:
         _discard_fresh_download(track.video_id)
         with downloader.pool_lock():
             downloader.add_to_archive(video_id)
-        return _added(slug, {"source": "external", "external_id": external_id}, "from your library")
-    return _added(slug, {"source": "pool", "video_id": track.video_id}, "downloaded")
+        return {"source": "external", "external_id": external_id, "how": "from your library"}
+    return {"source": "pool", "video_id": track.video_id, "how": "downloaded"}
+
+
+def add_video(slug: str, video_id: str, report: Report) -> str:
+    """Add a YouTube song to a playlist. Returns a sentence saying what happened."""
+    item = obtain(video_id, report)
+    return _added(slug, item, item.pop("how"))
 
 
 def _added(slug: str, item: dict, how: str) -> str:

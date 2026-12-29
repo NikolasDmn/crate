@@ -28,11 +28,15 @@ class MainActivity : ComponentActivity() {
         take(intent)
     }
 
-    // "Play ... on crate", said to the phone's assistant.
+    // The link behind the code a crate server shows. It only fills in the form:
+    // any web page can open a link, so connecting is left to the person.
     private fun take(intent: Intent?) {
         if (intent?.action == MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH) {
             if (model.graph.session.value != null) model.player.ask(intent.getStringExtra(SearchManager.QUERY).orEmpty())
+            return
         }
+        val link = intent?.data?.takeIf { it.scheme == "crate" && it.host == "connect" } ?: return
+        model.offerCrate(link.getQueryParameter("server").orEmpty(), link.getQueryParameter("code").orEmpty())
     }
 
     override fun onStart() {
@@ -41,6 +45,7 @@ class MainActivity : ComponentActivity() {
         model.player.connect()
         model.graph.downloads.resume()
         model.sync()
+        model.refreshCrate()
     }
 
     override fun onStop() {

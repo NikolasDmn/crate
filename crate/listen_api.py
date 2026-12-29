@@ -8,7 +8,9 @@ import hashlib
 import logging
 import re
 from pathlib import Path
+from urllib.parse import quote
 
+import segno
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from fastapi.responses import (
     FileResponse,
@@ -20,7 +22,8 @@ from fastapi.responses import (
 from mutagen.id3 import ID3
 from pydantic import BaseModel
 
-from . import __version__, accounts, db, downloader, health, listen, maloja, media, trash, upgrade_requests, upgrades, ytmusic
+from . import __version__, accounts, db, devices, downloader, health, integrations, listen, maloja, media, trash, upgrade_requests, upgrades, ytmusic
+from .config import settings
 
 log = logging.getLogger(__name__)
 router = APIRouter()
@@ -106,6 +109,8 @@ def album(ref: str):
     # The id ends up in a server URL: nothing that could change the path.
     if not _ALBUM_REF.match(ref):
         raise HTTPException(404, "unknown album")
+    if ref.startswith("yt:"):
+        integrations.require_youtube()
     try:
         return listen.album(ref)
     except ValueError:
@@ -141,7 +146,7 @@ def playlist_tracks(slug: str, request: Request):
         raise HTTPException(404, "playlist not found")
 
 
-@router.get("/listen/api/playlists/{slug}/recommendations")
+@router.get("/listen/api/playlists/{slug}/recommendations", dependencies=[Depends(integrations.require_youtube)])
 def recommendations(slug: str, request: Request, refresh: bool = False):
     _own(request, slug)
     try:
@@ -166,6 +171,7 @@ def add(slug: str, body: AddBody, request: Request, background_tasks: Background
         except listen.AddError as exc:
             raise HTTPException(502, str(exc))
 
+    integrations.require_youtube()
     if not listen.VIDEO_ID_RE.match(body.video_id or ""):
         raise HTTPException(400, "bad video id")
     with db.get_conn() as conn:
@@ -378,7 +384,7 @@ _AUDIO_TYPES = {".wav": "audio/wav", ".m4a": "audio/mp4", ".mp4": "audio/mp4", "
                 ".opus": "audio/ogg", ".ogg": "audio/ogg", ".mp3": "audio/mpeg"}
 
 
-@router.post("/listen/api/fetch/{video_id}")
+@router.post("/listen/api/fetch/{video_id}", dependencies=[Depends(integrations.require_youtube)])
 def fetch(video_id: str):
     """Start making a YouTube song playable (or join a fetch already running)."""
     try:
@@ -387,7 +393,7 @@ def fetch(video_id: str):
         raise HTTPException(400, str(exc))
 
 
-@router.get("/listen/api/fetch/{video_id}")
+@router.get("/listen/api/fetch/{video_id}", dependencies=[Depends(integrations.require_youtube)])
 def fetch_status(video_id: str):
     """Where a fetch stands: idle, fetching, ready (with `src`) or error."""
     try:
@@ -425,3 +431,55 @@ def pool_cover(video_id: str):
         media_type=apics[0].mime or "image/jpeg",
         headers={"Cache-Control": "public, max-age=86400"},
     )
+
+
+# --- phones and switches ---------------------------------------------------------
+
+
+def _public_address(request: Request) -> str:
+    """Where this browser reached crate, for the phone to use."""
+    if settings.public_url.strip():
+        return settings.public_url.strip().rstrip("/")
+    scheme = request.headers.get("x-forwarded-proto", request.url.scheme).split(",")[0].strip()
+    host = request.headers.get("x-forwarded-host", request.headers.get("host", "")).split(",")[0].strip()
+    return f"{scheme if scheme in ('http', 'https') else 'https'}://{host}"
+
+
+@router.get("/listen/api/devices")
+def device_list(request: Request):
+    return [
+        {"id": d.id, "name": d.name, "at": d.created_at, "seen": d.seen_at}
+        for d in devices.of(accounts.viewer(request))
+    ]
+
+
+@router.post("/listen/api/devices/code")
+def device_code(request: Request):
+    """A one-time code, and the same as a link and a QR picture for the app."""
+    code = devices.new_code(accounts.viewer(request))
+    address = _public_address(request)
+    link = f"crate://connect?server={quote(address, safe='')}&code={code}"
+    picture = segno.make(link, error="m").svg_data_uri(scale=6, border=3, dark="#000", light="#fff")
+    return {"code": code, "address": address, "link": link, "qr": picture, "seconds": devices.CODE_SECONDS}
+
+
+@router.delete("/listen/api/devices/{device_id}")
+def device_forget(device_id: int, request: Request):
+    if not devices.forget(accounts.viewer(request), device_id):
+        raise HTTPException(404, "no such phone")
+    return {"status": "forgotten"}
+
+
+class Switch(BaseModel):
+    on: bool
+
+
+@router.get("/listen/api/integrations")
+def integration_list():
+    return {"youtube": integrations.youtube()}
+
+
+@router.post("/listen/api/integrations/youtube", dependencies=_ADMIN)
+def switch_youtube(body: Switch):
+    integrations.switch(integrations.YOUTUBE, body.on)
+    return integration_list()

@@ -21,19 +21,20 @@
       <form id="search-form" role="search">
         <div class="slot"><input id="q" type="search" placeholder="songs, albums, artists" autocomplete="off" autocapitalize="off" enterkeyhint="search" aria-label="Search"></div>
       </form>
-      <div id="results"><p class="hint">Search your library and YouTube Music together. Songs you already own come first.</p></div>
+      <div id="results"><p class="hint">Search your library.</p></div>
     </section>
 
     <section id="view-playlists" class="view" hidden>
       <header class="top"><h1>Playlists</h1></header>
       <button id="upgrades-alert" class="hint warn alert" hidden></button>
-      <form id="import-form" class="slot import">
+      <form id="import-form" class="slot import" hidden>
         <input id="import-url" type="url" inputmode="url" placeholder="paste a youtube playlist link&hellip;" autocomplete="off" aria-label="YouTube playlist link">
         <button type="submit" class="btn">Pull</button>
       </form>
       <div id="playlists" class="grid"></div>
       <div id="upgrades" class="upgrades" hidden></div>
-      <p class="foot"><a href="/classic">Classic crate page</a></p>
+      <p class="foot"><button type="button" class="ghost" id="connect-phone">Connect phone</button> <button type="button" class="ghost" id="extras" hidden>Extras</button></p>
+      <p class="foot" id="classic" hidden><a href="/classic">Classic crate page</a></p>
       <p class="foot" id="account" hidden>Signed in as <span id="account-name"></span> <button type="button" class="ghost" id="sign-out">Sign out</button></p>
     </section>
 

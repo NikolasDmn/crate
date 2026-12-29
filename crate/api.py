@@ -15,11 +15,13 @@ from pydantic import BaseModel
 from . import (
     __version__,
     accounts,
+    app_api,
     auth_api,
     core,
     db,
     events,
     fingerprint,
+    integrations,
     jobs,
     listen_api,
     m3u,
@@ -77,6 +79,7 @@ app.mount("/static", StaticFiles(directory=WEB_DIR / "static"), name="static")
 templates = Jinja2Templates(directory=WEB_DIR / "templates")
 app.include_router(listen_api.router)
 app.include_router(auth_api.router)
+app.include_router(app_api.router)
 app.add_middleware(accounts.AccountsMiddleware)
 
 
@@ -111,6 +114,7 @@ def index(request: Request):
             # new markup.
             "version": __version__,
             "admin": accounts.viewer(request).admin,
+            "youtube": integrations.youtube(),
         },
     )
 
@@ -152,7 +156,10 @@ async def event_stream(request: Request):
     return StreamingResponse(gen(), media_type="text/event-stream")
 
 
-@app.post("/jobs")
+_YOUTUBE = [Depends(integrations.require_youtube)]
+
+
+@app.post("/jobs", dependencies=_YOUTUBE)
 def submit_job(payload: SubmitUrl, request: Request, background_tasks: BackgroundTasks):
     owner = accounts.viewer(request).new_owner
     with db.get_conn() as conn:
@@ -215,7 +222,7 @@ def playlist_cover(slug: str, request: Request):
     return FileResponse(path)
 
 
-@app.post("/playlists/{slug}/sync")
+@app.post("/playlists/{slug}/sync", dependencies=_YOUTUBE)
 def set_sync(slug: str, payload: SyncToggle, request: Request):
     with db.get_conn() as conn:
         playlist = accounts.own_playlist(conn, accounts.viewer(request), slug)
@@ -225,7 +232,7 @@ def set_sync(slug: str, payload: SyncToggle, request: Request):
     return {"slug": slug, "synced": payload.enabled}
 
 
-@app.post("/playlists/{slug}/check")
+@app.post("/playlists/{slug}/check", dependencies=_YOUTUBE)
 def check_now(slug: str, request: Request, background_tasks: BackgroundTasks):
     with db.get_conn() as conn:
         playlist = accounts.own_playlist(conn, accounts.viewer(request), slug)

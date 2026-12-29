@@ -8,6 +8,22 @@ All notable changes to this project are documented here. Format follows
 
 ### Added
 
+- Connect phone: a one-time code (typed, or scanned as a QR code) lets the
+  Android app use this server's extras with its own key, without the browser's
+  sign-in. Phones can be disconnected on the same page. See "The phone app" in
+  the README for the path a login proxy has to let through.
+- A switch for YouTube, under Extras on the Playlists tab (admins). Off on a new
+  install; a server that is updated keeps it on. While it is off there is no
+  trace of YouTube on the listen page, and playlist syncs and daily mixes pause.
+- `/app/api` for the phone app: search YouTube Music, play a song, and keep one
+  in the library. A kept song is never pruned.
+
+### Fixed
+
+- A wrong setting for one scheduled job no longer stops crate from starting.
+
+### Added
+
 - `android/`: a native Android player for Jellyfin and Subsonic servers, as a
   test build. Gapless playback with the screen off, search, an editable queue,
   playlists that sync both ways and can be changed offline, favourites, lyrics,

@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 
 from apscheduler.schedulers.background import BackgroundScheduler
 
-from . import accounts, daily, db, fingerprint, health, jobs, lidarr, maloja, media, trash, upgrade_requests, upgrades
+from . import accounts, daily, db, fingerprint, health, integrations, jobs, lidarr, maloja, media, trash, upgrade_requests, upgrades
 from .config import settings
 
 log = logging.getLogger(__name__)
@@ -30,6 +30,8 @@ def _run_check(playlist_slug: str, owner: str = "") -> bool:
 
 
 def _check_due_playlists() -> None:
+    if not integrations.youtube():
+        return
     with db.get_conn() as conn:
         due = db.due_for_sync(conn, settings.sync_interval_hours)
     for playlist in due:
@@ -127,6 +129,8 @@ DAILY_RETRY_HOURS = 2
 
 
 def _run_daily(retry: bool = True) -> None:
+    if not integrations.youtube():
+        return  # the mixes' new songs come from there
     try:
         daily.run()
         health.record("daily", not daily.last_errors(), daily.last_errors())
@@ -152,26 +156,31 @@ def _fingerprinting_possible() -> bool:
     return media.is_configured() and bool(settings.external_library_id_list)
 
 
-def start() -> BackgroundScheduler:
-    global _scheduler
-    if _scheduler is not None:
-        return _scheduler
-    _scheduler = BackgroundScheduler(timezone="UTC")
+def _add_sync() -> None:
     _scheduler.add_job(
         _check_due_playlists,
         "interval",
         minutes=settings.scheduler_poll_minutes,
         id="sync_check_poll",
     )
+
+
+def _add_owners() -> None:
     if accounts.enabled() and settings.media_server.strip().lower() == "navidrome":
         _scheduler.add_job(
             _assign_owners, "interval", minutes=2, id="playlist_owners",
             max_instances=1, coalesce=True,
         )
+
+
+def _add_trash() -> None:
     _scheduler.add_job(
         _empty_trash, "interval", hours=6, id="empty_trash",
         max_instances=1, coalesce=True, next_run_time=datetime.now(timezone.utc),
     )
+
+
+def _add_fingerprints() -> None:
     fingerprint.allow_indexing()
     if _fingerprinting_possible():
         # First run starts right away; after that, only new items are
@@ -186,6 +195,9 @@ def start() -> BackgroundScheduler:
             coalesce=True,
             next_run_time=datetime.now(timezone.utc),
         )
+
+
+def _add_upgrade_picks() -> None:
     if maloja.configured():
         # Daily at the configured local hour, plus once on start so the page
         # isn't empty until tomorrow.
@@ -205,6 +217,9 @@ def start() -> BackgroundScheduler:
             run_date=datetime.now(timezone.utc) + timedelta(seconds=30),
             id="upgrade_picks_start",
         )
+
+
+def _add_auto_swap() -> None:
     if settings.auto_swap_enabled and _fingerprinting_possible():
         # Later than the index's own first run, so it has a head start.
         _scheduler.add_job(
@@ -216,12 +231,17 @@ def start() -> BackgroundScheduler:
             coalesce=True,
             next_run_time=datetime.now(timezone.utc) + timedelta(minutes=30),
         )
+
+
+def _add_requests() -> None:
     if lidarr.configured():
         _scheduler.add_job(
             _follow_requests, "interval", minutes=15, id="flac_requests",
             max_instances=1, coalesce=True,
         )
 
+
+def _add_daily() -> None:
     if settings.daily_enabled and settings.listenbrainz_user:
         from apscheduler.triggers.cron import CronTrigger
 
@@ -234,6 +254,22 @@ def start() -> BackgroundScheduler:
             coalesce=True,
         )
         log.info("daily mixes at %s %s", settings.daily_time, settings.daily_timezone)
+
+
+def start() -> BackgroundScheduler:
+    global _scheduler
+    if _scheduler is not None:
+        return _scheduler
+    _scheduler = BackgroundScheduler(timezone="UTC")
+    for add in (
+        _add_sync, _add_owners, _add_trash, _add_fingerprints,
+        _add_upgrade_picks, _add_auto_swap, _add_requests, _add_daily,
+    ):
+        # A wrong setting for one extra must not stop crate, or the others.
+        try:
+            add()
+        except Exception:  # noqa: BLE001
+            log.exception("a scheduled job is off because of its settings (%s)", add.__name__.removeprefix("_add_"))
     _scheduler.start()
     log.info(
         "scheduler started: polling every %.1f min for playlists due (default interval %.1fh)",

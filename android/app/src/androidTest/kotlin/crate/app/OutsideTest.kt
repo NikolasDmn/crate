@@ -8,6 +8,7 @@ import android.view.Gravity
 import android.view.View
 import android.widget.FrameLayout
 import android.widget.TextView
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.media3.common.MediaItem
@@ -92,6 +93,20 @@ class OutsideTest {
         } finally {
             host.deleteAppWidgetId(id)
             main { browser.release() }
+        }
+
+        ui.tapTab("Library")
+        ui.tap(hasTestTag("mini-player"))
+        ui.waitFor(hasContentDescription("Close player"))
+        shell("settings put system accelerometer_rotation 0")
+        shell("settings put system user_rotation 1")
+        try {
+            ui.waitUntil("the phone on its side", 15_000) { app.resources.displayMetrics.let { it.widthPixels > it.heightPixels } }
+            Thread.sleep(2_000)
+            ui.waitFor(hasContentDescription("Queue"))
+            ui.shot("17-sideways")
+        } finally {
+            shell("settings put system user_rotation 0")
         }
     }
 }

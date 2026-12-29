@@ -58,6 +58,7 @@ YouTube-playlist workflow specifically.
 - [Configuration reference](#configuration-reference)
 - [Keeping yt-dlp current](#keeping-yt-dlp-current)
 - [Web UI](#web-ui)
+- [The phone app](#the-phone-app)
 - [CLI reference](#cli-reference)
 - [HTTP API reference](#http-api-reference)
 - [Jellyfin integration](#jellyfin-integration)
@@ -507,6 +508,29 @@ crate migrate [--dry-run] [--rollback]
 crate --version
     Print the installed version and exit.
 ```
+
+## The phone app
+
+`android/` holds the native player. It talks to Jellyfin or Navidrome directly
+and needs no crate server. Connecting it to one adds the server's extras: for
+now, searching, playing and keeping songs from YouTube.
+
+1. On the Playlists tab, press **Connect phone**, then **Show a code**.
+2. Scan the picture with the phone's camera, or type the address and code in the
+   app under Settings, Crate server. A code works once, for ten minutes.
+
+The app then uses its own key, stored here only as a hash. Disconnect a phone on
+the same page to cut it off. With accounts on, the phone sees what its owner may
+see, and loses access when that account is removed from the media server.
+
+If a login proxy such as Authentik guards crate, let the path `/app/api/` through
+without its login page (in Authentik: the proxy provider's **Unauthenticated
+Paths**, `^/app/api/.*`). Crate checks the phone's key on every request there, and
+wrong codes are limited to eight per ten minutes. Set `PUBLIC_URL` if the address
+shown with the code isn't the one your phone can reach.
+
+YouTube has a switch under **Extras** on the Playlists tab, for admins. It starts
+off on a new install.
 
 ## Listen page
 

@@ -44,7 +44,10 @@ import crate.app.AppModel
 import crate.app.Page
 import crate.app.R
 import crate.core.Found
+import crate.core.ServerError
+import crate.core.Song
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 private enum class Kind(val label: String) { ALL("All"), SONGS("Songs"), ALBUMS("Albums"), ARTISTS("Artists"), PLAYLISTS("Playlists") }
@@ -61,6 +64,22 @@ fun SearchScreen(model: AppModel) {
     LaunchedEffect(model.typed, catalog, kind) {
         val all = catalog ?: return@LaunchedEffect
         found = withContext(Dispatchers.Default) { all.search(model.typed, if (kind == Kind.ALL) 6 else 200) }
+    }
+
+    // Only with a crate server that has YouTube switched on.
+    val extras by model.graph.crate.extras.collectAsStateWithLifecycle()
+    var videos by remember { mutableStateOf<Result<List<Song>>?>(null) }
+    LaunchedEffect(model.typed.trim(), extras) {
+        videos = null
+        val typed = model.typed.trim()
+        val crate = model.graph.crate.server.value
+        if (!extras.youtube || crate == null || typed.length < 2) return@LaunchedEffect
+        delay(500) // until typing pauses
+        videos = try {
+            Result.success(crate.searchVideos(typed))
+        } catch (e: ServerError) {
+            Result.failure(e)
+        }
     }
 
     Column(Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
@@ -94,11 +113,9 @@ fun SearchScreen(model: AppModel) {
         val albums = found.albums.takeIf { kind == Kind.ALL || kind == Kind.ALBUMS }.orEmpty()
         val artists = found.artists.takeIf { kind == Kind.ALL || kind == Kind.ARTISTS }.orEmpty()
         val playlists = found.playlists.takeIf { kind == Kind.ALL || kind == Kind.PLAYLISTS }.orEmpty()
-        if (songs.isEmpty() && albums.isEmpty() && artists.isEmpty() && playlists.isEmpty()) {
-            Message("Nothing in your library matches “${model.typed.trim()}”.")
-            return@Column
-        }
+        val nothing = songs.isEmpty() && albums.isEmpty() && artists.isEmpty() && playlists.isEmpty()
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 20.dp)) {
+            if (nothing) item { Message("Nothing in your library matches “${model.typed.trim()}”.") }
             if (playlists.isNotEmpty()) item { Heading("Playlists") }
             items(playlists, key = { "p${it.id}" }) { list -> PlaylistLine(model, all, list, copies) }
             if (artists.isNotEmpty()) item { Heading("Artists") }
@@ -110,6 +127,16 @@ fun SearchScreen(model: AppModel) {
             if (songs.isNotEmpty()) item { Heading("Songs") }
             items(songs, key = { "s${it.id}" }) { song ->
                 SongLine(model, song, copies[song.id], now?.song?.id == song.id) { model.play(song) }
+            }
+            if (extras.youtube && (kind == Kind.ALL || kind == Kind.SONGS)) {
+                item { Heading("On YouTube") }
+                val answer = videos
+                if (answer == null) item { Message("Searching") }
+                else answer.onFailure { item { Message("YouTube can’t be searched right now.") } }
+                    .onSuccess { found -> if (found.isEmpty()) item { Message("Nothing there that you don’t have.") } }
+                items(answer?.getOrNull().orEmpty(), key = { it.id }) { song ->
+                    SongLine(model, song, null, now?.song?.id == song.id) { model.play(song) }
+                }
             }
         }
     }

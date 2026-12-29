@@ -91,6 +91,7 @@ private fun Pages(model: AppModel) {
             Page.Favourites -> FavouritesScreen(model)
             Page.Downloads -> DownloadsScreen(model)
             Page.Options -> OptionsScreen(model)
+            Page.Crate -> CrateScreen(model)
         }
     }
 }

@@ -581,10 +581,11 @@ def find_orphans() -> tuple[list, list]:
     on a playlist crate does not manage. Raises media.LookupFailed if the
     server is configured but can't be asked."""
     with db.get_conn() as conn:
+        songs_kept = {r["video_id"] for r in conn.execute("SELECT video_id FROM kept_songs")}
         orphans = [
             row
             for row in db.list_pool_tracks(conn)
-            if not db.playlists_referencing_video(conn, row["video_id"])
+            if not db.playlists_referencing_video(conn, row["video_id"]) and row["video_id"] not in songs_kept
         ]
         slugs = {p.slug for p in db.list_playlists(conn)}
     if not orphans or not media.is_configured():
