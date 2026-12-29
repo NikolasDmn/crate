@@ -180,6 +180,8 @@ class JellyfinServer(
             albumGain = float("AlbumNormalizationGain"),
             favourite = obj("UserData")?.bool("IsFavorite") ?: false,
             added = time("DateCreated"),
+            plays = obj("UserData")?.int("PlayCount") ?: 0,
+            playedAt = obj("UserData")?.time("LastPlayedDate") ?: 0,
         )
     }
 

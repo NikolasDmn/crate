@@ -14,17 +14,25 @@ import crate.app.data.digest
 import crate.app.play.PlayerLink
 import crate.core.Album
 import crate.core.Catalog
+import crate.core.Home
+import crate.core.Mix
 import crate.core.Playlist
 import crate.core.ServerError
 import crate.core.Song
 import crate.core.isVideo
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -36,7 +44,7 @@ sealed interface Page {
     data class OfPlaylist(val id: String) : Page
     data class OfArtist(val name: String) : Page
     data class OfGenre(val name: String) : Page
-    data object Favourites : Page
+    data class OfMix(val mix: Mix) : Page
     data object Downloads : Page
     data object Options : Page
     data object Crate : Page
@@ -208,6 +216,22 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
     }
 
     // --- Changing things. Every change shows at once and is sent when the server can be reached. ---
+
+    fun love(list: Playlist) = graph.settings.change {
+        val id = graph.store.value?.settled(list.id) ?: list.id
+        val on = isLoved(list, it.loved)
+        // It may have been loved under the name it had before the server knew it.
+        it.copy(loved = if (on) it.loved.filterTo(mutableSetOf()) { old -> graph.store.value?.settled(old) != id } else it.loved + id)
+    }
+
+    fun isLoved(list: Playlist, loved: Set<String>) = list.id in loved || loved.any { graph.store.value?.settled(it) == list.id }
+
+    /** What the first page shows, worked out again when the library or the connection changes. */
+    val home: StateFlow<Home?> = combine(catalog, graph.sync.state.map { it.noServer }.distinctUntilChanged(), graph.downloads.copies) { all, offline, copies ->
+        Triple(all, offline, if (offline) copies.filterValues { it.state == PhoneCopy.State.DONE }.keys else emptySet())
+    }.distinctUntilChanged().mapLatest { (all, offline, here) ->
+        all?.let { Home.of(it, System.currentTimeMillis()) { song -> !offline || song.id in here } }
+    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     fun favourite(song: Song) {
         val now = catalog.value?.song(song.id)?.favourite ?: song.favourite

@@ -157,6 +157,7 @@ class LibraryStore(private val folder: File, private val now: () -> Long = Syste
         }
         for (play in synchronized(lock) { outbox.plays.toList() }) {
             skipGone { server.reportPlay(play.songId, play.at) }
+            synchronized(lock) { known = known.copy(songs = known.songs.map { if (it.id == play.songId) it.with(listOf(play)) else it }) }
             change { it.copy(plays = it.plays - play) }
         }
     }
@@ -234,14 +235,14 @@ class LibraryStore(private val folder: File, private val now: () -> Long = Syste
             known = known.copy(albums = albums)
             show()
         }
-        val stale = everything || albums != before.albums || now() - before.songsReadAt > SONGS_MAX_AGE
+        val stale = everything || !before.playsRead || albums != before.albums || now() - before.songsReadAt > SONGS_MAX_AGE
         val songs = if (stale) server.allSongs() else {
             val favourites = server.favouriteSongs()
             before.songs.map { if (it.favourite == it.id in favourites) it else it.copy(favourite = it.id in favourites) }
         }
         val lists = server.playlists(synchronized(lock) { known.playlists })
         synchronized(lock) {
-            known = Catalog(albums, songs, lists, if (stale) now() else before.songsReadAt)
+            known = Catalog(albums, songs, lists, if (stale) now() else before.songsReadAt, playsRead = true)
         }
         change { box -> recoverLost(box, lists) }
         save()
@@ -270,13 +271,19 @@ class LibraryStore(private val folder: File, private val now: () -> Long = Syste
             val edit = outbox.edits[list.id] ?: return@map list
             list.copy(name = edit.name ?: list.name, songIds = edit.songs ?: list.songIds)
         } + outbox.edits.filterValues { it.isNew }.map { (id, edit) -> Playlist(id, edit.name ?: "Playlist", edit.songs.orEmpty()) }
+        val plays = outbox.plays.groupBy { it.songId }
         _catalog.value = known.copy(
             playlists = lists.sortedBy { Catalog.plain(it.name) },
-            songs = if (favourites.isEmpty()) known.songs
-            else known.songs.map { song -> favourites[song.id]?.let { song.copy(favourite = it) } ?: song },
+            songs = if (favourites.isEmpty() && plays.isEmpty()) known.songs
+            else known.songs.map { song ->
+                val marked = favourites[song.id]?.let { song.copy(favourite = it) } ?: song
+                plays[song.id]?.let { marked.with(it) } ?: marked
+            },
         )
         _waiting.value = outbox
     }
+
+    private fun Song.with(more: List<Play>) = copy(plays = plays + more.size, playedAt = maxOf(playedAt, more.maxOf { it.at }))
 
     private suspend fun save() = withContext(Dispatchers.IO) {
         write(CATALOG, Catalog.serializer()) { known }

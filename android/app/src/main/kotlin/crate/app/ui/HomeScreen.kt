@@ -17,8 +17,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -43,8 +45,11 @@ import crate.app.data.Updates
 import crate.app.has
 import crate.app.play.NowPlaying
 import crate.core.Album
+import crate.core.Artist
 import crate.core.Catalog
+import crate.core.Mix
 import crate.core.Playlist
+import crate.core.Song
 
 @Composable
 fun HomeScreen(model: AppModel) {
@@ -54,6 +59,7 @@ fun HomeScreen(model: AppModel) {
     val copies by model.graph.downloads.copies.collectAsStateWithLifecycle()
     val sync by model.graph.sync.state.collectAsStateWithLifecycle()
     val update by model.graph.updates.state.collectAsStateWithLifecycle()
+    val home by model.home.collectAsStateWithLifecycle()
     val all = catalog
     val room = room()
     val across = if (room == Room.PHONE) 2 else 3
@@ -96,7 +102,7 @@ fun HomeScreen(model: AppModel) {
         }
         val here = { album: Album -> !sync.noServer || all.songsOf(album).any { copies.has(it) } }
         val hereList = { list: Playlist -> !sync.noServer || all.songsOf(list).any { copies.has(it) } }
-        val jump = jumpBackIn(all, choices.recent, here, hereList)
+        val jump = remember(all, choices.recent, sync.noServer, copies) { jumpBackIn(all, choices.recent, here, hereList) }
         if (jump.isNotEmpty()) {
             item { Heading(if (sync.noServer) "On this phone" else "Jump back in") }
             items(jump.chunked(across)) { pair ->
@@ -106,15 +112,65 @@ fun HomeScreen(model: AppModel) {
                 }
             }
         }
-        val fresh = all.albums.sortedByDescending { it.added }.filter(here).take(14)
-        if (fresh.isNotEmpty()) {
-            item { Heading(if (sync.noServer) "Albums you downloaded" else "Recently added") }
-            item { AlbumRow(model, fresh) }
+        val lists = all.playlists.filter { it.songIds.isNotEmpty() && hereList(it) }
+        val loved = lists.filter { model.isLoved(it, choices.loved) }
+        val shown = loved.ifEmpty { lists.filter { it !in jump } }.take(14)
+        if (shown.isNotEmpty()) {
+            item { Heading(if (loved.isEmpty()) "Your playlists" else "Favourite playlists") }
+            item { Tiles(shown, { it.id }) { PlaylistTile(model, all, it) } }
         }
+        val rows = home ?: return@LazyColumn
+        albums(model, if (sync.noServer) "Albums you downloaded" else "Recently added", rows.added)
+        if (rows.mixes.isNotEmpty()) {
+            item { Heading("Mixes") }
+            item { Tiles(rows.mixes.entries.toList(), { it.key }) { (mix, songs) -> MixTile(mix, songs) { model.open(Page.OfMix(mix)) } } }
+        }
+        albums(model, "Recently played", rows.played)
+        albums(model, "Not heard lately", rows.forgotten)
+        if (rows.artists.isNotEmpty()) {
+            item { Heading("Artists you play most") }
+            item { Tiles(rows.artists, { it.name }) { ArtistTile(it) { model.open(Page.OfArtist(it.name)) } } }
+        }
+        albums(model, "Never played", rows.unheard)
     }
 }
 
-// Playlists first when nothing has been played yet, so the page is useful from the start.
+private fun LazyListScope.albums(model: AppModel, title: String, albums: List<Album>) {
+    if (albums.isEmpty()) return
+    item { Heading(title) }
+    item { AlbumRow(model, albums) }
+}
+
+@Composable
+private fun <T> Tiles(all: List<T>, key: (T) -> Any, tile: @Composable (T) -> Unit) {
+    val width = tileWidth()
+    LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        items(all, key = key) { Box(Modifier.width(width)) { tile(it) } }
+    }
+}
+
+@Composable
+private fun PlaylistTile(model: AppModel, catalog: Catalog, list: Playlist) {
+    val songs = remember(catalog, list) { catalog.songsOf(list) }
+    Tile(list.name, songs(list.songIds.size), { model.open(Page.OfPlaylist(list.id)) }) { Mosaic(songs, Modifier.fillMaxWidth()) }
+}
+
+@Composable
+private fun MixTile(mix: Mix, songs: List<Song>, open: () -> Unit) =
+    Tile(mix.label, songs(songs.size), open) { Mosaic(songs, Modifier.fillMaxWidth()) }
+
+@Composable
+private fun ArtistTile(artist: Artist, open: () -> Unit) =
+    Tile(artist.name, null, open) { CoverArt(artist.albums.firstNotNullOfOrNull { it.coverId }, Modifier.fillMaxWidth().clip(CircleShape)) }
+
+@Composable
+private fun Tile(name: String, about: String?, open: () -> Unit, picture: @Composable () -> Unit) =
+    Column(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = open)) {
+        picture()
+        Label(name, Modifier.padding(top = 6.dp), 14.sp, FontWeight.SemiBold)
+        about?.let { Label(it, size = 13.sp, color = Muted) }
+    }
+
 private fun jumpBackIn(
     catalog: Catalog, recent: List<Recent>, album: (Album) -> Boolean, playlist: (Playlist) -> Boolean,
 ): List<Any> {
@@ -125,7 +181,7 @@ private fun jumpBackIn(
             Recent.Kind.PLAYLIST -> lists[it.id]?.takeIf(playlist)
         }
     }
-    return (played + catalog.playlists.filter { it.songIds.isNotEmpty() }.filter(playlist)).distinct().take(6)
+    return played.distinct().take(6)
 }
 
 @Composable
@@ -170,8 +226,11 @@ private fun Resume(model: AppModel, now: NowPlaying) {
 }
 
 @Composable
+private fun tileWidth() = if (room() == Room.PHONE) 138.dp else 172.dp
+
+@Composable
 fun AlbumRow(model: AppModel, albums: List<Album>) {
-    val width = if (room() == Room.PHONE) 138.dp else 172.dp
+    val width = tileWidth()
     LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         items(albums, key = { it.id }) { album -> AlbumTile(album, Modifier.width(width)) { model.open(Page.OfAlbum(album)) } }
     }

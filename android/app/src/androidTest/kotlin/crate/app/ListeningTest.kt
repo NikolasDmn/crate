@@ -3,12 +3,15 @@ package crate.app
 import android.os.PowerManager
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
@@ -131,6 +134,8 @@ class ListeningTest {
         ui.tapText("Playlists")
         ui.tapText("Night drive")
         ui.waitFor(hasText("4 songs", substring = true))
+        ui.tapButton("Add to favourite playlists")
+        ui.waitFor(hasContentDescription("Remove from favourite playlists"))
         ui.shot("07-playlist")
 
         // Drag the last song to the top.
@@ -211,7 +216,17 @@ class ListeningTest {
         ui.shot("12-downloads")
         ui.tapTab("Home")
         ui.waitFor(hasText("Pick up where you left off"))
+        ui.waitFor(hasText("Favourite playlists"))
         ui.shot("13-home")
+        val page = ui.onAllNodes(hasScrollAction()).onFirst()
+        page.performScrollToNode(hasText("Mixes"))
+        page.performScrollToNode(hasText("Recently played"))
+        ui.shot("30-home-more")
+        page.performScrollToNode(hasText("Mixes"))
+        ui.tapText("Most played")
+        ui.waitFor(hasContentDescription("Play most played"))
+        ui.shot("31-mix")
+        ui.tapButton("Back")
 
         shell("svc wifi disable")
         shell("svc data disable")

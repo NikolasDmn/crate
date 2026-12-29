@@ -11,6 +11,8 @@ data class Catalog(
     val playlists: List<Playlist> = emptyList(),
     /** When every song was last read from the server. */
     val songsReadAt: Long = 0,
+    /** False for a library saved before play counts were read. */
+    val playsRead: Boolean = false,
 ) {
     @Transient
     private val byId = lazy { songs.associateBy { it.id } }
