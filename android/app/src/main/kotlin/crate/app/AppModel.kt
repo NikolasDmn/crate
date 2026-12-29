@@ -16,6 +16,7 @@ import crate.core.Album
 import crate.core.Catalog
 import crate.core.Home
 import crate.core.Mix
+import crate.core.Smart
 import crate.core.Playlist
 import crate.core.ServerError
 import crate.core.Song
@@ -46,6 +47,10 @@ sealed interface Page {
     data class OfGenre(val name: String) : Page
     data object Sound : Page
     data class OfMix(val mix: Mix) : Page
+    /** A playlist made of rules. */
+    data class OfSmart(val id: String) : Page
+    /** Its rules, being written. Null starts a new one. */
+    data class Rules(val id: String?) : Page
     data object Downloads : Page
     data object Options : Page
     data object Crate : Page
@@ -267,6 +272,30 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
         val now = catalog.value?.song(song.id)?.favourite ?: song.favourite
         graph.store.value?.setFavourite(song.id, !now)
         graph.sync.soon()
+    }
+
+    /** Writes down the rules and leaves the page of the playlist they make on screen. */
+    fun save(rules: Smart) {
+        graph.settings.change { all ->
+            val at = all.smart.indexOfFirst { it.id == rules.id }
+            all.copy(smart = if (at < 0) all.smart + rules else all.smart.map { if (it.id == rules.id) rules else it })
+        }
+        back()
+        if (pages.lastOrNull() != Page.OfSmart(rules.id)) open(Page.OfSmart(rules.id))
+    }
+
+    fun delete(rules: Smart) {
+        val at = graph.settings.choices.value.smart.indexOfFirst { it.id == rules.id }
+        if (at < 0) return
+        graph.settings.change { all -> all.copy(smart = all.smart.filterNot { it.id == rules.id }) }
+        pages.removeAll { it == Page.Rules(rules.id) || it == Page.OfSmart(rules.id) }
+        val account = graph.settings.choices.value.account
+        say("Deleted ${rules.name}") {
+            // It goes back where it was, unless someone else has signed in since.
+            graph.settings.change { all ->
+                if (all.account != account) all else all.copy(smart = all.smart.toMutableList().apply { add(at.coerceAtMost(size), rules) })
+            }
+        }
     }
 
     fun createPlaylist(name: String, songs: List<Song>) {

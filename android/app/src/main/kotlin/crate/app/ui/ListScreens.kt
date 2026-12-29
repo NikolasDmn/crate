@@ -100,7 +100,7 @@ private fun Header(
 }
 
 @Composable
-private fun Actions(shuffle: () -> Unit, play: () -> Unit, playName: String, first: @Composable () -> Unit) =
+fun Actions(shuffle: () -> Unit, play: () -> Unit, playName: String, first: @Composable () -> Unit) =
     Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         first()
         Spacer(Modifier.weight(1f))
@@ -388,7 +388,7 @@ private fun AlbumsPage(model: AppModel, title: String, albums: List<Album>, song
     }
 
 @Composable
-private fun SongsOf(model: AppModel, songs: List<Song>, from: String) {
+fun SongsOf(model: AppModel, songs: List<Song>, from: String) {
     val copies by model.graph.downloads.copies.collectAsStateWithLifecycle()
     val now by model.player.now.collectAsStateWithLifecycle()
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {

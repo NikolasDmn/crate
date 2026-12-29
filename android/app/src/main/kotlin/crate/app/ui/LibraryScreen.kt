@@ -57,6 +57,7 @@ import crate.app.data.PhoneCopy
 import crate.app.has
 import crate.core.AlbumOrder
 import crate.core.SongOrder
+import crate.core.filled
 import crate.core.albums
 import crate.core.songs
 import crate.core.Artist
@@ -140,6 +141,7 @@ private fun Nothing(model: AppModel, what: String) =
 
 @Composable
 private fun Playlists(model: AppModel, all: Catalog, copies: Map<String, PhoneCopy>) {
+    val choices by model.graph.settings.choices.collectAsStateWithLifecycle()
     val favourites = remember(all) { all.songs.count { it.favourite } }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 20.dp)) {
         if (favourites > 0) item {
@@ -149,8 +151,20 @@ private fun Playlists(model: AppModel, all: Catalog, copies: Map<String, PhoneCo
                 }
             }
         }
+        // These are worked out from what is shown, so with "On this phone" they hold only that.
+        items(choices.smart, key = { "smart-${it.id}" }) { rules ->
+            val songs = remember(all, rules) { all.filled(rules, System.currentTimeMillis()) }
+            Line(rules.name, songs(songs.size) + ", fills itself", { model.open(Page.OfSmart(rules.id)) }) { Mosaic(songs) }
+        }
         items(all.playlists, key = { it.id }) { PlaylistLine(model, all, it, copies) }
-        if (all.playlists.isEmpty() && favourites == 0) item { Nothing(model, "playlists") }
+        if (all.playlists.isEmpty() && favourites == 0 && choices.smart.isEmpty()) item { Nothing(model, "playlists") }
+        item {
+            Line("Make one that fills itself", "By genre, artist, plays and more", { model.open(Page.Rules(null)) }) {
+                Box(Modifier.size(46.dp).clip(RoundedCornerShape(6.dp)).background(Raised), Alignment.Center) {
+                    Icon(R.drawable.ic_plus, null)
+                }
+            }
+        }
     }
 }
 

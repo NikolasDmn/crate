@@ -143,6 +143,8 @@ private fun Shown(model: AppModel, place: Place) {
             is Page.OfArtist -> ArtistScreen(model, page.name)
             is Page.OfGenre -> GenreScreen(model, page.name)
             is Page.OfMix -> MixScreen(model, page.mix)
+            is Page.OfSmart -> SmartScreen(model, page.id)
+            is Page.Rules -> RulesScreen(model, page.id)
             Page.Downloads -> DownloadsScreen(model)
             Page.Options -> OptionsScreen(model)
             Page.Sound -> SoundScreen(model)
