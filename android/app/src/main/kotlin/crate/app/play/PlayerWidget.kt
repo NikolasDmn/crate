@@ -30,7 +30,7 @@ import kotlinx.coroutines.withContext
 
 /** Starts the music again from a headphone button or the widget, but only when there is a queue to play. */
 class PlayButtonReceiver : MediaButtonReceiver() {
-    override fun shouldStartForegroundService(context: Context, intent: Intent) = SavedQueue.exists(context)
+    override fun shouldStartForegroundService(context: Context, intent: Intent) = SavedQueue.exists(context, context.graph.accountKey)
 }
 
 /** The playing song on the home screen. */
@@ -40,7 +40,7 @@ class PlayerWidget : AppWidgetProvider() {
         context.graph.scope.launch {
             try {
                 val saved = withContext(Dispatchers.IO) {
-                    SavedQueue.load(context)?.takeIf { it.account == context.graph.accountKey }?.let { it.entries.getOrNull(it.index)?.song }
+                    SavedQueue.load(context, context.graph.accountKey)?.let { it.entries.getOrNull(it.index)?.song }
                 }
                 draw(context, shown ?: Shown(saved, false))
             } finally {

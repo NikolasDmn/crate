@@ -13,7 +13,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.runtime.Composable
@@ -36,6 +39,7 @@ import crate.app.data.Choices
 import crate.app.data.PhoneCopy
 import crate.app.has
 import crate.app.play.PlaybackService
+import crate.core.Session
 
 @Composable
 fun DownloadsScreen(model: AppModel) {
@@ -45,7 +49,8 @@ fun DownloadsScreen(model: AppModel) {
     val waiting by model.graph.downloads.waiting.collectAsStateWithLifecycle()
     val full by model.graph.downloads.full.collectAsStateWithLifecycle()
     val free = LocalContext.current.filesDir.usableSpace
-    val used = copies.values.filter { it.state == PhoneCopy.State.DONE }.sumOf { it.song.sizeBytes }
+    val used by model.graph.downloads.used.collectAsStateWithLifecycle()
+    val here = copies.values.filter { it.state == PhoneCopy.State.DONE }.sumOf { it.song.sizeBytes }
     val pending = copies.values.filter { it.state != PhoneCopy.State.DONE }.sortedBy { it.state.ordinal * -1 }
     val all = catalog
 
@@ -64,6 +69,7 @@ fun DownloadsScreen(model: AppModel) {
                     Label(if (limit == null) "on this phone" else "of your $limit GB limit", Modifier.padding(start = 8.dp, bottom = 5.dp), 15.sp, color = Muted)
                 }
                 if (limit != null) Bar(used / (limit * 1e9f), Modifier.padding(top = 10.dp), 10, Accent)
+                if (used > here) Label("${size(used - here)} of that is from your other servers", Modifier.padding(top = 8.dp), 14.5.sp, color = Muted)
                 Label("${size(free)} free on this phone", Modifier.padding(top = 8.dp), 14.5.sp, color = Muted)
                 if (full) Notice("Some songs were left out because the limit is reached. Raise it below, or remove something.", Modifier.fillMaxWidth().padding(top = 10.dp))
             }
@@ -109,6 +115,7 @@ fun OptionsScreen(model: AppModel) {
     val choices by model.graph.settings.choices.collectAsStateWithLifecycle()
     val sync by model.graph.sync.state.collectAsStateWithLifecycle()
     val catalog by model.catalog.collectAsStateWithLifecycle()
+    val accounts by model.graph.accounts.collectAsStateWithLifecycle()
     var leaving by remember { mutableStateOf(false) }
     val unsent = model.graph.store.collectAsStateWithLifecycle().value?.waiting?.collectAsStateWithLifecycle()?.value
 
@@ -153,7 +160,11 @@ fun OptionsScreen(model: AppModel) {
             val crate by model.graph.crate.server.collectAsStateWithLifecycle()
             Choice("Crate server", if (crate == null) "Optional. Not connected" else "Connected") { model.open(Page.Crate) }
         }
-        item { Heading("Account") }
+        item { Heading(if (accounts.size > 1) "Servers" else "Account") }
+        if (accounts.size > 1) items(accounts, key = { "s${it.key}" }) { account ->
+            Server(account.session, account.session == session) { model.switchTo(account) }
+        }
+        item { Choice("Add a server", "Another Jellyfin, Navidrome or Subsonic server, next to this one", model::addServer) }
         item { Choice("Sign out", "${session?.userName.orEmpty()} on ${session?.serverName.orEmpty()}") { leaving = true } }
         item { Label("crate ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", Modifier.padding(16.dp), 14.sp, color = Muted) }
     }
@@ -166,6 +177,18 @@ fun OptionsScreen(model: AppModel) {
         leaving = false
         if (yes) model.signOut()
     }
+}
+
+@Composable
+private fun Server(session: Session, on: Boolean, pick: () -> Unit) = Row(
+    Modifier.fillMaxWidth().heightIn(min = 60.dp).selectable(on, role = Role.RadioButton, onClick = pick).padding(horizontal = 16.dp, vertical = 8.dp),
+    verticalAlignment = Alignment.CenterVertically,
+) {
+    Column(Modifier.weight(1f).padding(end = 12.dp)) {
+        Label(session.serverName, weight = FontWeight.SemiBold)
+        Label("${session.userName} at ${session.baseUrl.substringAfter("://").trimEnd('/')}", size = 14.sp, color = Muted, lines = 2)
+    }
+    RadioButton(on, null, colors = RadioButtonDefaults.colors(selectedColor = Accent, unselectedColor = Muted))
 }
 
 @Composable

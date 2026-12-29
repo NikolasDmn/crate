@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
 import crate.app.Graph
+import crate.core.LibraryStore
 import crate.core.ServerError
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -18,7 +19,7 @@ data class SyncState(val running: Boolean = false, val problem: ServerError? = n
     val noServer get() = problem is ServerError.Unreachable
 }
 
-/** Decides when the library on the phone and the server talk to each other. */
+/** Decides when the libraries on the phone and their servers talk to each other. What it shows is about the account on screen. */
 class Syncer(context: Context, private val graph: Graph) {
     private val _state = MutableStateFlow(SyncState())
     val state: StateFlow<SyncState> = _state.asStateFlow()
@@ -35,6 +36,7 @@ class Syncer(context: Context, private val graph: Graph) {
                 override fun onAvailable(network: Network) {
                     graph.scope.launch {
                         if (_state.value.problem != null || graph.store.value?.waiting?.value?.isEmpty == false) sync()
+                        others().filter { !it.store.waiting.value.isEmpty }.forEach(::send)
                     }
                 }
             })
@@ -55,36 +57,73 @@ class Syncer(context: Context, private val graph: Graph) {
             graph.scope.launch {
                 val server = graph.server ?: return@launch
                 val store = graph.store.value ?: return@launch
-                attempt { withContext(Dispatchers.Default) { store.sendWaiting(server) } }
-                checkWrites()
+                attempt(store) { withContext(Dispatchers.Default) { store.sendWaiting(server) } }
+                if (isShown(store)) checkWrites()
             }
         }
     }
+
+    // --- The accounts that are not on screen ---
+
+    private fun others() = graph.accounts.value.filter { it.key != graph.accountKey }
+
+    private fun send(account: Graph.Account) = graph.scope.launch {
+        try {
+            withContext(Dispatchers.Default) { account.store.sendWaiting(account.server) }
+        } catch (e: ServerError) {
+            Unit // Sent the next time everything syncs.
+        }
+    }
+
+    /** Sends and fetches for every other account, one after the other. */
+    suspend fun syncOthers() = others().forEach { account ->
+        try {
+            withContext(Dispatchers.Default) { account.store.sync(account.server) }
+            graph.downloads.keepUp(account.key)
+        } catch (e: ServerError) {
+            Unit
+        }
+    }
+
+    /** Before another account comes on screen: what this one still has to send goes out now, and a running sync may finish. */
+    fun leave() {
+        listOf(sending, checking, retrying).forEach { it?.cancel() }
+        running = null
+        failures = 0
+        _state.value = SyncState()
+        graph.account(graph.accountKey)?.takeIf { !it.store.waiting.value.isEmpty }?.let(::send)
+    }
+
+    private fun isShown(store: LibraryStore) = graph.store.value === store
 
     private suspend fun run(everything: Boolean) {
         val server = graph.server ?: return
         val store = graph.store.value ?: return
         _state.value = _state.value.copy(running = true)
         try {
-            val done = attempt { withContext(Dispatchers.Default) { store.sync(server, everything) } }
-            if (done && graph.store.value === store) {
+            val done = attempt(store) { withContext(Dispatchers.Default) { store.sync(server, everything) } }
+            if (done && isShown(store)) {
                 graph.downloads.keepUp()
                 checkWrites()
             }
         } finally {
-            _state.value = _state.value.copy(running = false)
+            if (isShown(store)) _state.value = _state.value.copy(running = false)
         }
     }
 
-    private suspend fun attempt(block: suspend () -> Unit): Boolean = try {
+    private suspend fun attempt(store: LibraryStore, block: suspend () -> Unit): Boolean = try {
         block()
-        _state.value = _state.value.copy(problem = null)
-        failures = 0
+        if (isShown(store)) {
+            _state.value = _state.value.copy(problem = null)
+            failures = 0
+        }
         true
     } catch (e: ServerError) {
-        _state.value = _state.value.copy(problem = e)
-        failures++
-        retry()
+        if (isShown(store)) {
+            _state.value = _state.value.copy(problem = e)
+            failures++
+            retry()
+        }
         false
     }
 

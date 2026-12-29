@@ -13,9 +13,13 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource
 import crate.app.data.CrateHub
 import crate.app.data.Downloads
 import crate.app.data.KeepUpJob
+import crate.app.data.Accounts
 import crate.app.data.SecretStore
 import crate.app.data.Settings
 import crate.app.data.Syncer
+import crate.app.data.digest
+import crate.app.data.key
+import crate.app.play.SavedQueue
 import crate.core.Connector
 import crate.core.LibraryStore
 import crate.core.LyricLine
@@ -39,7 +43,6 @@ import okhttp3.OkHttpClient
 import java.io.File
 import java.io.IOException
 import java.io.InterruptedIOException
-import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
 /** The few long-lived objects the app shares, wired by hand. */
@@ -48,12 +51,29 @@ class Graph(context: Context) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val secrets = SecretStore(app)
 
-    private val _session = MutableStateFlow(secrets.load())
-    val session: StateFlow<Session?> = _session.asStateFlow()
+    /** A signed-in account: its server, and its library on this phone. */
+    class Account(val session: Session, val server: MusicServer, val store: LibraryStore) {
+        val key = session.key
+    }
+
+    private val _accounts = MutableStateFlow(emptyList<Account>())
+
+    /** Every signed-in account, oldest first. */
+    val accounts: StateFlow<List<Account>> = _accounts.asStateFlow()
+
+    fun account(key: String): Account? = _accounts.value.firstOrNull { it.key == key }
 
     @Volatile
-    var server: MusicServer? = null
-        private set
+    private var shown: Account? = null
+
+    private val _session = MutableStateFlow<Session?>(null)
+
+    /** The account on screen. Everything below is about this one, unless it says otherwise. */
+    val session: StateFlow<Session?> = _session.asStateFlow()
+
+    val server: MusicServer? get() = shown?.server
+
+    val accountKey: String get() = shown?.key.orEmpty()
 
     val http: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
@@ -93,7 +113,7 @@ class Graph(context: Context) {
     /** Turns crate:// addresses into real ones at the last moment, so no link with a sign-in in it is stored or shown to other apps. */
     val source = ResolvingDataSource.Factory(
         DefaultDataSource.Factory(app, OkHttpDataSource.Factory(http)),
-        ResolvingDataSource.Resolver { spec: DataSpec -> spec.withUri(resolve(spec.uri)) },
+        ResolvingDataSource.Resolver { spec: DataSpec -> resolve(spec) },
     )
 
     /** Plays the copy on the phone when there is one, the server otherwise. */
@@ -107,7 +127,6 @@ class Graph(context: Context) {
 
     private val _store = MutableStateFlow<LibraryStore?>(null)
 
-    /** The library of the signed-in account. */
     val store: StateFlow<LibraryStore?> = _store.asStateFlow()
 
     val sync = Syncer(app, this)
@@ -116,60 +135,78 @@ class Graph(context: Context) {
     var onScreen = false
 
     init {
-        _session.value?.let {
-            server = musicServer(it, http, BuildConfig.VERSION_NAME)
-            openStore()
-        }
+        val saved = secrets.accounts()
+        _accounts.value = saved.sessions.map { account(it) }
+        show(account(saved.active.orEmpty()) ?: _accounts.value.firstOrNull())
     }
 
-    private fun openStore() {
-        val store = LibraryStore(File(app.filesDir, "library/$accountKey"))
-        _store.value = store
-        scope.launch { store.open() }
+    private fun account(session: Session) = Account(
+        session, musicServer(session, http, BuildConfig.VERSION_NAME),
+        // One library object for each folder, so two can never write the same files.
+        account(session.key)?.store ?: LibraryStore(File(app.filesDir, "library/${session.key}")),
+    )
+
+    private fun show(next: Account?) {
+        shown = next
+        settings.use(next?.key)
+        crate.use(next?.key)
+        downloads.use(accountKey)
+        _store.value = next?.store
+        _session.value = next?.session
+        if (next != null) scope.launch { next.store.open() }
     }
 
-    /** Tells accounts on different servers apart, on this phone only. */
-    val accountKey: String
-        get() = _session.value?.let { digest(it.baseUrl + "\n" + it.userName) }.orEmpty()
+    private fun save() = secrets.save(Accounts(_accounts.value.map { it.session }, shown?.key))
 
+    /** Adds an account, or renews its sign-in, and shows it. */
     fun signedIn(session: Session) {
-        secrets.save(session)
-        server = musicServer(session, http, BuildConfig.VERSION_NAME)
-        _session.value = session
-        openStore()
+        val next = account(session)
+        _accounts.value = if (account(next.key) == null) _accounts.value + next else _accounts.value.map { if (it.key == next.key) next else it }
+        sync.leave()
+        show(next)
+        save()
     }
 
+    fun switchTo(key: String) {
+        val next = account(key) ?: return
+        if (key == accountKey) return
+        sync.leave()
+        show(next)
+        save()
+    }
+
+    /** Signs out of the account on screen. Another one takes its place, if there is one. */
     fun signOut() {
+        val gone = shown ?: return
         crate.disconnect()
-        downloads.removeAll()
         sync.forget()
-        settings.forgetAccount()
-        KeepUpJob.cancel(app)
-        _store.value = null
-        File(app.filesDir, "library").deleteRecursively()
-        lyrics.deleteRecursively()
-        covers.deleteRecursively()
+        downloads.removeAll(gone.key)
+        _accounts.value = _accounts.value.filter { it.key != gone.key }
+        show(_accounts.value.firstOrNull())
+        save()
+        settings.forget(gone.key)
+        SavedQueue.save(app, gone.key, null)
+        listOf(File(app.filesDir, "library"), lyrics, covers).forEach { File(it, gone.key).deleteRecursively() }
         File(app.cacheDir, "car-covers").deleteRecursively()
-        secrets.clear()
-        server = null
-        _session.value = null
+        if (shown == null) KeepUpJob.cancel(app)
     }
 
     /** From the phone when they were read before, so they are there offline too. */
     suspend fun lyricsOf(songId: String): List<LyricLine> = withContext(Dispatchers.IO) {
         if (isVideo(songId)) return@withContext emptyList()
-        val file = File(lyrics, digest("$accountKey/$songId"))
+        val account = accountKey
+        val file = File(lyrics, "$account/${digest("$account/$songId")}")
         val saved = runCatching { Json.decodeFromString<List<LyricLine>>(file.readText()) }.getOrNull()
         if (!saved.isNullOrEmpty()) return@withContext saved
         val found = server?.lyrics(songId).orEmpty()
         if (found.isNotEmpty()) {
-            lyrics.mkdirs()
+            file.parentFile?.mkdirs()
             file.writeText(Json.encodeToString(found))
         }
         found
     }
 
-    fun coverFile(coverId: String) = File(covers, digest("$accountKey/$coverId"))
+    fun coverFile(coverId: String, account: String = accountKey) = File(covers, "$account/${digest("$account/$coverId")}")
 
     fun coverAddress(coverId: String): String {
         if (coverId.startsWith("https://")) return coverId // a song from YouTube
@@ -177,14 +214,17 @@ class Graph(context: Context) {
         return if (saved.exists()) Uri.fromFile(saved).toString() else server?.coverUrl(coverId)?.toString().orEmpty()
     }
 
-    private fun resolve(uri: Uri): Uri {
-        val id = uri.lastPathSegment
-        if (uri.scheme != "crate" || id == null) throw IOException("Not a crate address")
-        if (uri.host == "song" && isVideo(id)) return videoAudio(id)
-        val current = server ?: throw IOException("Signed out")
-        return when (uri.host) {
-            "song" -> Uri.parse(current.streamUrl(id).toString())
-            "cover" -> Uri.parse(coverAddress(id))
+    private fun resolve(spec: DataSpec): DataSpec {
+        val id = spec.uri.lastPathSegment
+        if (spec.uri.scheme != "crate" || id == null) throw IOException("Not a crate address")
+        return when (spec.uri.host) {
+            "song" -> if (isVideo(id)) spec.withUri(videoAudio(id)) else {
+                // The key names the account, so a download goes on from the right server when another one is on screen.
+                val server = account(spec.key.orEmpty().substringBefore('/'))?.server ?: throw IOException("Signed out")
+                val found = spec.withUri(Uri.parse(server.streamUrl(id).toString()))
+                server.authHeader?.let { found.withAdditionalHeaders(mapOf("Authorization" to it)) } ?: found
+            }
+            "cover" -> spec.withUri(Uri.parse(coverAddress(id)))
             else -> throw IOException("Not a crate address")
         }
     }
@@ -198,7 +238,4 @@ class Graph(context: Context) {
             throw InterruptedIOException()
         }
     }
-
-    private fun digest(text: String) =
-        MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).take(12).joinToString("") { "%02x".format(it) }
 }

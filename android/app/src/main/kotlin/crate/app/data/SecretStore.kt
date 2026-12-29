@@ -6,23 +6,35 @@ import android.security.keystore.KeyProperties
 import android.util.Base64
 import android.util.Log
 import crate.core.Session
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.security.KeyStore
+import java.security.MessageDigest
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import androidx.core.content.edit
 
-/** Keeps the signed-in account, and the key to a crate server, encrypted with a key that never leaves the phone's key store. */
+/** Every signed-in account, and which of them is on screen. */
+@Serializable
+data class Accounts(val sessions: List<Session> = emptyList(), val active: String? = null)
+
+/** Tells accounts on different servers apart, on this phone only. */
+val Session.key: String get() = digest(baseUrl + "\n" + userName)
+
+/** A short name for a file or a record that says nothing about what it stands for. */
+fun digest(text: String) =
+    MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).take(12).joinToString("") { "%02x".format(it) }
+
+/** Keeps the signed-in accounts, and the keys to crate servers, encrypted with a key that never leaves the phone's key store. */
 class SecretStore(context: Context) {
     private val prefs = context.getSharedPreferences("account", Context.MODE_PRIVATE)
 
-    fun load(): Session? = read(FIELD)?.let { runCatching { Json.decodeFromString<Session>(it) }.getOrNull() }
+    fun accounts(): Accounts = read(FIELD)?.let { runCatching { Json.decodeFromString<Accounts>(it) }.getOrNull() } ?: Accounts()
 
-    fun save(session: Session) = write(FIELD, Json.encodeToString(Session.serializer(), session))
-
-    fun clear() = clear(FIELD)
+    fun save(accounts: Accounts) =
+        if (accounts.sessions.isEmpty()) clear(FIELD) else write(FIELD, Json.encodeToString(Accounts.serializer(), accounts))
 
     fun read(field: String): String? {
         val saved = prefs.getString(field, null) ?: return null
@@ -62,7 +74,7 @@ class SecretStore(context: Context) {
         const val STORE = "AndroidKeyStore"
         const val ALIAS = "crate-account"
         const val CIPHER = "AES/GCM/NoPadding"
-        const val FIELD = "session"
+        const val FIELD = "accounts"
         const val IV = 12
     }
 }

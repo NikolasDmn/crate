@@ -15,6 +15,9 @@ These are still test builds.
 - **Downloads** songs, albums or whole playlists. A kept playlist fetches new
   songs by itself, on Wi-Fi and up to 32 GB unless you change that. Songs that
   leave the playlist stay on the phone until you remove them.
+- **Keeps several servers apart**. Each has its own library, queue, kept playlists
+  and downloads; the storage limit covers them all. Switch in Settings. The ones
+  not on screen still sync, and fetch for kept playlists, a few times a day.
 - **Works outside the app**: Android Auto (browse, search and voice), a home
   screen widget, headphone buttons, and the phone's own equaliser if it has one.
 - **Adds YouTube**, only if you connect a crate server that has it switched on.

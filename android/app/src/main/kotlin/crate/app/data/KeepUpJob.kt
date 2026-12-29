@@ -19,6 +19,7 @@ class KeepUpJob : JobService() {
         work = graph.scope.launch {
             graph.crate.step()
             graph.sync.sync().join()
+            graph.sync.syncOthers()
             // Downloads run inside this job's own time, which needs no notification.
             while (graph.downloads.isBusy) delay(2_000)
             jobFinished(params, false)

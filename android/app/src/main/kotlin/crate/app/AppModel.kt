@@ -10,6 +10,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import crate.app.data.PhoneCopy
 import crate.app.data.Recent
+import crate.app.data.digest
 import crate.app.play.PlayerLink
 import crate.core.Album
 import crate.core.Catalog
@@ -26,7 +27,6 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import java.security.MessageDigest
 
 enum class Tab { HOME, SEARCH, LIBRARY }
 
@@ -40,6 +40,7 @@ sealed interface Page {
     data object Downloads : Page
     data object Options : Page
     data object Crate : Page
+    data object AddServer : Page
 }
 
 enum class Shelf(val label: String) {
@@ -140,9 +141,8 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
         signInProblem = null
         viewModelScope.launch {
             try {
-                graph.signedIn(graph.connector.signIn(address, name, password, deviceId()))
-                graph.sync.sync()
-                graph.downloads.applySettings()
+                graph.signedIn(graph.connector.signIn(address, name, password, deviceId(address, name)))
+                arrive()
             } catch (e: ServerError) {
                 signInProblem = explain(e)
             } finally {
@@ -151,14 +151,37 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun signOut() {
-        player.stop()
+    /** Another library is on screen now. Its queue comes back by itself, paused. */
+    private fun arrive() {
         closePlayer()
+        menu = null
+        adding = null
+        note = null
         pages.clear()
         tab = Tab.HOME
         typed = ""
         onlyOnPhone = false
+        signInProblem = null
+        if (graph.session.value == null) return
+        graph.sync.sync()
+        graph.downloads.applySettings()
+        refreshCrate()
+    }
+
+    fun switchTo(account: Graph.Account) {
+        graph.switchTo(account.key)
+        arrive()
+    }
+
+    /** Opens the form for another server. */
+    fun addServer() {
+        signInProblem = null
+        open(Page.AddServer)
+    }
+
+    fun signOut() {
         graph.signOut()
+        arrive()
     }
 
     // --- Playing ---
@@ -310,10 +333,11 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
         else -> problem.message ?: "Something went wrong."
     }
 
-    // Different for every app and reset with the phone, so it says nothing about the person.
-    private fun deviceId(): String {
+    // Different for every app and reset with the phone, so it says nothing about the person. Different for
+    // every account too: Jellyfin can end the first person's sign-in when a second one uses the same device.
+    private fun deviceId(address: String, name: String): String {
         val id = Settings.Secure.getString(app.contentResolver, Settings.Secure.ANDROID_ID).orEmpty()
-        return MessageDigest.getInstance("SHA-256").digest("crate$id".toByteArray()).take(16).joinToString("") { "%02x".format(it) }
+        return digest("crate$id ${address.trim().lowercase()} ${name.trim().lowercase()}")
     }
 
     override fun onCleared() = player.release()

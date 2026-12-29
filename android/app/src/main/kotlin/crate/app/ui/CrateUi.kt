@@ -92,6 +92,7 @@ private fun Pages(model: AppModel) {
             Page.Downloads -> DownloadsScreen(model)
             Page.Options -> OptionsScreen(model)
             Page.Crate -> CrateScreen(model)
+            Page.AddServer -> SignInScreen(model, another = true)
         }
     }
 }

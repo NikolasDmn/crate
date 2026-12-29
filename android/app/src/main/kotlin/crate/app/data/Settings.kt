@@ -14,6 +14,10 @@ data class Recent(val kind: Kind, val id: String) {
     enum class Kind { ALBUM, PLAYLIST }
 }
 
+/** What one account keeps on this phone, and what was played from it. */
+@Serializable
+data class Mine(val kept: Set<String> = emptySet(), val recent: List<Recent> = emptyList())
+
 @Serializable
 data class Choices(
     val wifiOnly: Boolean = true,
@@ -25,6 +29,10 @@ data class Choices(
     /** Playlists whose new songs are downloaded by themselves. */
     val kept: Set<String> = emptySet(),
     val recent: List<Recent> = emptyList(),
+    /** The account that [kept] and [recent] belong to. */
+    val account: String? = null,
+    /** The same for the accounts that are not on screen. */
+    val others: Map<String, Mine> = emptyMap(),
 )
 
 class Settings(context: Context) {
@@ -43,6 +51,21 @@ class Settings(context: Context) {
 
     fun played(recent: Recent) = change { it.copy(recent = (listOf(recent) + (it.recent - recent)).take(12)) }
 
-    /** What belongs to one account goes when it signs out; preferences stay. */
-    fun forgetAccount() = change { it.copy(kept = emptySet(), recent = emptyList()) }
+    fun keptBy(account: String): Set<String> =
+        choices.value.let { if (it.account == account) it.kept else it.others[account]?.kept.orEmpty() }
+
+    /** Brings back what belongs to this account and puts the last one's away. Preferences are shared. */
+    fun use(account: String?) = change {
+        if (it.account == account) return@change it
+        val before = Mine(it.kept, it.recent)
+        val all = if (it.account == null) it.others else it.others + (it.account to before)
+        val mine = all[account] ?: if (it.account == null) before else Mine()
+        it.copy(kept = mine.kept, recent = mine.recent, account = account, others = all.filterKeys { key -> key != account })
+    }
+
+    /** What belongs to one account goes when it signs out. */
+    fun forget(account: String) = change {
+        val left = it.copy(others = it.others - account)
+        if (it.account == account) left.copy(kept = emptySet(), recent = emptyList(), account = null) else left
+    }
 }

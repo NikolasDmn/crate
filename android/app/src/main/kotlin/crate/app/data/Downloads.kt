@@ -44,8 +44,16 @@ class Downloads(
 ) {
     private val _copies = MutableStateFlow<Map<String, PhoneCopy>>(emptyMap())
 
-    /** By song id, for the signed-in account. */
+    /** By song id, for the account on screen. */
     val copies: StateFlow<Map<String, PhoneCopy>> = _copies.asStateFlow()
+
+    // The same for every account. The storage limit counts them all.
+    private var everyone = emptyMap<String, Map<String, PhoneCopy>>()
+
+    private val _used = MutableStateFlow(0L)
+
+    /** Bytes of finished downloads, from every account. */
+    val used: StateFlow<Long> = _used.asStateFlow()
 
     private val _waiting = MutableStateFlow<String?>(null)
 
@@ -84,13 +92,20 @@ class Downloads(
         keepUp()
     }
 
-    /** Fetches what is missing from the playlists that are kept on this phone. */
-    fun keepUp() {
-        val catalog = graph.store.value?.catalog?.value ?: return
-        val kept = graph.settings.choices.value.kept
+    /** Shows the copies of the account that is on screen now. */
+    fun use(account: String) {
+        _full.value = false
+        _copies.value = everyone[account].orEmpty()
+    }
+
+    /** Fetches what is missing from the playlists that an account keeps on this phone. */
+    fun keepUp(account: String = graph.accountKey) {
+        val catalog = graph.account(account)?.store?.catalog?.value ?: return
+        val kept = graph.settings.keptBy(account)
+        val copies = everyone[account].orEmpty()
         val songs = catalog.playlists.filter { it.id in kept }.flatMap { catalog.songsOf(it) }.distinctBy { it.id }
-        val missing = songs.filter { it.id !in _copies.value }
-        if (missing.isNotEmpty() && ready) download(missing)
+        val missing = songs.filter { it.id !in copies }
+        if (missing.isNotEmpty() && ready) download(missing, account)
     }
 
     // False until the index has been read once, so nothing already here is asked for again.
@@ -102,18 +117,19 @@ class Downloads(
         watch()
     }
 
-    fun download(songs: List<Song>) {
+    fun download(songs: List<Song>, account: String = graph.accountKey) {
+        val copies = everyone[account].orEmpty()
         val limit = graph.settings.choices.value.limitGb?.let { it * GB } ?: Long.MAX_VALUE
-        var used = _copies.value.values.sumOf { it.song.sizeBytes }
-        val missing = songs.filter { _copies.value[it.id]?.state != PhoneCopy.State.DONE }.distinctBy { it.id }
+        var used = everyone.values.sumOf { all -> all.values.sumOf { it.song.sizeBytes } }
+        val missing = songs.filter { copies[it.id]?.state != PhoneCopy.State.DONE }.distinctBy { it.id }
         val fitting = missing.filter { song ->
-            val more = if (song.id in _copies.value) 0 else song.sizeBytes
+            val more = if (song.id in copies) 0 else song.sizeBytes
             (used + more <= limit).also { fits -> if (fits) used += more }
         }
-        _full.value = fitting.size < missing.size
+        if (account == graph.accountKey) _full.value = fitting.size < missing.size
         fitting.forEach { song ->
-            val request = DownloadRequest.Builder(key(song.id), songUri(song.id))
-                .setCustomCacheKey(key(song.id))
+            val request = DownloadRequest.Builder(key(song.id, account), songUri(song.id))
+                .setCustomCacheKey(key(song.id, account))
                 .setData(Json.encodeToString(song).toByteArray())
                 .build()
             if (graph.onScreen) {
@@ -123,7 +139,7 @@ class Downloads(
             }
         }
         if (!graph.onScreen) manager.resumeDownloads()
-        fitting.mapNotNull { it.coverId }.distinct().forEach { keepCover(it) }
+        fitting.mapNotNull { it.coverId }.distinct().forEach { keepCover(it, account) }
     }
 
     /** Frees the space on this phone. The music on the server is not touched. */
@@ -132,18 +148,30 @@ class Downloads(
         songs.forEach { DownloadService.sendRemoveDownload(app, MusicDownloadService::class.java, key(it.id), true) }
     }
 
-    fun removeAll() = DownloadService.sendRemoveAllDownloads(app, MusicDownloadService::class.java, true)
+    /** Removes every copy that belongs to one account. */
+    fun removeAll(account: String) {
+        everyone = everyone - account
+        graph.scope.launch {
+            val ids = withContext(Dispatchers.IO) {
+                manager.downloadIndex.getDownloads().use { cursor ->
+                    buildList { while (cursor.moveToNext()) add(cursor.download.request.id) }
+                }
+            }
+            ids.filter { it.startsWith("$account/") }.forEach(manager::removeDownload)
+        }
+    }
 
-    /** The cache key of a song, also used by the player to find the copy. */
-    fun key(songId: String) = "${graph.accountKey}/$songId"
+    /** The cache key of a song. The player finds the copy by it, and [Graph] the server the song is on. */
+    fun key(songId: String, account: String = graph.accountKey) = "$account/$songId"
 
-    private fun keepCover(coverId: String) {
-        val file = graph.coverFile(coverId)
-        val url = graph.server?.coverUrl(coverId) ?: return
+    private fun keepCover(coverId: String, account: String) {
+        val file = graph.coverFile(coverId, account)
+        val server = graph.account(account)?.server ?: return
+        val url = server.coverUrl(coverId)
         if (file.exists()) return
         graph.scope.launch(Dispatchers.IO) {
             runCatching {
-                graph.http.newCall(Request.Builder().url(url).build()).execute().use { response ->
+                graph.http.newCall(Request.Builder().url(url).apply { server.authHeader?.let { header("Authorization", it) } }.build()).execute().use { response ->
                     if (!response.isSuccessful) return@launch
                     file.parentFile?.mkdirs()
                     val part = File(file.path + ".part")
@@ -160,10 +188,12 @@ class Downloads(
         watching = graph.scope.launch {
             delay(50)
             while (true) {
-                _copies.value = read()
+                everyone = read()
+                _copies.value = everyone[graph.accountKey].orEmpty()
+                _used.value = everyone.values.sumOf { all -> all.values.filter { it.state == PhoneCopy.State.DONE }.sumOf { it.song.sizeBytes } }
                 if (!ready) {
                     ready = manager.isInitialized
-                    if (ready) keepUp()
+                    if (ready) graph.accounts.value.forEach { keepUp(it.key) }
                 }
                 val busy = manager.currentDownloads.isNotEmpty()
                 val unmet = manager.notMetRequirements
@@ -183,15 +213,14 @@ class Downloads(
         const val GB = 1_000_000_000L
     }
 
-    private suspend fun read(): Map<String, PhoneCopy> {
-        val account = graph.accountKey + "/"
+    // By account, then by song id.
+    private suspend fun read(): Map<String, Map<String, PhoneCopy>> {
         val live = manager.currentDownloads.associate { it.request.id to it.percentDownloaded }
         return withContext(Dispatchers.IO) {
-            buildMap {
+            buildMap<String, MutableMap<String, PhoneCopy>> {
                 manager.downloadIndex.getDownloads().use { cursor ->
                     while (cursor.moveToNext()) {
                         val download = cursor.download
-                        if (!download.request.id.startsWith(account)) continue
                         val song = runCatching { Json.decodeFromString<Song>(String(download.request.data)) }.getOrNull() ?: continue
                         val state = when (download.state) {
                             Download.STATE_COMPLETED -> PhoneCopy.State.DONE
@@ -201,7 +230,8 @@ class Downloads(
                             else -> PhoneCopy.State.WAITING
                         }
                         val percent = live[download.request.id] ?: download.percentDownloaded
-                        put(song.id, PhoneCopy(song, state, if (state == PhoneCopy.State.DONE) 1f else (percent / 100f).coerceIn(0f, 1f)))
+                        val account = download.request.id.substringBefore('/')
+                        getOrPut(account) { mutableMapOf() }.put(song.id, PhoneCopy(song, state, if (state == PhoneCopy.State.DONE) 1f else (percent / 100f).coerceIn(0f, 1f)))
                     }
                 }
             }
