@@ -146,7 +146,22 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
         note = null
     }
 
+    /** Keeps what was typed in search, for the next time. Only the latest few. */
+    fun rememberSearch() {
+        val typed = typed.trim()
+        if (typed.length < 2) return
+        graph.settings.change { all ->
+            all.copy(searches = (listOf(typed) + all.searches.filterNot { it.equals(typed, ignoreCase = true) }).take(8))
+        }
+    }
+
+    /** Something was picked while the search results were on screen. */
+    private fun pickedInSearch() {
+        if (tab == Tab.SEARCH && pages.isEmpty() && !playerOpen) rememberSearch()
+    }
+
     fun open(page: Page) {
+        pickedInSearch()
         closePlayer()
         menu = null
         if (pages.lastOrNull() != page) pages += page
@@ -246,6 +261,7 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
 
     fun play(song: Song) {
         if (song.isVideo && player.now.value?.casting == true) return say("Songs from YouTube play only on this phone")
+        pickedInSearch()
         player.play(listOf(song), 0, song.album)
     }
 

@@ -6,6 +6,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.onNodeWithText
@@ -92,6 +93,24 @@ class AheadTest {
         ui.waitFor(hasText("Bit rate", substring = true))
         ui.shot("36-details")
         ui.runOnUiThread { ui.model.details = null }
+    }
+
+    @Test
+    fun searchRemembers() {
+        ui.waitFor(hasTestTag("tab-Home"), 30_000)
+        ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }
+        ui.tapTab("Search")
+        ui.onNodeWithContentDescription("Search your music").performTextInput("finch")
+        ui.onNodeWithContentDescription("Search your music").performImeAction()
+        ui.tapButton("Clear search")
+        ui.waitFor(hasText("Recent"))
+        ui.shot("37-recent-searches")
+        ui.tapText("finch")
+        ui.waitUntil("searched again", 10_000) { ui.model.typed == "finch" }
+        ui.tapButton("Clear search")
+        ui.tapText("Clear recent searches")
+        ui.waitUntil("forgotten", 10_000) { graph.settings.choices.value.searches.isEmpty() }
+        ui.runOnUiThread { ui.model.typed = "" }
     }
 
     @Test

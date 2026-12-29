@@ -19,6 +19,7 @@ All notable changes to this project are documented here. Format follows
   songs not played in a while. They stay on the phone.
 - Swipe the small player to change songs.
 - A song's menu has its details: format, bit rate, size, plays and more.
+- Search keeps your recent searches.
 - Crossfade in the Android app, for songs of different albums. Off until
   switched on.
 - The Android app connects to crate with the account it already uses on the music
