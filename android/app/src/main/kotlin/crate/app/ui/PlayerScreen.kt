@@ -193,16 +193,15 @@ private fun QueuePage(model: AppModel, now: NowPlaying, tone: Color) {
     var held by remember { mutableStateOf<List<QueueEntry>?>(null) }
     val upcoming = held ?: queue.upcoming
     val state = rememberLazyListState()
-    val drag = remember { DragState(state) }
-    fun swap(key: String, over: Any) {
+    val drag = rememberDragState(state, 60.dp)
+    fun place(key: String, to: Int) {
         val rows = (held ?: queue.upcoming).toMutableList()
         val from = rows.indexOfFirst { it.entry == key }
-        val to = rows.indexOfFirst { it.entry == over }
-        if (from < 0 || to < 0) return
+        if (from < 0 || to !in rows.indices) return
         rows.add(to, rows.removeAt(from))
         held = rows
     }
-    DragEdges(drag) { over -> (drag.dragging as? String)?.let { swap(it, over) } }
+    DragEdges(drag) { to -> (drag.dragging as? String)?.let { place(it, to) } }
     LaunchedEffect(queue) { held = null }
 
     Column(Modifier.fillMaxSize().systemBarsPadding()) {
@@ -240,7 +239,7 @@ private fun QueuePage(model: AppModel, now: NowPlaying, tone: Color) {
                             Label(entry.song.artist, size = 14.sp, color = Paper.copy(alpha = 0.75f))
                         }
                         IconButton(R.drawable.ic_close, "Remove ${entry.song.title}", { model.player.remove(entry) }, icon = 18.dp, size = 44.dp)
-                        Grip(drag, entry.entry, entry.song.title, { swap(entry.entry, it) }, drop = {
+                        Grip(drag, entry.entry, entry.song.title, { place(entry.entry, it) }, drop = {
                             val to = held?.indexOfFirst { it.entry == entry.entry } ?: -1
                             if (to >= 0 && to != queue.upcoming.indexOfFirst { it.entry == entry.entry }) model.player.move(entry, to) else held = null
                         }) { by -> if (index + by in upcoming.indices) model.player.move(entry, index + by) }
