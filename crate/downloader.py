@@ -197,11 +197,25 @@ def probe_playlist(url: str) -> PlaylistInfo:
     return PlaylistInfo(yt_id=yt_id, title=title, url=url)
 
 
+def _audio_choice() -> tuple[str, dict]:
+    """(yt-dlp format, extraction step) for AUDIO_FORMAT.
+
+    YouTube has each song as AAC and as Opus. Both are copied into a plain
+    file as they are; only "mp3" makes a new, slightly worse encode.
+    """
+    extract = {"key": "FFmpegExtractAudio", "preferredquality": settings.audio_quality.lower().rstrip("k")}
+    if settings.audio_format == "mp3":
+        return "bestaudio/best", {**extract, "preferredcodec": "mp3"}
+    first = "bestaudio[acodec=opus]" if settings.audio_format == "opus" else "bestaudio[ext=m4a]"
+    # By the kind of file that came: these keep the audio, anything rare becomes an MP3.
+    return f"{first}/bestaudio/best", {**extract, "preferredcodec": "m4a>m4a/mp4>m4a/webm>opus/opus>opus/mp3"}
+
+
 def _download_opts(on_progress: Optional[ProgressCallback]) -> dict:
     pool_dir = settings.pool_dir
     pool_dir.mkdir(parents=True, exist_ok=True)
     archive_path = settings.archive_path
-    quality = settings.audio_quality.lower().rstrip("k")
+    wanted, extract = _audio_choice()
 
     def _hook(d: dict) -> None:
         if not on_progress or d.get("status") != "finished":
@@ -215,7 +229,7 @@ def _download_opts(on_progress: Optional[ProgressCallback]) -> dict:
         "quiet": True,
         "no_warnings": True,
         "ignoreerrors": True,
-        "format": "bestaudio/best",
+        "format": wanted,
         # The video id in the filename is what makes a FLAT pool safe: titles
         # collide constantly across playlists (and every playlist has a
         # "001 - "), but the id is unique per source video.
@@ -224,13 +238,10 @@ def _download_opts(on_progress: Optional[ProgressCallback]) -> dict:
         "writethumbnail": True,
         "progress_hooks": [_hook],
         "postprocessors": [
-            {
-                "key": "FFmpegExtractAudio",
-                "preferredcodec": "mp3",
-                "preferredquality": quality,
-            },
-            {"key": "EmbedThumbnail"},
+            extract,
+            # The cover goes in last: ffmpeg can't copy one along inside Opus.
             {"key": "FFmpegMetadata", "add_metadata": True},
+            {"key": "EmbedThumbnail"},
         ],
         "postprocessor_args": {},
     }

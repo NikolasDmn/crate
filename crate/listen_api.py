@@ -19,10 +19,9 @@ from fastapi.responses import (
     Response,
     StreamingResponse,
 )
-from mutagen.id3 import ID3
 from pydantic import BaseModel
 
-from . import __version__, accounts, db, devices, downloader, health, integrations, listen, maloja, media, trash, upgrade_requests, upgrades, ytmusic
+from . import __version__, accounts, audiofile, db, devices, downloader, health, integrations, listen, maloja, media, trash, upgrade_requests, upgrades, ytmusic
 from .config import settings
 
 log = logging.getLogger(__name__)
@@ -414,23 +413,20 @@ def cached(video_id: str):
 
 @router.get("/listen/api/file/{video_id}")
 def pool_file(video_id: str):
-    return FileResponse(_pool_path(video_id), media_type="audio/mpeg")
+    path = _pool_path(video_id)
+    return FileResponse(path, media_type=_AUDIO_TYPES.get(path.suffix, "application/octet-stream"))
 
 
 @router.get("/listen/api/cover/{video_id}")
 def pool_cover(video_id: str):
     path = _pool_path(video_id)
     try:
-        apics = ID3(path).getall("APIC")
+        cover = audiofile.cover(path)
     except Exception:  # noqa: BLE001 -- no tags means no cover
-        apics = []
-    if not apics:
+        cover = None
+    if cover is None:
         raise HTTPException(404, "no cover")
-    return Response(
-        apics[0].data,
-        media_type=apics[0].mime or "image/jpeg",
-        headers={"Cache-Control": "public, max-age=86400"},
-    )
+    return Response(cover[0], media_type=cover[1], headers={"Cache-Control": "public, max-age=86400"})
 
 
 # --- phones and switches ---------------------------------------------------------

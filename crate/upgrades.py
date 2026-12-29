@@ -1,4 +1,4 @@
-"""FLAC upgrade picks: songs you play a lot that exist only as crate's MP3.
+"""FLAC upgrade picks: songs you play a lot that exist only as crate's YouTube copy.
 
 The scrobble server (Maloja) says what you play. A play count is matched to
 a pool song by name, and the most played ones become "wants" you can accept
@@ -306,7 +306,7 @@ def digest(new: list[str], *, today: Optional[date] = None) -> bool:
     if not top:
         return False
     lines = [f"{i}. {p['title']} by {p['artist']} ({p['plays_all']} plays)" for i, p in enumerate(top, 1)]
-    text = "Songs you play a lot that are only MP3 so far:\n" + "\n".join(lines)
+    text = "Songs you play a lot that are only from YouTube so far:\n" + "\n".join(lines)
     if settings.public_url:
         text += f"\nGet FLACs: {settings.public_url.rstrip('/')}/"
     try:

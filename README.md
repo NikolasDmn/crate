@@ -2,7 +2,7 @@
 
 ### Paste a playlist. Get a library.
 
-Crate turns a YouTube playlist into a tagged, cover-arted MP3 album in your
+Crate turns a YouTube playlist into a tagged, cover-arted album in your
 Jellyfin library, and keeps it that way on a schedule if you want.
 
 <p align="center">
@@ -39,7 +39,7 @@ YouTube-playlist workflow specifically.
 | | |
 |---|---|
 | **Input** | Any YouTube playlist (or single video) URL |
-| **Output** | Tagged, loudness-normalized MP3s in one shared pool, with `.m3u` playlists over it |
+| **Output** | Tagged, loudness-normalized M4As (or Opus, or MP3) in one shared pool, with `.m3u` playlists over it |
 | **Duplicates** | Impossible within crate by construction; optional matching against your own library |
 | **Interfaces** | Web UI, CLI, and a JSON/SSE API, all three onto one shared core |
 | **Staying in sync** | Optional per-playlist scheduled re-checks. No sync ever deletes anything |
@@ -79,7 +79,7 @@ YouTube-playlist workflow specifically.
 2. For each track, crate asks three questions in order. Is it already in
    the pool? Then reuse it, no download. Do *you* already own it in your
    own music library? Then point the playlist at your copy, no download.
-   Otherwise download it as an MP3 (`yt-dlp`), tag it (`mutagen`),
+   Otherwise download YouTube's own audio (`yt-dlp`), tag it (`mutagen`),
    loudness-normalize it (`rsgain`), and add it to the pool.
 3. The playlist itself is written as an `.m3u` over the pool, and your
    media server is nudged to rescan.
@@ -195,6 +195,7 @@ services:
       - AUTH_SESSION_DAYS=${AUTH_SESSION_DAYS:-30}
       - AUTH_SERVICE_TOKEN=${AUTH_SERVICE_TOKEN:-}
       - SYNC_INTERVAL_HOURS=${SYNC_INTERVAL_HOURS:-12}
+      - AUDIO_FORMAT=${AUDIO_FORMAT:-m4a}
       - AUDIO_QUALITY=${AUDIO_QUALITY:-320k}
 ```
 
@@ -362,7 +363,8 @@ silently skipped if unconfigured.
 | `JELLYFIN_PATH_FROM` / `JELLYFIN_PATH_TO` | `""` | Remote-path-mapping pair. **Diagnostics only** as of 0.3.0: both 0.2.x data-loss bugs were prefix-math failures here, so nothing safety-critical depends on it any more. |
 | `SYNC_INTERVAL_HOURS` | `12.0` | Default interval between sync checks for playlists marked "synced." Override per playlist with `crate sync interval`. |
 | `SCHEDULER_POLL_MINUTES` | `15.0` | How often the scheduler wakes to check which playlists are due. Polling granularity, not the interval itself. |
-| `AUDIO_QUALITY` | `320k` | Passed straight to yt-dlp's `--audio-quality`. |
+| `AUDIO_FORMAT` | `m4a` | What to keep from YouTube. `m4a` and `opus` are YouTube's own audio, copied as it is: M4A plays everywhere, Opus sounds slightly better on paper but older iPhones and iPads can't play it in a browser. `mp3` converts, which can only lose quality. Songs already downloaded stay as they are. |
+| `AUDIO_QUALITY` | `320k` | The bitrate when converting to MP3. |
 | `RSGAIN_MODE` | `track` | `track` or `album` loudness normalization. |
 | `PLAYLIST_ALBUMARTIST` | `crate` | Albumartist stamped on every pool file, walling the pool off from your own library in Jellyfin's views. |
 | `MUSICBRAINZ_LOOKUP` | `true` | Best-effort metadata enrichment. Rate-limited, never blocks a download. |
@@ -378,7 +380,7 @@ silently skipped if unconfigured.
 | `MALOJA_URL`, `MALOJA_API_KEY` | `""` | Your Maloja server, for [FLAC upgrade picks](#flac-upgrade-picks). Unset turns the feature off. |
 | `UPGRADES_THRESHOLD` | `10` | All-time plays before a song is offered as an upgrade. |
 | `UPGRADES_QUEUE_SIZE` | `5` | How many songs "Today's upgrade picks" shows. |
-| `AUTO_SWAP_ENABLED`, `AUTO_SWAP_INTERVAL_HOURS` | `true`, `24` | Swap crate's MP3 for a lossless copy in your library by itself. See [Automatic swap to a better copy](#automatic-swap-to-a-better-copy). |
+| `AUTO_SWAP_ENABLED`, `AUTO_SWAP_INTERVAL_HOURS` | `true`, `24` | Swap crate's YouTube copy for a lossless copy in your library by itself. See [Automatic swap to a better copy](#automatic-swap-to-a-better-copy). |
 | `LIDARR_URL`, `LIDARR_API_KEY` | `""` | Your Lidarr server. Setting both turns on **Get FLAC** on upgrade picks. |
 | `LIDARR_QUALITY_PROFILE`, `LIDARR_METADATA_PROFILE` | `Lossless`, `Standard` | Names of the Lidarr profiles used for the albums crate asks for. |
 | `LIDARR_ROOT_FOLDER` | `""` | Where Lidarr puts new artists. Blank uses Lidarr's first root folder. |
@@ -588,7 +590,7 @@ Who can sign in is covered in [Accounts](#accounts).
 ### FLAC upgrade picks
 
 If you scrobble to [Maloja](https://github.com/krateng/maloja), crate can show
-which songs you play most that it only has as an MP3 (the YouTube downloads).
+which songs you play most that it only has from YouTube.
 Set `MALOJA_URL` (and `MALOJA_API_KEY` if it needs one). Crate reads play
 counts through Maloja's HTTP API, never its database file.
 
@@ -620,7 +622,7 @@ FLAC button. Crate then:
    files and swaps the song for the FLAC with the same checks and rollback as
    `reconcile`. This happens by itself only when the audio fingerprint
    confirms it is the same recording and the library copy is lossless.
-   Otherwise the song is held and shows why. Crate deletes its MP3 only at
+   Otherwise the song is held and shows why. Crate deletes its copy only at
    that point, after the server has proven it serves the FLAC.
 
 The FLAC requests list on the Playlists tab shows each step, and any failure
@@ -745,7 +747,7 @@ diff when you press the button.
 Once a day crate looks at every song it downloaded. If your library now has a
 **lossless** copy (FLAC and the like) and the audio fingerprint confirms it is
 the same recording, crate swaps it in by itself: playlists point at your copy,
-Jellyfin must prove it serves it, and only then is crate's MP3 deleted. Same
+Jellyfin must prove it serves it, and only then is crate's copy deleted. Same
 checks and rollback as `reconcile`. Anything less sure (a lossy copy, a name
 match without the audio agreeing) is left for you on the reconcile page.
 Needs the [fingerprint](#fingerprint-matching) setup. Turn it off with
@@ -794,8 +796,8 @@ crate downloads everything; the pool's structural dedupe still applies.
 ```
 MUSIC_ROOT/
 ├── pool/                     # every track crate owns, flat, once each
-│   ├── Song Title [dQw4w9WgXcQ].mp3
-│   └── Another Track [jNQXAC9IVRw].mp3
+│   ├── Song Title [dQw4w9WgXcQ].m4a
+│   └── Another Track [jNQXAC9IVRw].m4a
 ├── playlists/
 │   ├── lofi-beats.m3u        # ../pool/... plus, optionally, your own files
 │   └── roadtrip.m3u

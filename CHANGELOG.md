@@ -24,6 +24,12 @@ All notable changes to this project are documented here. Format follows
 - The Android app can send plays to ListenBrainz (or Maloja) and Last.fm. Off until
   connected.
 
+### Changed
+
+- Songs from YouTube are kept as YouTube's own audio (`AUDIO_FORMAT=m4a`, or
+  `opus`) instead of being converted to MP3. Songs that are already there stay as
+  they are. `AUDIO_FORMAT=mp3` goes back to converting.
+
 ### Fixed
 
 - The Android app remembers a change of repeat made while paused.
