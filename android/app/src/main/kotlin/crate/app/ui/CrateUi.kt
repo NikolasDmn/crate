@@ -127,6 +127,7 @@ private fun Shown(model: AppModel, place: Place) {
             is Page.OfMix -> MixScreen(model, page.mix)
             Page.Downloads -> DownloadsScreen(model)
             Page.Options -> OptionsScreen(model)
+            Page.Sound -> SoundScreen(model)
             Page.Crate -> CrateScreen(model)
             Page.Diary -> DiaryScreen(model)
             Page.Upgrades -> UpgradesScreen(model)

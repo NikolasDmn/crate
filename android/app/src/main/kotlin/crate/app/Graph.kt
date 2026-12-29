@@ -24,6 +24,7 @@ import crate.app.data.Syncer
 import crate.app.data.Updates
 import crate.app.data.digest
 import crate.app.data.key
+import crate.app.play.Outputs
 import crate.app.play.SavedQueue
 import crate.app.play.Waveforms
 import crate.core.Connector
@@ -162,6 +163,7 @@ class Graph(context: Context) {
     val downloads = Downloads(app, this, database, music, source)
 
     private val waves = File(app.filesDir, "waves")
+    val outputs = Outputs(app)
     val waveforms = Waveforms(waves, this)
 
     private val _store = MutableStateFlow<LibraryStore?>(null)

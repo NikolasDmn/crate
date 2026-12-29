@@ -44,6 +44,7 @@ sealed interface Page {
     data class OfPlaylist(val id: String) : Page
     data class OfArtist(val name: String) : Page
     data class OfGenre(val name: String) : Page
+    data object Sound : Page
     data class OfMix(val mix: Mix) : Page
     data object Downloads : Page
     data object Options : Page

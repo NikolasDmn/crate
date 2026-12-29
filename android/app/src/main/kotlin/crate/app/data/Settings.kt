@@ -2,6 +2,7 @@ package crate.app.data
 
 import android.content.Context
 import androidx.core.content.edit
+import crate.core.Tone
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -26,6 +27,9 @@ data class Choices(
     val limitGb: Int? = 32,
     /** Plays songs at an even loudness, when the server knows how loud they are. */
     val evenVolume: Boolean = true,
+    /** How each output sounds, by its key. */
+    val tones: Map<String, Tone> = emptyMap(),
+    val speed: Float = 1f,
     /** Looks for Chromecast devices. Off until asked for. */
     val cast: Boolean = false,
     /** Asks GitHub once a day whether there is a newer build of this app. */

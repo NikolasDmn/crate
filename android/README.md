@@ -43,6 +43,9 @@ These are still test builds.
   own. Leave a service off here if your music server already sends plays to it.
 - **Works outside the app**: Android Auto (browse, search and voice), a home
   screen widget, headphone buttons, and the phone's own equaliser if it has one.
+- **Sounds the way you like**: a ten band equaliser that each pair of headphones or
+  speaker keeps for itself, and playback speed. Switched off, every sample goes to
+  the output exactly as it is in the file.
 - **Adds YouTube**, only if you connect a crate server that has it switched on.
   Search then shows songs from there too; they play right away and can be put in
   the library or on a playlist. Without one there is no trace of it.
