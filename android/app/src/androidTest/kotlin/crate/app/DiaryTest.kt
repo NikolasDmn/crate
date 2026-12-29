@@ -10,6 +10,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
+import androidx.media3.common.Player
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import crate.app.data.Diaries
 import org.json.JSONArray
@@ -61,6 +62,7 @@ class DiaryTest {
         val catalog = ui.model.catalog.value!!
         val tide = catalog.albums.first { it.name == "Low Tide" }
         val songs = catalog.songsOf(tide)
+        assertEquals("repeat was switched off before the app was stopped", Player.REPEAT_MODE_OFF, ui.model.player.now.value!!.repeat)
         val before = System.currentTimeMillis() / 1000
         ui.runOnUiThread { ui.model.playAlbum(tide, songs) }
         ui.waitUntil("the first play waits", 60_000) { waiting() == listOf("Song 1") }

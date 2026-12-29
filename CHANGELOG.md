@@ -26,6 +26,7 @@ All notable changes to this project are documented here. Format follows
 
 ### Fixed
 
+- The Android app remembers a change of repeat made while paused.
 - A wrong setting for one scheduled job no longer stops crate from starting.
 
 ### Added

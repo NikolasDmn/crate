@@ -279,6 +279,9 @@ class PlaybackService : MediaLibraryService() {
             if (!isPlaying) save()
         }
 
+        // It can be changed while paused, and nothing else would save it before the app is stopped.
+        override fun onRepeatModeChanged(repeatMode: Int) = save()
+
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
             if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) SleepTimer.off()
         }
