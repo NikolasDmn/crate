@@ -54,6 +54,8 @@ class CrateServerTest {
         assertEquals(emptyList<Upgrade>(), crate.upgrade(pick.id, UpgradeStep.NOT_NOW).open)
         assertEquals(pick, crate.upgrade(pick.id, UpgradeStep.BRING_BACK).open.single())
         assertEquals(Upgrade.State.LOOKING, crate.upgrade(pick.id, UpgradeStep.GET).asked.single().state)
+        // The server looks after it has answered, so the result can take a moment.
+        repeat(50) { if (crate.upgrades().asked.single().state == Upgrade.State.LOOKING) Thread.sleep(100) }
         assertEquals(Upgrade.State.UNSURE, crate.upgrades().asked.single().state)
         assertEquals(pick.id, crate.confirm(pick.id, right = false).open.single().id)
         URL("$address/test/upgrade?video=${song.id.removePrefix("yt:")}&gone=true").readText()

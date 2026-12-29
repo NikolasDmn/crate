@@ -19,3 +19,6 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation(libs.mockwebserver)
 }
+
+// A failure on the build server is otherwise reported as one line number, without what went wrong.
+tasks.test { testLogging { exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL } }
