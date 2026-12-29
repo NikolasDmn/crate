@@ -5,6 +5,7 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeRight
 import androidx.media3.common.MediaItem
@@ -204,6 +205,17 @@ class AheadTest {
         val swiped = all.songsOf(tide)[1]
         ui.onAllNodes(hasText(swiped.title) and hasClickAction()).onFirst().performTouchInput { swipeRight() }
         ui.waitUntil("the swiped song is queued", 10_000) { ui.model.player.queue.value.entries.map { it.song.id } == wanted + swiped.id }
+        // Two songs picked one by one go onto the queue together.
+        val third = all.songsOf(tide)[2]
+        ui.tapButton("More for ${swiped.title}")
+        ui.tapText("Select several")
+        ui.onAllNodes(hasText(third.title) and hasClickAction()).onFirst().performClick()
+        ui.waitFor(hasText("2 selected"))
+        ui.tapButton("What to do with them")
+        ui.tapText("Add to queue")
+        ui.waitUntil("both are queued", 10_000) {
+            ui.model.player.queue.value.entries.map { it.song.id } == wanted + swiped.id + swiped.id + third.id && ui.model.selected.isEmpty()
+        }
         ui.runOnUiThread { ui.model.player.toggle() }
     }
 

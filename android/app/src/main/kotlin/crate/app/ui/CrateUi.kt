@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import crate.app.AppModel
+import crate.app.Batch
 import crate.app.Page
 import crate.app.R
 import crate.app.Tab
@@ -80,18 +81,35 @@ fun CrateUi(model: AppModel) {
                     AnimatedVisibility(small != null, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
                         now?.let { MiniPlayer(model, it) }
                     }
+                    AnimatedVisibility(model.selected.isNotEmpty(), enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+                        PickedBar(model)
+                    }
                     if (room == Room.PHONE) Tabs(model)
                 }
             }
             now?.takeIf { room == Room.WIDE }?.let { NowPane(model, it) }
         }
         BackHandler(model.canGoBack) { model.back() }
+        BackHandler(model.selected.isNotEmpty()) { model.selected = emptyList() }
         AnimatedVisibility(playerOpen, enter = slideInVertically { it }, exit = slideOutVertically { it }) {
             now?.let { PlayerScreen(model, it) }
         }
         SongSheets(model)
         NoteBar(model, Modifier.align(Alignment.BottomCenter))
     }
+}
+
+/** What is picked, and the way out of picking. */
+@Composable
+private fun PickedBar(model: AppModel) = Row(
+    Modifier.fillMaxWidth().background(Raised).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically,
+) {
+    IconButton(R.drawable.ic_close, "Stop selecting", { model.selected = emptyList() })
+    Label("${model.selected.size} selected", Modifier.weight(1f).padding(start = 4.dp), 16.sp, FontWeight.SemiBold)
+    IconButton(R.drawable.ic_more, "What to do with them", {
+        val all = model.selected
+        if (all.isNotEmpty()) model.batch = Batch(songs(all.size), all, picked = true)
+    })
 }
 
 @Composable
