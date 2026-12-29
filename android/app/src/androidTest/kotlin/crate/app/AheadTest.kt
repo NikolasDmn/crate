@@ -93,7 +93,7 @@ class AheadTest {
         }
         var reached = 0
         ui.waitUntil("the songs after the next one are here", 40_000) {
-            reached = first.currentMediaItemIndex
+            ui.runOnUiThread { reached = first.currentMediaItemIndex }
             keys.drop(2).all { graph.holds(it) }
         }
         android.util.Log.i("crate-test", "AHEAD before=$before while playing song ${reached + 1} of 5")
