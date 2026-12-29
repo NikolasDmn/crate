@@ -110,15 +110,19 @@ class AheadTest {
     fun smallerFilesOnMobileData() {
         ui.waitFor(hasTestTag("tab-Home"), 30_000)
         ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }
-        val song = ui.model.catalog.value!!.songs.firstOrNull { !graph.downloads.copies.value.has(it) && !graph.holds(graph.downloads.key(it.id)) }
-        assertTrue("a song that was not streamed yet", song != null)
+        // One of the long songs, so there is room to jump ahead in it.
+        val song = ui.model.catalog.value!!.songs.first { it.durationMs in 7_000..9_000 }
+        // Earlier tests may have it on the phone already.
+        ui.runOnUiThread { graph.downloads.remove(listOf(song)) }
+        ui.waitUntil("the copy is gone", 30_000) { !graph.downloads.copies.value.has(song) }
+        graph.forgetStream(graph.downloads.key(song.id))
         graph.settings.change { it.copy(smallOnMobile = true) }
         shell("svc wifi disable")
         try {
             val network = ui.activity.getSystemService(android.net.ConnectivityManager::class.java)
             ui.waitUntil("mobile data", 20_000) { network.activeNetwork != null && network.isActiveNetworkMetered }
-            ui.runOnUiThread { ui.model.player.play(listOf(song!!), 0, "One song") }
-            val key = graph.downloads.key(song!!.id)
+            ui.runOnUiThread { ui.model.player.play(listOf(song), 0, "One song") }
+            val key = graph.downloads.key(song.id)
             ui.waitUntil("all of it is here", 30_000) { graph.holds(key) }
             val size = graph.streamSource.createDataSource().run {
                 try { open(DataSpec.Builder().setUri(songUri(song.id)).setKey(key).build()) } finally { close() }

@@ -177,7 +177,11 @@ class Graph(context: Context) {
     }
 
     /** Drops what was kept of a streamed song, so a test can start without it. */
-    internal fun forgetStream(key: String) = streams.removeResource(key)
+    internal fun forgetStream(key: String) {
+        opened.remove(key)
+        streams.removeResource(key)
+        streams.removeResource(key + SMALL)
+    }
 
     /** Plays the copy on the phone when there is one, the server otherwise. */
     val playbackSource: CacheDataSource.Factory = CacheDataSource.Factory()
