@@ -1,0 +1,54 @@
+package crate.core
+
+import kotlinx.coroutines.runBlocking
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.OkHttpClient
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+import java.net.URL
+
+/**
+ * Against testservers/crate_server.py: the real crate server, with songs made on the
+ * spot where it would ask YouTube. Skipped when CRATE_TEST_CRATE is not set.
+ */
+class CrateServerTest {
+    private val address = System.getenv("CRATE_TEST_CRATE").orEmpty()
+    private val http = OkHttpClient()
+
+    private fun code() = URL("$address/test/code").readText()
+
+    @Test fun `pair, search, play, keep and leave`(): Unit = runBlocking {
+        assumeTrue(address.isNotEmpty())
+        val code = code()
+        val link = CrateServer.connect("$address/", code.lowercase(), "Test phone", http)
+        val again = assertThrows(ServerError.Failed::class.java) { runBlocking { CrateServer.connect(address, code, "Another", http) } }
+        assertTrue(again.message!!.contains("run out"))
+
+        val crate = CrateServer(link, http)
+        assertTrue(crate.extras().youtube)
+        val song = crate.searchVideos("night train").first()
+        assertTrue(song.isVideo)
+        assertEquals("night train one", song.title)
+
+        val audio = crate.audioOf(song.id)
+        assertTrue(crate.owns(audio))
+        assertFalse(crate.owns("https://example.com/app/api/x".toHttpUrl()))
+        val request = okhttp3.Request.Builder().url(audio).header("Authorization", crate.authHeader).build()
+        http.newCall(request).execute().use {
+            assertEquals(200, it.code)
+            assertTrue(it.body.bytes().size > 10_000)
+        }
+
+        crate.leave()
+        assertThrows(ServerError.WrongLogin::class.java) { runBlocking { crate.extras() } }
+    }
+
+    @Test fun `an address without crate says so`() {
+        assertThrows(ServerError.BadAddress::class.java) { runBlocking { CrateServer.connect("  ", "x", "y", http) } }
+        assertThrows(ServerError.Unreachable::class.java) { runBlocking { CrateServer.connect("http://localhost:9", "x", "y", http) } }
+    }
+}

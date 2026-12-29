@@ -30,7 +30,7 @@ class Credentials(BaseModel):
     password: str
 
 
-def _address(request: Request) -> str:
+def address(request: Request) -> str:
     """Who is trying. Behind a trusted proxy, the address it saw."""
     peer = request.client.host if request.client else ""
     if accounts.from_trusted_proxy(peer):
@@ -38,7 +38,7 @@ def _address(request: Request) -> str:
     return peer
 
 
-def _take_try(key: tuple[str, str]) -> bool:
+def take_try(key: tuple[str, str]) -> bool:
     """Count this try before the slow password check, so parallel requests
     can't all slip under the limit."""
     cutoff = time.monotonic() - _WINDOW
@@ -70,8 +70,8 @@ def login(body: Credentials, request: Request):
     if accounts.mode() != "server":
         raise HTTPException(404, "not found")
     name = body.username.strip()
-    key = (_address(request), name.casefold())
-    if not _take_try(key):
+    key = (address(request), name.casefold())
+    if not take_try(key):
         raise HTTPException(429, "Too many tries. Wait ten minutes.")
     try:
         # Jellyfin allows users without a password; crate doesn't let them in.

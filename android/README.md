@@ -17,6 +17,9 @@ These are still test builds.
   leave the playlist stay on the phone until you remove them.
 - **Works outside the app**: Android Auto (browse, search and voice), a home
   screen widget, headphone buttons, and the phone's own equaliser if it has one.
+- **Adds YouTube**, only if you connect a crate server that has it switched on.
+  Search then shows songs from there too; they play right away and can be put in
+  the library or on a playlist. Without one there is no trace of it.
 
 ## Layout
 
@@ -39,6 +42,9 @@ python3 testservers/start.py /tmp/servers
 CRATE_TEST_NAVIDROME=http://localhost:4533 CRATE_TEST_JELLYFIN=http://localhost:8096 \
 CRATE_TEST_MUSIC=/tmp/servers/music ./gradlew :core:test
 ```
+
+`testservers/crate_server.py` starts a crate server beside them, with generated
+songs in place of YouTube. Set `CRATE_TEST_CRATE=http://localhost:8124` to test it.
 
 CI also runs a listening session on an emulator (`testservers/on-device.sh`). It
 compares the samples sent to the audio output with the original recording, edits

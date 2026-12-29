@@ -51,9 +51,10 @@ class RealServerTest {
         val one = LibraryStore(folder.newFolder())
         val two = LibraryStore(folder.newFolder())
         one.sync(server)
-        val songs = one.catalog.value!!.songs
+        // Without the ones CrateServerTest adds.
+        val songs = one.catalog.value!!.songs.filter { it.artist != "The Uploaders" }
         assertEquals(15, songs.size)
-        assertEquals(5, one.catalog.value!!.albums.size)
+        assertEquals(5, songs.distinctBy { it.album }.size)
         assertEquals("Continuous", songs.single { it.title == "Part 2" }.album)
         assertTrue(songs.all { it.coverId != null && it.durationMs > 0 && it.sizeBytes > 0 && it.added > 0 })
 

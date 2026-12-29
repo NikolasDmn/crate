@@ -17,6 +17,7 @@ dependencies = [
     "pydantic-settings>=2.3",
     "ytmusicapi>=1.8",
     "pyjwt>=2.8",
+    "segno>=1.6",
 ]
 
 [project.optional-dependencies]

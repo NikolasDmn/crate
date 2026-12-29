@@ -14,32 +14,38 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import androidx.core.content.edit
 
-/** Keeps the signed-in account encrypted with a key that never leaves the phone's key store. */
+/** Keeps the signed-in account, and the key to a crate server, encrypted with a key that never leaves the phone's key store. */
 class SecretStore(context: Context) {
     private val prefs = context.getSharedPreferences("account", Context.MODE_PRIVATE)
 
-    fun load(): Session? {
-        val saved = prefs.getString(FIELD, null) ?: return null
+    fun load(): Session? = read(FIELD)?.let { runCatching { Json.decodeFromString<Session>(it) }.getOrNull() }
+
+    fun save(session: Session) = write(FIELD, Json.encodeToString(Session.serializer(), session))
+
+    fun clear() = clear(FIELD)
+
+    fun read(field: String): String? {
+        val saved = prefs.getString(field, null) ?: return null
         return try {
             val bytes = Base64.decode(saved, Base64.NO_WRAP)
             val cipher = Cipher.getInstance(CIPHER)
             cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, bytes, 0, IV))
-            Json.decodeFromString<Session>(String(cipher.doFinal(bytes, IV, bytes.size - IV)))
+            String(cipher.doFinal(bytes, IV, bytes.size - IV))
         } catch (e: Exception) {
             // A lost key means signing in again; the downloads are keyed separately and stay.
-            Log.w("crate", "The saved account could not be read: ${e.javaClass.simpleName}")
+            Log.w("crate", "A saved sign-in could not be read: ${e.javaClass.simpleName}")
             null
         }
     }
 
-    fun save(session: Session) {
+    fun write(field: String, text: String) {
         val cipher = Cipher.getInstance(CIPHER)
         cipher.init(Cipher.ENCRYPT_MODE, key())
-        val bytes = cipher.iv + cipher.doFinal(Json.encodeToString(Session.serializer(), session).toByteArray())
-        prefs.edit { putString(FIELD, Base64.encodeToString(bytes, Base64.NO_WRAP)) }
+        val bytes = cipher.iv + cipher.doFinal(text.toByteArray())
+        prefs.edit { putString(field, Base64.encodeToString(bytes, Base64.NO_WRAP)) }
     }
 
-    fun clear() = prefs.edit { remove(FIELD) }
+    fun clear(field: String) = prefs.edit { remove(field) }
 
     private fun key(): SecretKey {
         val store = KeyStore.getInstance(STORE).apply { load(null) }

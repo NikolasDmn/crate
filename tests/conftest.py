@@ -27,6 +27,9 @@ def music_root(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "music_root", root)
     settings.ensure_dirs()
     db.init_db()
+    # Most tests are about what crate does with YouTube switched on.
+    with db.get_conn() as conn:
+        db.set_meta(conn, "integration:youtube", "1")
     return root
 
 

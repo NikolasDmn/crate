@@ -71,7 +71,7 @@ def test_one_file_that_cannot_be_tagged_does_not_lose_the_batch(music_root, monk
         assert {r["video_id"] for r in db.list_pool_tracks(conn)} == {"v1", "v2"}
 
 
-def test_failed_daily_mixes_are_tried_again_later(monkeypatch):
+def test_failed_daily_mixes_are_tried_again_later(music_root, monkeypatch):
     added = []
 
     class Fake:

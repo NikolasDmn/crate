@@ -91,6 +91,7 @@ const state = {
   jobs: new Map(), // playlist pull jobs: id -> {slug, status, current, total, message, title}
   playlists: [],
   sheetTrack: null,
+  youtube: false, // whether crate has YouTube switched on
 };
 
 let toastTimer;
@@ -245,7 +246,7 @@ async function showHome() {
     if (recent.length) parts.push(h("h2", {}, "Jump back in"), songList(recent));
     if (lists.length) parts.push(h("h2", {}, "Your playlists"), h("div", { class: "shelf" }, lists.map((p) =>
       h("button", { class: "card", onclick: () => openPlaylist(p) }, art(p.cover, "art sq"), h("b", {}, p.title)))));
-    box.replaceChildren(...(parts.length ? parts : [h("p", { class: "hint" }, HINT)]));
+    box.replaceChildren(...(parts.length ? parts : [h("p", { class: "hint" }, hint())]));
   };
   paint(state.playlists);
   try { state.playlists = await L("/playlists"); } catch { return; }
@@ -254,7 +255,7 @@ async function showHome() {
 
 // --- search ---------------------------------------------------------------------------
 
-const HINT = "Search your library and YouTube Music together. Songs you already own come first.";
+const hint = () => (state.youtube ? "Search your library and YouTube Music together. Songs you already own come first." : "Search your library.");
 let searchSeq = 0;
 async function runSearch(term) {
   term = term.trim();
@@ -314,14 +315,14 @@ async function openPlaylist(p) {
     const tracks = await L(`/playlists/${encodeURIComponent(p.slug)}/tracks`);
     const extra = [];
     const recBox = h("div", { class: "recs" });
-    if (tracks.length) extra.push(h("button", { class: "ghost on", onclick: () => showRecommendations(p, recBox, false) }, "Recommended"));
+    if (tracks.length && state.youtube) extra.push(h("button", { class: "ghost on", onclick: () => showRecommendations(p, recBox, false) }, "Recommended"));
     const upkeep = h("div", { class: "hero-actions upkeep", hidden: openPlaylist.more !== p.slug });
     extra.push(h("button", { class: "ghost", "aria-expanded": openPlaylist.more === p.slug, onclick: (e) => {
       upkeep.hidden = !upkeep.hidden;
       openPlaylist.more = upkeep.hidden ? null : p.slug;
       e.currentTarget.setAttribute("aria-expanded", !upkeep.hidden);
     } }, "More"));
-    if (!p.local) {
+    if (!p.local && state.youtube) {
       upkeep.append(
         h("button", { class: `ghost${p.synced ? " on" : ""}`, onclick: async () => {
           try { await api(`/playlists/${p.slug}/sync`, { method: "POST", body: { enabled: !p.synced } }); p.synced = !p.synced; toast(p.synced ? "Auto-sync on" : "Auto-sync off"); openPlaylist(p); }
@@ -381,7 +382,7 @@ async function renderPlaylists() {
       h("button", { class: "card tile", onclick: () => openPlaylist(p) }, art(p.cover, "art sq"), h("b", {}, p.title),
         h("span", {}, `${p.track_count} song${p.track_count === 1 ? "" : "s"} · ${p.local ? "made here" : p.synced ? "synced" : "one-off"}`))),
     h("button", { class: "card tile new", onclick: newPlaylistFromTab }, h("span", { class: "plus" }, "+"), h("span", {}, "new playlist")),
-    ...(state.playlists.length ? [] : [h("p", { class: "hint wide" }, "No playlists yet. Paste a YouTube playlist link above to bring one in, or make an empty one.")]),
+    ...(state.playlists.length ? [] : [h("p", { class: "hint wide" }, state.youtube ? "No playlists yet. Paste a YouTube playlist link above to bring one in, or make an empty one." : "No playlists yet.")]),
   );
   refreshActivity();
 }
@@ -1093,6 +1094,7 @@ function listenForEvents() {
 async function showAccount() {
   try {
     const me = await api("/auth/me");
+    $("#extras").hidden = !me.admin;
     if (me.mode === "off") return;
     storeKey = `crate:${me.name}:`;
     $("#account").hidden = false;
@@ -1112,6 +1114,62 @@ $("#sign-out").addEventListener("click", async () => {
   catch (err) { toast(err.message); }
 });
 
+// --- phones and extras ---------------------------------------------------------
+
+function openPanel(title, ...parts) {
+  const el = $("#detail");
+  el.replaceChildren(
+    h("header", { class: "detail-top" }, h("button", { class: "icon-btn", "aria-label": "Back", onclick: closeTop }, icon("back", true)), h("span", {}, title)),
+    h("div", { class: "panel" }, h("h1", {}, title), ...parts));
+  if (el.hidden) openOverlay("detail", () => { el.hidden = false; }, () => { el.hidden = true; });
+  el.scrollTop = 0;
+}
+
+async function connectPhone() {
+  let phones;
+  try { phones = await L("/devices"); } catch (err) { toast(err.message); return; }
+  const box = h("div", {}, h("button", { class: "ghost on", onclick: () => showCode() }, "Show a code"));
+  const showCode = async () => {
+    let made;
+    try { made = await L("/devices/code", { method: "POST" }); } catch (err) { toast(err.message); return; }
+    box.replaceChildren(
+      h("img", { class: "qr", src: made.qr, alt: "Code to scan with the phone's camera", width: 220, height: 220 }),
+      h("p", {}, "Scan this with the phone's camera, or in the app open Settings, then Crate server, and type:"),
+      h("p", { class: "pair-code" }, made.code),
+      h("p", { class: "hint" }, `Address: ${made.address}. The code works once, for ten minutes.`),
+      h("p", {}, h("a", { class: "ghost on", href: made.link }, "Open the app on this phone")));
+  };
+  openPanel("Connect phone",
+    h("p", {}, "Gives the crate app on your phone access to the extras on this server. The app plays from your music server without it."),
+    box,
+    phones.length ? h("h2", {}, "Connected phones") : null,
+    ...phones.map((d) => h("div", { class: "job" }, h("div", { class: "job-head" }, h("b", {}, d.name),
+      h("button", { class: "ghost", onclick: async () => {
+        if (!confirm(`Disconnect ${d.name}?`)) return;
+        try { await L(`/devices/${d.id}`, { method: "DELETE" }); connectPhone(); } catch (err) { toast(err.message); }
+      } }, "Disconnect")),
+      h("p", {}, d.seen ? `Last used ${since(d.seen)}` : "Not used yet"))));
+}
+
+function openExtras() {
+  const box = h("input", { type: "checkbox", id: "yt-switch", checked: state.youtube });
+  box.addEventListener("change", async () => {
+    try { applyIntegrations(await L("/integrations/youtube", { method: "POST", body: { on: box.checked } })); }
+    catch (err) { box.checked = !box.checked; toast(err.message); }
+  });
+  openPanel("Extras",
+    h("label", { class: "job extra", for: "yt-switch" }, h("span", {}, h("b", {}, "YouTube"),
+      h("span", {}, "Search, play and keep songs from YouTube Music, and import playlists. Switching it off pauses playlist syncs and daily mixes. Songs you already have stay.")), box));
+}
+
+function applyIntegrations(on) {
+  state.youtube = on.youtube;
+  $("#import-form").hidden = $("#classic").hidden = !on.youtube;
+  if (!$("#q").value) showHome();
+}
+$("#connect-phone").addEventListener("click", connectPhone);
+$("#extras").addEventListener("click", openExtras);
+
 // "Share to crate" from the YouTube app (see share_target in the manifest).
 // Only fills in the box: a link alone must never start a download.
 const YT_LINK = /https?:\/\/(?:[\w-]+\.)*(?:youtube\.com|youtu\.be)\/[^\s"<>]+/i;
@@ -1121,6 +1179,7 @@ function takeShared() {
   if (!shared) return;
   history.replaceState(history.state, "", location.pathname);
   const link = shared.match(YT_LINK)?.[0];
+  if (!state.youtube) return;
   if (!link) { toast("That wasn't a YouTube link."); return; }
   show("playlists");
   $("#import-url").value = link;
@@ -1132,7 +1191,7 @@ async function boot() {
   setPlaying(false);
   await showAccount();
   restoreQueue();
-  showHome();
+  try { applyIntegrations(await L("/integrations")); } catch { showHome(); }
   try {
     for (const j of (await L("/adds")).reverse()) state.adds.set(j.video_id, { status: j.status, message: j.message, slug: j.slug, title: j.title, at: j.at });
     state.playlists = await L("/playlists");

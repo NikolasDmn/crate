@@ -85,7 +85,7 @@ fun SignInScreen(model: AppModel) {
 }
 
 @Composable
-private fun Field(
+internal fun Field(
     label: String,
     value: String,
     onChange: (String) -> Unit,

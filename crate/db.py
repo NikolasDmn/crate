@@ -216,6 +216,31 @@ CREATE TABLE IF NOT EXISTS trash (
     deleted_at  REAL NOT NULL
 );
 
+-- Phones paired with crate (see devices.py), and the one-time codes for it.
+CREATE TABLE IF NOT EXISTS devices (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    key_hash    TEXT UNIQUE NOT NULL,
+    user_id     TEXT NOT NULL,
+    user_name   TEXT NOT NULL DEFAULT '',
+    name        TEXT NOT NULL,
+    created_at  REAL NOT NULL,
+    seen_at     REAL
+);
+
+CREATE TABLE IF NOT EXISTS device_codes (
+    code_hash   TEXT PRIMARY KEY,
+    user_id     TEXT NOT NULL,
+    user_name   TEXT NOT NULL DEFAULT '',
+    expires_at  REAL NOT NULL
+);
+
+-- Pool songs somebody kept from the phone app. They may be on no playlist
+-- crate knows, so this row is what stops a prune from deleting the file.
+CREATE TABLE IF NOT EXISTS kept_songs (
+    video_id    TEXT PRIMARY KEY REFERENCES pool_tracks(video_id) ON DELETE RESTRICT,
+    kept_at     REAL NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS meta (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -244,6 +269,14 @@ def get_conn() -> Iterator[sqlite3.Connection]:
 _PLAYLIST_COLUMNS = "yt_id, slug, title, url, synced, interval_hours, last_checked, created_at"
 
 
+def _copy_aside(conn: sqlite3.Connection, name: str) -> None:
+    copy = sqlite3.connect(settings.state_dir / name)
+    try:
+        conn.backup(copy)
+    finally:
+        copy.close()
+
+
 def _add_playlist_owners() -> None:
     """Rebuild `playlists` with an owner, keyed by (owner, yt_id) so two
     people can import the same YouTube playlist. Existing rows go to the
@@ -252,11 +285,7 @@ def _add_playlist_owners() -> None:
         cols = {row["name"] for row in conn.execute("PRAGMA table_info(playlists)")}
         if not cols or "owner" in cols:
             return
-        copy = sqlite3.connect(settings.state_dir / "state.db.pre-accounts")
-        try:
-            conn.backup(copy)
-        finally:
-            copy.close()
+        _copy_aside(conn, "state.db.pre-accounts")
         start = SCHEMA.index("CREATE TABLE IF NOT EXISTS playlists (")
         create = SCHEMA[start : SCHEMA.index("\n);", start) + 3]
         conn.execute("BEGIN")
@@ -273,7 +302,18 @@ def init_db() -> None:
     settings.ensure_dirs()
     _add_playlist_owners()
     with get_conn() as conn:
+        used_before = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name IN ('playlists', 'tracks')"
+        ).fetchone()
+        if used_before and not conn.execute("PRAGMA table_info(devices)").fetchone():
+            _copy_aside(conn, "state.db.pre-app")
         conn.executescript(SCHEMA)
+        # YouTube could not be switched off before, so a server that is being
+        # updated keeps it. A new one starts without.
+        conn.execute(
+            "INSERT OR IGNORE INTO meta (key, value) VALUES ('integration:youtube', ?)",
+            ("1" if used_before else "0",),
+        )
         # Defensive migration for pre-existing dbs from before progress tracking.
         existing_cols = {row["name"] for row in conn.execute("PRAGMA table_info(jobs)")}
         for col in ("current", "total"):

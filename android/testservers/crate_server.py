@@ -1,0 +1,80 @@
+#!/usr/bin/env python3
+"""The crate server for tests: the real one, with generated songs where it would ask YouTube.
+
+Usage: crate_server.py WORKDIR [PORT]. Run it with a Python that has crate installed.
+Uses the Navidrome from start.py, and puts kept songs in WORKDIR/music/kept,
+which that Navidrome reads. GET /test/code makes a pairing code.
+"""
+import os
+import pathlib
+import subprocess
+import sys
+
+work = pathlib.Path(sys.argv[1]).resolve()
+port = int(sys.argv[2]) if len(sys.argv) > 2 else 8124
+kept = work / "music" / "kept"
+kept.mkdir(parents=True, exist_ok=True)
+os.environ.update(
+    MUSIC_ROOT=str(kept), MEDIA_SERVER="navidrome", NAVIDROME_URL="http://localhost:4533",
+    NAVIDROME_USERNAME="tester", NAVIDROME_PASSWORD="tester-password",
+    MUSICBRAINZ_LOOKUP="false", FINGERPRINT_ENABLED="false", DEDUPE_ENABLED="false",
+)
+
+import uvicorn  # noqa: E402
+
+from crate import db, devices, downloader, integrations, ytmusic  # noqa: E402
+from crate.accounts import EVERYONE  # noqa: E402
+from crate.api import app  # noqa: E402
+
+SONGS = {f"video{n:06}": word for n, word in enumerate(("one", "two", "three"), 1)}
+names: dict[str, str] = {}
+
+
+def search(term):
+    for video, word in SONGS.items():
+        names[video] = f"{term} {word}"
+    return {"albums": [], "artists": [], "songs": [
+        {"video_id": v, "title": names[v], "artist": "The Uploaders", "album": None, "duration_ms": 12000, "art": None}
+        for v in SONGS]}
+
+
+def encode(path, *args):
+    tone = 330 + 110 * list(SONGS).index(path.stem.strip("]").split("[")[-1])
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"sine=frequency={tone}:duration=12", *args, str(path)], check=True)
+    return path
+
+
+def fetch_audio(video):
+    downloader.cache_dir().mkdir(parents=True, exist_ok=True)
+    return downloader.cached_audio(video) or encode(downloader.cache_dir() / f"{video}.m4a")
+
+
+def entries(url):
+    video = url.split("v=")[-1]
+    return [downloader.PlaylistEntry(video_id=video, title=names[video], index=1, artist="The Uploaders", duration_ms=12000)]
+
+
+def download(url, on_progress=None):
+    [entry] = entries(url)
+    path = encode(db.settings.pool_dir / f"{entry.title} [{entry.video_id}].mp3")
+    track = downloader.DownloadedTrack(
+        video_id=entry.video_id, path=path, title=entry.title, artist=entry.artist, track_number=None, duration_ms=12000)
+    return downloader.BatchResult(tracks=[track], skipped=0, failed=0)
+
+
+ytmusic.search = search
+downloader.fetch_audio = fetch_audio
+downloader.list_playlist_entries = entries
+downloader.download_new_tracks = download
+
+
+@app.get("/test/code")
+def code():
+    from fastapi.responses import PlainTextResponse
+
+    return PlainTextResponse(devices.new_code(EVERYONE))
+
+
+db.init_db()
+integrations.switch(integrations.YOUTUBE, True)
+uvicorn.run(app, host="0.0.0.0", port=port, log_level="warning")

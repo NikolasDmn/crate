@@ -43,6 +43,7 @@ import crate.app.Page
 import crate.app.R
 import crate.app.has
 import crate.core.Album
+import crate.core.isVideo
 
 /** A panel from the bottom. A tap beside it or Back closes it. */
 @Composable
@@ -92,7 +93,7 @@ private fun SongMenuSheet(model: AppModel) {
                 Label(song.title, size = 17.sp, weight = FontWeight.SemiBold)
                 Label(song.artist, size = 14.sp, color = Muted)
             }
-            IconButton(
+            if (!song.isVideo) IconButton(
                 if (song.favourite) R.drawable.ic_heart_full else R.drawable.ic_heart,
                 if (song.favourite) "Remove from favourites" else "Add to favourites", { model.favourite(song) },
                 color = if (song.favourite) Accent else Paper,
@@ -104,6 +105,11 @@ private fun SongMenuSheet(model: AppModel) {
             SheetRow(R.drawable.ic_add_to_playlist, "Add to playlist") { close(); model.adding = listOf(song) }
             if (menu.playlistId != null) {
                 SheetRow(R.drawable.ic_close, "Remove from this playlist") { close(); model.removeFrom(menu.playlistId, menu.index, song.id) }
+            }
+            if (song.isVideo) {
+                SheetRow(R.drawable.ic_plus, "Keep in my library") { close(); model.keepVideo(song) }
+                SheetRow(R.drawable.ic_download, "Keep and download") { close(); model.keepVideo(song, download = true) }
+                return@Column
             }
             if (copies.has(song)) {
                 SheetRow(R.drawable.ic_phone, "Remove from this phone", size(song.sizeBytes)) { close(); model.removeCopies(listOf(song)) }

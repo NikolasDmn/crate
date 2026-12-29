@@ -1,0 +1,66 @@
+package crate.app
+
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.performTextClearance
+import androidx.compose.ui.test.performTextInput
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.junit.Assert.assertFalse
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.net.URL
+
+/** Runs last, signed in: the optional crate server from testservers/crate_server.py, from first link to disconnecting. */
+@RunWith(AndroidJUnit4::class)
+class ExtrasTest {
+    @get:Rule
+    val ui = createAndroidComposeRule<MainActivity>()
+
+    @Test
+    fun connectSearchPlayAndKeep() = ui.explaining {
+        ui.waitFor(hasTestTag("tab-Search"), 30_000)
+        ui.tapTab("Search")
+        ui.onNodeWithContentDescription("Search your music").performTextInput("lantern")
+        ui.waitFor(hasText("Nothing in your library", substring = true))
+        Thread.sleep(2_000)
+        assertFalse("no trace of YouTube without a crate server", ui.shown(hasText("YouTube", substring = true)))
+
+        val code = URL("http://10.0.2.2:8124/test/code").readText()
+        val link = Uri.parse("crate://connect").buildUpon()
+            .appendQueryParameter("server", "http://10.0.2.2:8124").appendQueryParameter("code", code).build()
+        ui.runOnUiThread { ui.activity.startActivity(Intent(Intent.ACTION_VIEW, link).setPackage(ui.activity.packageName)) }
+        ui.waitFor(hasTestTag("connect-crate"))
+        ui.shot("18-crate-server")
+        ui.tap(hasTestTag("connect-crate"))
+        ui.waitFor(hasText("YouTube is on", substring = true), 20_000)
+
+        ui.tapTab("Search")
+        ui.waitFor(hasText("lantern two"), 20_000)
+        ui.shot("19-youtube")
+        ui.tapText("lantern two")
+        ui.waitUntil("a song from YouTube plays", 60_000) {
+            ui.model.player.now.value?.let { it.isPlaying && it.song.title == "lantern two" } == true
+        }
+        ui.tapButton("More for lantern two")
+        ui.tapText("Add to playlist")
+        ui.tapText("Night drive")
+        ui.waitUntil("the song on the server's playlist", 90_000) { onServer("Night drive")?.last() == "lantern two" }
+        ui.waitUntil("the song in the library", 30_000) {
+            ui.model.catalog.value!!.songs.any { it.title == "lantern two" } && ui.model.graph.crate.tasks.value.isEmpty()
+        }
+
+        ui.runOnUiThread { ui.model.graph.crate.disconnect() }
+        ui.onNodeWithContentDescription("Search your music").performTextClearance()
+        ui.onNodeWithContentDescription("Search your music").performTextInput("lantern")
+        ui.waitFor(hasText("lantern two"))
+        Thread.sleep(1_500)
+        assertFalse(ui.shown(hasText("YouTube", substring = true)))
+        ui.runOnUiThread { ui.model.player.toggle() }
+    }
+}

@@ -149,6 +149,10 @@ fun OptionsScreen(model: AppModel) {
             Choice("Sync now", about) { model.sync(everything = true) }
         }
         item { Choice("Downloads", "Storage, Wi-Fi and limits") { model.open(Page.Downloads) } }
+        item {
+            val crate by model.graph.crate.server.collectAsStateWithLifecycle()
+            Choice("Crate server", if (crate == null) "Optional. Not connected" else "Connected") { model.open(Page.Crate) }
+        }
         item { Heading("Account") }
         item { Choice("Sign out", "${session?.userName.orEmpty()} on ${session?.serverName.orEmpty()}") { leaving = true } }
         item { Label("crate ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", Modifier.padding(16.dp), 14.sp, color = Muted) }
@@ -183,7 +187,7 @@ private fun Toggle(title: String, about: String, on: Boolean, change: (Boolean) 
 }
 
 @Composable
-private fun Choice(title: String, about: String, onClick: () -> Unit) = Column(
+internal fun Choice(title: String, about: String, onClick: () -> Unit) = Column(
     Modifier.fillMaxWidth().heightIn(min = 60.dp).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp),
 ) {
     Label(title, weight = FontWeight.SemiBold)
