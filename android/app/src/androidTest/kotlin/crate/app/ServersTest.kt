@@ -18,6 +18,7 @@ import crate.app.data.Recent
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import androidx.media3.common.Player
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -43,6 +44,13 @@ class ServersTest {
         ids.all { copies[it]?.state == PhoneCopy.State.DONE }
     }
 
+    private fun repeat(mode: Int) = ui.waitUntil("repeat mode $mode", 10_000) {
+        (ui.model.player.now.value?.repeat == mode).also {
+            if (!it) ui.runOnUiThread { ui.model.player.repeat() }
+            Thread.sleep(500)
+        }
+    }
+
     @Test
     fun twoServersSideBySide() = ui.explaining {
         ui.waitFor(hasTestTag("tab-Home"), 30_000)
@@ -52,6 +60,8 @@ class ServersTest {
         val tide = first.albums.first { it.name == "Low Tide" }
         ui.runOnUiThread { ui.model.playAlbum(tide, first.songsOf(tide), 1) }
         playing("Song 2")
+        // The songs are short: without this the next one starts while the form is filled in.
+        repeat(Player.REPEAT_MODE_ONE)
         ui.waitUntil("downloads were read", 20_000) { graph.downloads.used.value > 0 }
         val copies = graph.downloads.copies.value.keys
         val firstKey = graph.accountKey
@@ -116,5 +126,6 @@ class ServersTest {
         ui.runOnUiThread { ui.model.player.toggle() }
         playing("Song 2")
         ui.runOnUiThread { ui.model.player.toggle() }
+        repeat(Player.REPEAT_MODE_OFF)
     }
 }
