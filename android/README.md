@@ -21,6 +21,9 @@ These are still test builds.
 - **Keeps several servers apart**. Each has its own library, queue, kept playlists
   and downloads; the storage limit covers them all. Switch in Settings. The ones
   not on screen still sync, and fetch for kept playlists, a few times a day.
+- **Moves with you**: pages slide the way you go, covers follow the song, and the
+  player can be pulled down to close or swiped to skip. Android's own "Remove
+  animations" switches all of it off.
 - **Shows the shape of the song** on the seek bar, measured on the phone once all
   of the song is there. It costs no data; until then the bar is a plain line.
 - **A first page from your own listening**: favourite playlists, new albums, what
