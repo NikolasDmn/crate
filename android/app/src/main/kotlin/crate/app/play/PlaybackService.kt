@@ -178,6 +178,28 @@ class PlaybackService : MediaLibraryService() {
     /** The account whose queue went to the speaker. */
     private var castAccount = ""
 
+    // --- What the rest of the phone sees of the queue ---
+
+    /**
+     * Android passes the list to every listener again at each change, Bluetooth among them, which runs out
+     * of memory over a very long one. Then they get the playing song only. The app itself always sees it all.
+     * Has to be told before a long list is set, and after a shorter one took its place.
+     */
+    private fun announce(songs: Int) {
+        val session = session ?: return
+        val outside = session.mediaNotificationControllerInfo ?: return
+        val whole = songs <= LONGEST_SHARED
+        if (whole == sharesQueue) return
+        sharesQueue = whole
+        val commands = MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS
+        session.setAvailableCommands(
+            outside, MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS,
+            if (whole) commands else commands.buildUpon().remove(Player.COMMAND_GET_TIMELINE).build(),
+        )
+    }
+
+    private var sharesQueue = true
+
     // --- Remembering the queue ---
 
     private fun restore(saved: SavedQueue?) {
@@ -185,7 +207,7 @@ class PlaybackService : MediaLibraryService() {
         phone.repeatMode = saved.repeat
         phone.shuffleModeEnabled = saved.shuffle
         phone.setMediaItems(
-            saved.entries.map { ready(it.song.toMediaItem(it.place, it.from, it.added)) },
+            saved.entries.also { announce(it.size) }.map { ready(it.song.toMediaItem(it.place, it.from, it.added)) },
             saved.index.coerceIn(saved.entries.indices), saved.positionMs,
         )
     }
@@ -270,6 +292,11 @@ class PlaybackService : MediaLibraryService() {
 
         override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
             if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) {
+                if (timeline.windowCount > LONGEST_SHARED) announce(timeline.windowCount) else scope.launch {
+                    // Shuffling empties a long queue for a moment, and fills it again.
+                    delay(1_000)
+                    announce(player.mediaItemCount)
+                }
                 setVolume()
                 save()
             }
@@ -358,6 +385,12 @@ class PlaybackService : MediaLibraryService() {
      * Android Auto browses [CarLibrary] and sends one of its ids, or the words that were spoken.
      */
     private inner class Requests : MediaLibrarySession.Callback {
+        override fun onPostConnect(session: MediaSession, controller: MediaSession.ControllerInfo) {
+            if (!session.isMediaNotificationController(controller)) return
+            sharesQueue = true // what a new connection starts with
+            announce(player.mediaItemCount)
+        }
+
         override fun onAddMediaItems(
             mediaSession: MediaSession, controller: MediaSession.ControllerInfo, mediaItems: MutableList<MediaItem>,
         ): ListenableFuture<MutableList<MediaItem>> {
@@ -366,11 +399,14 @@ class PlaybackService : MediaLibraryService() {
         }
 
         private fun forSpeaker(items: List<MediaItem>) =
-            if (casting) window.fit(items.filter { Casting.canPlay(it) }) else items
+            if (casting) window.fit(items.filter { Casting.canPlay(it) }) else items.also { announce(player.mediaItemCount + it.size) }
 
         /** A new queue. A speaker gets the part around the first song to play. */
         private fun queueOf(items: List<MediaItem>, at: Int, positionMs: Long): MediaSession.MediaItemsWithStartPosition {
-            if (!casting) return MediaSession.MediaItemsWithStartPosition(items, at, positionMs)
+            if (!casting) {
+                if (items.size > LONGEST_SHARED) announce(items.size)
+                return MediaSession.MediaItemsWithStartPosition(items, at, positionMs)
+            }
             val playable = items.filter { Casting.canPlay(it) }
             if (playable.isEmpty()) throw UnsupportedOperationException("Nothing a speaker can play")
             castAccount = account
@@ -478,6 +514,7 @@ class PlaybackService : MediaLibraryService() {
     companion object {
         private const val FADE_MS = 12_000L
         private const val FADE_STEPS = 24
+        private const val LONGEST_SHARED = 300
 
         @VisibleForTesting
         @Volatile

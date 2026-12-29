@@ -38,6 +38,8 @@ All notable changes to this project are documented here. Format follows
 
 - In the Android app, forms use all the room above the keyboard, and a Jellyfin
   server nobody named is no longer listed by its container id.
+- A queue of thousands of songs in the Android app no longer makes Android's
+  Bluetooth run out of memory. Other apps see only the playing song then.
 - The Android app remembers a change of repeat made while paused.
 - New downloads get their loudness written into the file. It was measured before,
   but never saved, so apps could not use it.
