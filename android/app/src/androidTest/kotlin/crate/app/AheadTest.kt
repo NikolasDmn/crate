@@ -97,7 +97,10 @@ class AheadTest {
         graph.settings.change { it.copy(goOn = true) }
         try {
             ui.runOnUiThread { ui.model.player.play(listOf(song), 0, "One song") }
-            ui.waitUntil("more songs", 30_000) { ui.model.player.queue.value.entries.size > 1 }
+            // What an earlier test left playing gets similar songs too, the moment the setting is on.
+            ui.waitUntil("more songs", 30_000) {
+                ui.model.player.queue.value.entries.let { it.size > 1 && it.first().song.id == song.id }
+            }
             val more = ui.model.player.queue.value.entries.drop(1)
             assertTrue(more.all { it.from == "Similar songs" && it.song.id != song.id })
             ui.waitUntil("the next one plays", 20_000) { ui.model.player.now.value?.song?.id == more.first().song.id }
