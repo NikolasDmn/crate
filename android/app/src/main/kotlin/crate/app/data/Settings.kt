@@ -33,6 +33,9 @@ data class Choices(
     val goOn: Boolean = false,
     /** How each output sounds, by its key. */
     val tones: Map<String, Tone> = emptyMap(),
+    /** How the library lists albums and songs, by name. Kept as text, so that an unknown one costs only itself. */
+    val albumOrder: String = "NAME",
+    val songOrder: String = "TITLE",
     val speed: Float = 1f,
     /** Seconds by which a song runs into the next. Zero, as installed, leaves the joins alone. */
     val crossfade: Int = 0,

@@ -13,6 +13,8 @@ All notable changes to this project are documented here. Format follows
 - Swipe a song to the right to add it to the queue.
 - Select several songs at once, from a song's menu, to queue them or put them on
   a playlist.
+- Albums can also be listed by release year, most played or last played, and
+  songs by artist, newest, most played or last played. The choice is remembered.
 - Crossfade in the Android app, for songs of different albums. Off until
   switched on.
 - The Android app connects to crate with the account it already uses on the music

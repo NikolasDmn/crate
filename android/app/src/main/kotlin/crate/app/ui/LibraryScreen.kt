@@ -33,6 +33,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -49,12 +50,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import crate.app.AppModel
-import crate.app.Order
 import crate.app.Page
 import crate.app.R
 import crate.app.Shelf
 import crate.app.data.PhoneCopy
 import crate.app.has
+import crate.core.AlbumOrder
+import crate.core.SongOrder
+import crate.core.albums
+import crate.core.songs
 import crate.core.Artist
 import crate.core.Catalog
 import crate.core.Mix
@@ -67,6 +71,7 @@ fun LibraryScreen(model: AppModel) {
     val copies by model.graph.downloads.copies.collectAsStateWithLifecycle()
     val sync by model.graph.sync.state.collectAsStateWithLifecycle()
     var naming by remember { mutableStateOf(false) }
+    val choices by model.graph.settings.choices.collectAsStateWithLifecycle()
 
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         Row(Modifier.padding(start = 16.dp, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -77,14 +82,17 @@ fun LibraryScreen(model: AppModel) {
             Shelf.entries.forEach { Chip(it.label, model.shelf == it) { model.shelf = it } }
         }
         Row(Modifier.padding(horizontal = 16.dp).height(46.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (model.shelf == Shelf.ALBUMS) {
+            val order = when (model.shelf) {
+                Shelf.ALBUMS -> choices.album.label
+                Shelf.SONGS -> choices.song.label
+                else -> null
+            }
+            if (order != null) {
                 Row(
-                    Modifier.height(44.dp).clickable(role = Role.Button, onClickLabel = "Change the order") {
-                        model.order = Order.entries[(model.order.ordinal + 1) % Order.entries.size]
-                    },
+                    Modifier.height(44.dp).clickable(role = Role.Button, onClickLabel = "Change the order") { model.ordering = true },
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Label(model.order.label, size = 14.5.sp, weight = FontWeight.SemiBold)
+                    Label(order, size = 14.5.sp, weight = FontWeight.SemiBold)
                     Icon(R.drawable.ic_down, null, Modifier.padding(start = 4.dp), size = 18.dp)
                 }
             } else if (sync.running) {
@@ -114,9 +122,9 @@ fun LibraryScreen(model: AppModel) {
         }
         when (model.shelf) {
             Shelf.PLAYLISTS -> Playlists(model, all, copies)
-            Shelf.ALBUMS -> Albums(model, all)
+            Shelf.ALBUMS -> Albums(model, all, choices.album)
             Shelf.ARTISTS -> Artists(model, all)
-            Shelf.SONGS -> Songs(model, all, copies, sync.running)
+            Shelf.SONGS -> Songs(model, all, copies, sync.running, choices.song)
             Shelf.GENRES -> Genres(model, all)
         }
     }
@@ -157,19 +165,18 @@ fun PlaylistLine(model: AppModel, all: Catalog, list: Playlist, copies: Map<Stri
 }
 
 @Composable
-private fun Albums(model: AppModel, all: Catalog) {
+private fun Albums(model: AppModel, all: Catalog, order: AlbumOrder) {
     if (all.albums.isEmpty()) return Nothing(model, "albums")
-    val albums = remember(all.albums, model.order) {
-        when (model.order) {
-            Order.NAME -> all.albums.sortedBy { Catalog.sortName(it.name) }
-            Order.ARTIST -> all.albums.sortedWith(compareBy({ Catalog.sortName(it.artist) }, { it.year ?: 0 }))
-            Order.NEWEST -> all.albums.sortedByDescending { it.added }
-        }
-    }
-    val state = rememberLazyGridState()
+    val albums = remember(all, order) { all.albums(order) }
+    // A new order starts at its top.
+    val state = key(order) { rememberLazyGridState() }
     val scope = rememberCoroutineScope()
     val letters = remember(albums) {
-        if (model.order == Order.NEWEST) emptyMap() else marks(albums) { if (model.order == Order.NAME) it.name else it.artist }
+        when (order) {
+            AlbumOrder.NAME -> marks(albums) { it.name }
+            AlbumOrder.ARTIST -> marks(albums) { it.artist }
+            else -> emptyMap()
+        }
     }
     Box(Modifier.fillMaxSize()) {
         LazyVerticalGrid(
@@ -204,13 +211,19 @@ fun ArtistLine(model: AppModel, artist: Artist) {
 }
 
 @Composable
-private fun Songs(model: AppModel, all: Catalog, copies: Map<String, PhoneCopy>, syncing: Boolean) {
+private fun Songs(model: AppModel, all: Catalog, copies: Map<String, PhoneCopy>, syncing: Boolean, order: SongOrder) {
     if (all.songs.isEmpty()) return if (syncing) Message("Fetching your songs") else Nothing(model, "songs")
     val now by model.player.now.collectAsStateWithLifecycle()
-    val songs = remember(all.songs) { all.songs.map { Catalog.sortName(it.title) to it }.sortedBy { it.first }.map { it.second } }
-    val state = rememberLazyListState()
+    val songs = remember(all.songs, order) { all.songs(order) }
+    val state = key(order) { rememberLazyListState() }
     val scope = rememberCoroutineScope()
-    val letters = remember(songs) { marks(songs) { it.title } }
+    val letters = remember(songs) {
+        when (order) {
+            SongOrder.TITLE -> marks(songs) { it.title }
+            SongOrder.ARTIST -> marks(songs) { it.artist }
+            else -> emptyMap()
+        }
+    }
     Box(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize(), state, contentPadding = PaddingValues(end = 26.dp, bottom = 20.dp)) {
             itemsIndexed(songs, key = { _, song -> song.id }) { index, song ->

@@ -58,7 +58,6 @@ enum class Shelf(val label: String) {
     PLAYLISTS("Playlists"), ALBUMS("Albums"), ARTISTS("Artists"), SONGS("Songs"), GENRES("Genres")
 }
 
-enum class Order(val label: String) { NAME("By name"), ARTIST("By artist"), NEWEST("Newest first") }
 
 /** The song a menu is open for, and the playlist it was opened in. */
 data class SongMenu(val song: Song, val playlistId: String? = null, val index: Int = -1)
@@ -105,7 +104,8 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
     var adding by mutableStateOf<List<Song>?>(null)
 
     var shelf by mutableStateOf(Shelf.PLAYLISTS)
-    var order by mutableStateOf(Order.NAME)
+    /** Whether the choice of orders is on screen. */
+    var ordering by mutableStateOf(false)
     var onlyOnPhone by mutableStateOf(false)
     var typed by mutableStateOf("")
 

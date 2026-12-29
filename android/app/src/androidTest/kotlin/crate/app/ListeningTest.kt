@@ -85,6 +85,14 @@ class ListeningTest {
         ui.tapText("Albums")
         ui.waitFor(hasText("Low Tide"))
         ui.shot("02-albums")
+        // Another order is picked from a list, and by name is put back for what follows.
+        ui.tapText("By name")
+        ui.shot("02-orders")
+        ui.tapText("Newest first")
+        ui.waitFor(hasText("Newest first"))
+        ui.tapText("Newest first")
+        ui.tapText("By name")
+        ui.waitFor(hasText("By name"))
         ui.tapText("Continuous")
         ui.waitFor(hasText("Part 3"))
         val before = playsOnServer() // the core tests may have played one of these songs
