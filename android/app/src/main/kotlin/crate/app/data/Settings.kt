@@ -34,6 +34,8 @@ data class Choices(
     /** How each output sounds, by its key. */
     val tones: Map<String, Tone> = emptyMap(),
     val speed: Float = 1f,
+    /** Seconds by which a song runs into the next. Zero, as installed, leaves the joins alone. */
+    val crossfade: Int = 0,
     /** Looks for Chromecast devices. Off until asked for. */
     val cast: Boolean = false,
     /** Asks GitHub once a day whether there is a newer build of this app. */

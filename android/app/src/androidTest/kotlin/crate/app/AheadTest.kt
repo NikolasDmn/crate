@@ -11,6 +11,7 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import crate.app.play.Crossfader
 import crate.app.play.LookAhead
 import crate.app.play.songUri
 import crate.app.play.toMediaItem
@@ -143,6 +144,36 @@ class AheadTest {
         } finally {
             graph.metered = real
             graph.settings.change { it.copy(smallOnMobile = false) }
+        }
+    }
+
+    @Test
+    fun songsOfDifferentAlbumsRunIntoEachOther() {
+        ui.waitFor(hasTestTag("tab-Home"), 30_000)
+        ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }
+        val songs = ui.model.catalog.value!!.songs
+        // A long one to fade out of, with another from its own album and one from elsewhere.
+        val long = songs.first { it.album == "Continuous" && it.durationMs >= 7_000 }
+        val sameAlbum = songs.first { it.albumId == long.albumId && it.id != long.id }
+        val other = songs.first { it.album == "Paper Moons" }
+        graph.settings.change { it.copy(crossfade = 3) }
+        try {
+            fun playFromFourSeconds(next: Song) {
+                ui.runOnUiThread { ui.model.player.play(listOf(long, next), 0, "Two songs") }
+                ui.waitUntil("it plays", 20_000) { ui.model.player.now.value?.let { it.isPlaying && it.song.id == long.id } == true }
+                ui.runOnUiThread { ui.model.player.seek(3_000) }
+                ui.waitUntil("the next one", 20_000) { ui.model.player.now.value?.song?.id == next.id }
+            }
+            val before = Crossfader.done
+            playFromFourSeconds(other)
+            ui.waitUntil("the two overlap", 10_000) { Crossfader.done == before + 1 }
+            assertTrue("still plays", ui.model.player.now.value!!.isPlaying)
+            playFromFourSeconds(sameAlbum)
+            Thread.sleep(1_000)
+            assertEquals("an album is left alone", before + 1, Crossfader.done)
+        } finally {
+            graph.settings.change { it.copy(crossfade = 0) }
+            ui.runOnUiThread { ui.model.player.toggle() }
         }
     }
 
