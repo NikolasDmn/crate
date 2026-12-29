@@ -286,19 +286,18 @@ private fun EditPlaylist(model: AppModel, list: Playlist, close: () -> Unit) {
     val catalog by model.catalog.collectAsStateWithLifecycle()
     val rows = remember { mutableStateListOf<EditRow>().apply { list.songIds.forEachIndexed { i, id -> add(EditRow(i, id)) } } }
     val state = rememberLazyListState()
-    val drag = remember { DragState(state) }
+    val drag = rememberDragState(state, 62.dp)
     val done = {
         val ids = rows.map { it.songId }
         if (ids != list.songIds) model.reorder(list, ids)
         close()
     }
-    fun swap(key: Int, over: Any) {
+    fun place(key: Int, to: Int) {
         val from = rows.indexOfFirst { it.key == key }
-        val to = rows.indexOfFirst { it.key == over }
-        if (from >= 0 && to >= 0) rows.add(to, rows.removeAt(from))
+        if (from >= 0 && to in rows.indices) rows.add(to, rows.removeAt(from))
     }
     androidx.activity.compose.BackHandler { done() }
-    DragEdges(drag) { over -> (drag.dragging as? Int)?.let { swap(it, over) } }
+    DragEdges(drag) { to -> (drag.dragging as? Int)?.let { place(it, to) } }
 
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         TopBar(list.name, done) { TextButton(done) { Label("Done", weight = FontWeight.Bold) } }
@@ -318,7 +317,7 @@ private fun EditPlaylist(model: AppModel, list: Playlist, close: () -> Unit) {
                         Label(title, weight = FontWeight.SemiBold)
                         Label(song?.artist.orEmpty(), size = 14.sp, color = Muted)
                     }
-                    Grip(drag, row.key, title, { swap(row.key, it) }, {}) { by ->
+                    Grip(drag, row.key, title, { place(row.key, it) }, {}) { by ->
                         val to = index + by
                         if (to in rows.indices) rows.add(to, rows.removeAt(index))
                     }
