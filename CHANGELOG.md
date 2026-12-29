@@ -28,6 +28,13 @@ All notable changes to this project are documented here. Format follows
   `MALOJA_URL` set: the songs played most that came from YouTube, and a button to
   get the FLAC when Lidarr is set up too.
 
+### Removed
+
+- The classic page. `/classic` now leads to the main page, which has everything
+  it did except the shelf's filter and sort: swapping downloads for library copies
+  (its `reconcile` button) is **Library copies** on the Playlists tab, and the
+  link box there takes several links at once.
+
 ### Changed
 
 - Songs from YouTube are kept as YouTube's own audio (`AUDIO_FORMAT=m4a`, or

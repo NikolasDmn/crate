@@ -28,13 +28,12 @@
       <header class="top"><h1>Playlists</h1></header>
       <button id="upgrades-alert" class="hint warn alert" hidden></button>
       <form id="import-form" class="slot import" hidden>
-        <input id="import-url" type="url" inputmode="url" placeholder="paste a youtube playlist link&hellip;" autocomplete="off" aria-label="YouTube playlist link">
+        <input id="import-url" type="text" inputmode="url" autocapitalize="off" placeholder="paste a youtube playlist link&hellip;" autocomplete="off" aria-label="YouTube playlist link">
         <button type="submit" class="btn">Pull</button>
       </form>
       <div id="playlists" class="grid"></div>
       <div id="upgrades" class="upgrades" hidden></div>
-      <p class="foot"><button type="button" class="ghost" id="connect-phone">Connect phone</button> <button type="button" class="ghost" id="extras" hidden>Extras</button></p>
-      <p class="foot" id="classic" hidden><a href="/classic">Classic crate page</a></p>
+      <p class="foot"><button type="button" class="ghost" id="connect-phone">Connect phone</button> <button type="button" class="ghost" id="extras" hidden>Extras</button> <button type="button" class="ghost" id="swaps" hidden>Library copies</button></p>
       <p class="foot" id="account" hidden>Signed in as <span id="account-name"></span> <button type="button" class="ghost" id="sign-out">Sign out</button></p>
     </section>
 
