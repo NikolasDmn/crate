@@ -82,6 +82,9 @@ class PlaybackService : MediaLibraryService() {
     private var account = ""
 
     private val shaper = Shaper()
+    /** The same for the player that plays out a song's end while crossfading. */
+    private val tailShaper = Shaper()
+    private lateinit var crossfader: Crossfader
     private var askedFor: String? = null
     private var fade = 1f
     private var heardMs = 0L
@@ -112,6 +115,11 @@ class PlaybackService : MediaLibraryService() {
             .setBitmapLoader(CacheBitmapLoader(DataSourceBitmapLoader.Builder(this).setDataSourceFactory(graph.source).build()))
             .build()
         audioSession = phone.audioSessionId
+        crossfader = Crossfader(
+            phone, ::tailPlayer, { graph.settings.choices.value.crossfade },
+            { !casting && SleepTimer.sleep.value != Sleep.EndOfSong }, ::setVolume,
+        )
+        scope.launch { crossfader.run() }
         tellEqualiser(AudioEffect.ACTION_OPEN_AUDIO_EFFECT_CONTROL_SESSION)
         scope.launch { everySecond() }
         scope.launch { LookAhead(this@PlaybackService, graph).run { if (casting) null else player } }
@@ -120,11 +128,26 @@ class PlaybackService : MediaLibraryService() {
         scope.launch { graph.settings.choices.collectLatest { setVolume() } }
         scope.launch {
             combine(graph.settings.choices, graph.outputs.now) { choices, output -> choices.tones[output.key]?.heard ?: Tone.FLAT }
-                .distinctUntilChanged().collect(shaper::set)
+                .distinctUntilChanged().collect {
+                    shaper.set(it)
+                    tailShaper.set(it)
+                }
         }
         scope.launch { graph.settings.choices.map { it.speed }.distinctUntilChanged().collect(phone::setPlaybackSpeed) }
         scope.launch { graph.settings.choices.map { it.cast }.distinctUntilChanged().collect { if (it) startCasting() else stopCasting() } }
     }
+
+    // Plays nothing but the last seconds of a song. Audio focus and the headphones are [phone]'s business.
+    private fun tailPlayer() = ExoPlayer.Builder(this, Renderers(this, tailShaper))
+        .setMediaSourceFactory(DefaultMediaSourceFactory(graph.playbackSource, DefaultExtractorsFactory().setConstantBitrateSeekingAlwaysEnabled(true)))
+        .setAudioAttributes(
+            AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),
+            false,
+        )
+        .setWakeMode(C.WAKE_MODE_NETWORK)
+        .build()
+        // The phone's own equaliser works on both.
+        .also { it.audioSessionId = phone.audioSessionId }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo) = session
 
@@ -407,7 +430,7 @@ class PlaybackService : MediaLibraryService() {
             (if (album) entry.song.albumGain ?: entry.song.trackGain else entry.song.trackGain ?: entry.song.albumGain) ?: 0f
         }
         // Songs are only ever turned down: turning up could clip.
-        phone.volume = 10f.pow(gain / 20f).coerceIn(0.05f, 1f) * fade
+        phone.volume = 10f.pow(gain / 20f).coerceIn(0.05f, 1f) * fade * crossfader.level
     }
 
     // --- Sleep timer ---

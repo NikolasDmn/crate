@@ -47,6 +47,8 @@ import kotlin.math.roundToInt
 
 private val speeds = listOf(0.5f, 0.75f, 0.9f, 1f, 1.1f, 1.25f, 1.5f, 2f)
 
+private val overlaps = listOf(0, 3, 6, 10)
+
 /** Everything that changes how music sounds. As installed, only the volume of loud songs is touched. */
 @Composable
 fun SoundScreen(model: AppModel) {
@@ -102,6 +104,17 @@ fun SoundScreen(model: AppModel) {
             }
         }
         item { Label("Voices and notes keep their pitch.", Modifier.padding(horizontal = 16.dp, vertical = 10.dp), 14.sp, color = Muted) }
+        item { Heading("Crossfade") }
+        item {
+            LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(overlaps) { seconds ->
+                    Chip(if (seconds == 0) "Off" else "$seconds s", choices.crossfade == seconds) {
+                        model.graph.settings.change { it.copy(crossfade = seconds) }
+                    }
+                }
+            }
+        }
+        item { Label("Songs of one album are never mixed.", Modifier.padding(horizontal = 16.dp, vertical = 10.dp), 14.sp, color = Muted) }
     }
 }
 

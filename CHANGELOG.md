@@ -8,6 +8,8 @@ All notable changes to this project are documented here. Format follows
 
 ### Added
 
+- Crossfade in the Android app, for songs of different albums. Off until
+  switched on.
 - The Android app connects to crate with the account it already uses on the music
   server: type crate's address and it is done. A one-time code (typed, or scanned
   as a QR code, under Connect phone) works too. Either way the phone gets its own
