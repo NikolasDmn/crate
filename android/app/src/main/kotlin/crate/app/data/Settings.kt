@@ -43,6 +43,8 @@ data class Choices(
     /** How the library lists albums and songs, by name. Kept as text, so that an unknown one costs only itself. */
     val albumOrder: String = "NAME",
     val songOrder: String = "TITLE",
+    /** Albums one under another, in place of a wall of covers. */
+    val albumsAsList: Boolean = false,
     val speed: Float = 1f,
     /** Seconds by which a song runs into the next. Zero, as installed, leaves the joins alone. */
     val crossfade: Int = 0,
