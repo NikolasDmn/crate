@@ -187,6 +187,7 @@ class LibraryStoreTest {
         }
         override suspend fun lyrics(songId: String) = emptyList<LyricLine>()
         override fun streamUrl(songId: String) = "https://x/".toHttpUrl()
+        override fun castUrl(songId: String, convert: Boolean) = "https://x/".toHttpUrl()
         override fun coverUrl(coverId: String, size: Int) = "https://x/".toHttpUrl()
     }
 }

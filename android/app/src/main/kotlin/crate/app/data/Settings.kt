@@ -26,6 +26,8 @@ data class Choices(
     val limitGb: Int? = 32,
     /** Plays songs at an even loudness, when the server knows how loud they are. */
     val evenVolume: Boolean = true,
+    /** Looks for Chromecast devices. Off until asked for. */
+    val cast: Boolean = false,
     /** Playlists whose new songs are downloaded by themselves. */
     val kept: Set<String> = emptySet(),
     val recent: List<Recent> = emptyList(),

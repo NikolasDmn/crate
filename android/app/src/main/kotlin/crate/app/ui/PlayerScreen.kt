@@ -113,8 +113,11 @@ private fun NowPage(model: AppModel, now: NowPlaying, sleep: () -> Unit) {
                 it.height(48.dp).clip(RoundedCornerShape(12.dp))
                     .clickable(enabled = album != null, onClickLabel = "Go to album") { album?.let { a -> model.open(Page.OfAlbum(a)) } },
                 Alignment.Center,
-            ) { Label(now.entry.from.ifEmpty { song.album }, size = 15.sp, weight = FontWeight.SemiBold) }
-        }) { IconButton(R.drawable.ic_more, "More", { model.menu = SongMenu(song) }) }
+            ) { Label(speaker(now) ?: now.entry.from.ifEmpty { song.album }, size = 15.sp, weight = FontWeight.SemiBold) }
+        }) {
+            CastButton(model, now)
+            IconButton(R.drawable.ic_more, "More", { model.menu = SongMenu(song) })
+        }
         BesideOrBelow(Modifier.weight(1f), wide, { modifier ->
             Box(modifier.padding(top = 8.dp), Alignment.Center) {
                 CoverArt(song.coverId, Modifier.shadow(24.dp, RoundedCornerShape(12.dp)), 12.dp)
@@ -192,7 +195,7 @@ internal fun Transport(model: AppModel, now: NowPlaying) {
     val player = model.player
     Row(Modifier.fillMaxWidth().padding(top = 8.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
         IconButton(
-            R.drawable.ic_shuffle, if (now.shuffle) "Shuffle, on" else "Shuffle, off", player::shuffle,
+            R.drawable.ic_shuffle, if (now.shuffle) "Shuffle, on" else "Shuffle, off", model::shuffle,
             fill = if (now.shuffle) Paper.copy(alpha = 0.2f) else Color.Transparent,
         )
         IconButton(R.drawable.ic_previous, "Previous", player::previous, icon = 32.dp, size = 60.dp)

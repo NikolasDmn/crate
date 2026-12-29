@@ -62,6 +62,12 @@ interface MusicServer {
     /** The original file, never transcoded. */
     fun streamUrl(songId: String): HttpUrl
 
+    /**
+     * For a speaker, which can't send [authHeader]: the address holds the sign-in, so it goes to nothing else.
+     * The original file, or an MP3 made by the server when [convert] is true.
+     */
+    fun castUrl(songId: String, convert: Boolean): HttpUrl
+
     fun coverUrl(coverId: String, size: Int = 600): HttpUrl
 
     /** Sent with every request to this server, and to no other host. */

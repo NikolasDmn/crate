@@ -98,6 +98,13 @@ class JellyfinServer(
         base.newBuilder().addPathSegments("Audio").addPathSegment(songId).addPathSegment("stream")
             .addQueryParameter("static", "true").build()
 
+    override fun castUrl(songId: String, convert: Boolean): HttpUrl {
+        val url = if (!convert) streamUrl(songId).newBuilder() else
+            base.newBuilder().addPathSegments("Audio").addPathSegment(songId).addPathSegment("stream.mp3")
+                .addQueryParameter("audioCodec", "mp3").addQueryParameter("audioBitRate", "320000")
+        return url.addQueryParameter("ApiKey", session.token).build()
+    }
+
     override fun coverUrl(coverId: String, size: Int): HttpUrl =
         base.newBuilder().addPathSegments("Items").addPathSegment(coverId).addPathSegments("Images/Primary")
             .addQueryParameter("maxWidth", "$size").addQueryParameter("quality", "90").build()

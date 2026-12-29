@@ -29,6 +29,8 @@ adb shell wm size 1600x2560
 run TabletTest
 adb shell wm size reset
 adb shell wm density reset
+adb shell am force-stop "$app"
+run CastTest
 adb pull "/sdcard/Android/data/$app/files/shots" "$out/" || true
 adb logcat -d >"$out/log.txt"
 grep "crate-test:" "$out/log.txt" || true
@@ -40,3 +42,4 @@ grep -q "^OK (" "$out/ExtrasTest.txt"
 grep -q "^OK (" "$out/ServersTest.txt"
 grep -q "^OK (" "$out/TabletWide.txt"
 grep -q "^OK (" "$out/TabletTest.txt"
+grep -q "^OK (" "$out/CastTest.txt"

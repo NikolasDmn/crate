@@ -3,6 +3,7 @@ package crate.app.play
 import android.content.ComponentName
 import android.content.Context
 import androidx.core.content.ContextCompat
+import androidx.media3.common.DeviceInfo
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -21,6 +22,8 @@ data class NowPlaying(
     val durationMs: Long,
     val shuffle: Boolean,
     val repeat: Int,
+    /** Playing on a speaker instead of this phone. */
+    val casting: Boolean = false,
 ) {
     val song get() = entry.song
 }
@@ -97,6 +100,7 @@ class PlayerLink(private val context: Context) {
                 durationMs = player.duration.takeIf { it > 0 } ?: entry.song.durationMs,
                 shuffle = player.shuffleModeEnabled,
                 repeat = player.repeatMode,
+                casting = player.deviceInfo.playbackType == DeviceInfo.PLAYBACK_TYPE_REMOTE,
             )
         }
     }

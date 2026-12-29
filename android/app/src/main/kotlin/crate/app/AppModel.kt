@@ -196,7 +196,14 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
         if (shuffle) player.shuffled(songs, list.name) else player.play(songs, at, list.name)
     }
 
-    fun play(song: Song) = player.play(listOf(song), 0, song.album)
+    fun play(song: Song) {
+        if (song.isVideo && player.now.value?.casting == true) return say("Songs from YouTube play only on this phone")
+        player.play(listOf(song), 0, song.album)
+    }
+
+    fun shuffle() {
+        if (player.now.value?.casting == true) say("The order can’t be shuffled while casting") else player.shuffle()
+    }
 
     // --- Changing things. Every change shows at once and is sent when the server can be reached. ---
 

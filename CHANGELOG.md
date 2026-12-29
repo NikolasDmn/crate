@@ -20,6 +20,7 @@ All notable changes to this project are documented here. Format follows
 - Several servers in the Android app, each with its own library, queue, kept
   playlists and downloads.
 - A tablet layout for the Android app.
+- The Android app can cast to a Chromecast. Off until switched on.
 
 ### Fixed
 

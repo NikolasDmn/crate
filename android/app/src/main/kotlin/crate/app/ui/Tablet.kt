@@ -132,6 +132,7 @@ fun NowPane(model: AppModel, now: NowPlaying) {
                     Column(Modifier.weight(1f)) {
                         Label(song.title, size = 21.sp, weight = FontWeight.Bold, lines = 2)
                         Label(song.artist, Modifier.padding(top = 2.dp), 15.5.sp, color = Paper.copy(alpha = 0.82f))
+                        speaker(now)?.let { Label(it, Modifier.padding(top = 2.dp), 14.sp, FontWeight.SemiBold) }
                     }
                     IconButton(R.drawable.ic_more, "More for the playing song", { model.menu = SongMenu(song) })
                 }
@@ -143,6 +144,7 @@ fun NowPane(model: AppModel, now: NowPlaying) {
                         if (song.favourite) R.drawable.ic_heart_full else R.drawable.ic_heart,
                         if (song.favourite) "Remove from favourites" else "Add to favourites", { model.favourite(song) },
                     )
+                    CastButton(model, now)
                     IconButton(R.drawable.ic_queue, "Queue", { model.playerOpen = true; model.queueOpen = true })
                 }
             }

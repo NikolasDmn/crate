@@ -20,6 +20,11 @@ These are still test builds.
   not on screen still sync, and fetch for kept playlists, a few times a day.
 - **Fits a tablet**: tabs at the side, and on a wide screen the playlists and the
   player stay in view next to the page.
+- **Casts to a Chromecast**, once switched on in Settings. The speaker fetches the
+  original file from your server itself, so it must be able to reach it, and the
+  address it is given holds your sign-in. Files it can't play are converted to
+  MP3 by the server. Songs from YouTube stay on the phone. The app needs Google
+  Play services for this and for nothing else.
 - **Works outside the app**: Android Auto (browse, search and voice), a home
   screen widget, headphone buttons, and the phone's own equaliser if it has one.
 - **Adds YouTube**, only if you connect a crate server that has it switched on.

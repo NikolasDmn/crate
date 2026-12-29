@@ -6,8 +6,11 @@ import android.content.Intent
 import android.media.audiofx.AudioEffect
 import android.os.SystemClock
 import androidx.annotation.VisibleForTesting
+import androidx.media3.cast.CastPlayer
+import androidx.media3.cast.RemoteCastPlayer
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.DeviceInfo
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.audio.AudioProcessor
@@ -39,8 +42,10 @@ import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -56,7 +61,14 @@ import kotlin.math.pow
 class PlaybackService : MediaLibraryService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val saver = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
-    private lateinit var player: ExoPlayer
+    /** Plays on this phone. */
+    private lateinit var phone: ExoPlayer
+
+    /** Plays here or on a speaker: [phone] itself until casting is switched on, then a player that can move. */
+    private lateinit var player: Player
+    private val listener = Listener()
+    private val window = CastWindow()
+    private val casting get() = player.deviceInfo.playbackType == DeviceInfo.PLAYBACK_TYPE_REMOTE
     private var session: MediaLibrarySession? = null
 
     /** The account the queue belongs to. Empty while there is none, or while queues are being swapped. */
@@ -68,7 +80,7 @@ class PlaybackService : MediaLibraryService() {
 
     override fun onCreate() {
         super.onCreate()
-        player = ExoPlayer.Builder(this, Renderers(this))
+        phone = ExoPlayer.Builder(this, Renderers(this))
             .setMediaSourceFactory(DefaultMediaSourceFactory(graph.playbackSource))
             .setAudioAttributes(
                 AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),
@@ -78,22 +90,24 @@ class PlaybackService : MediaLibraryService() {
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
         // Shuffling really reorders the queue, so the queue page always shows what comes next.
-        player.setShuffleOrder(ShuffleOrder.UnshuffledShuffleOrder(0))
+        player = phone
+        phone.setShuffleOrder(ShuffleOrder.UnshuffledShuffleOrder(0))
         restore(SavedQueue.load(this, graph.accountKey))
         account = graph.accountKey
-        player.addListener(Listener())
-        probe?.onPlayer(player)
+        player.addListener(listener)
+        probe?.onPlayer(phone)
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         session = MediaLibrarySession.Builder(this, player, Requests())
             .setSessionActivity(open)
             .setBitmapLoader(CacheBitmapLoader(DataSourceBitmapLoader.Builder(this).setDataSourceFactory(graph.source).build()))
             .build()
-        audioSession = player.audioSessionId
+        audioSession = phone.audioSessionId
         tellEqualiser(AudioEffect.ACTION_OPEN_AUDIO_EFFECT_CONTROL_SESSION)
         scope.launch { everySecond() }
         scope.launch { graph.session.collectLatest { if (graph.accountKey != account) swap(graph.accountKey) } }
         scope.launch { SleepTimer.sleep.collectLatest { sleep(it) } }
         scope.launch { graph.settings.choices.collectLatest { setVolume() } }
+        scope.launch { graph.settings.choices.map { it.cast }.distinctUntilChanged().collect { if (it) startCasting() else stopCasting() } }
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo) = session
@@ -116,16 +130,60 @@ class PlaybackService : MediaLibraryService() {
 
     // The phone's own equaliser, or an app for it, works on this sound only when it knows about it.
     private fun tellEqualiser(action: String) = sendBroadcast(
-        Intent(action).putExtra(AudioEffect.EXTRA_AUDIO_SESSION, player.audioSessionId).putExtra(AudioEffect.EXTRA_PACKAGE_NAME, packageName),
+        Intent(action).putExtra(AudioEffect.EXTRA_AUDIO_SESSION, phone.audioSessionId).putExtra(AudioEffect.EXTRA_PACKAGE_NAME, packageName),
     )
+
+    // --- Chromecast ---
+
+    private fun startCasting() {
+        if (player !== phone || !Casting.isPossible(this)) return
+        Casting.start(this)
+        val both = CastPlayer.Builder(this).setLocalPlayer(phone)
+            .setRemotePlayer(RemoteCastPlayer.Builder(this).setMediaItemConverter(CastItems(graph)).build())
+            .setTransferCallback(::move).build()
+        phone.removeListener(listener)
+        both.addListener(listener)
+        player = both
+        session?.player = both
+    }
+
+    private fun stopCasting() {
+        if (player !== phone) Casting.stop(this)
+    }
+
+    /** The queue goes along to the speaker, and comes back whole and paused when casting ends. */
+    private fun move(from: Player, to: Player) {
+        val items = List(from.mediaItemCount) { from.getMediaItemAt(it) }
+        val at = from.currentMediaItemIndex
+        if (to === phone) {
+            to.playWhenReady = false
+            // Nothing arrived there, or another account's queue is here by now.
+            if (items.isEmpty() || account != castAccount) return window.clear()
+            val whole = window.close(items, at)
+            to.repeatMode = from.repeatMode
+            to.setMediaItems(whole.items, whole.index, from.currentPosition)
+        } else {
+            castAccount = account
+            val playable = items.filter { Casting.canPlay(it) }
+            if (playable.isEmpty()) return
+            val next = items.take(at).count { Casting.canPlay(it) }.coerceAtMost(playable.size - 1)
+            val part = window.open(playable, next)
+            to.playWhenReady = from.playWhenReady
+            to.repeatMode = from.repeatMode
+            to.setMediaItems(part.items, part.index, if (Casting.canPlay(items[at])) from.currentPosition else 0)
+        }
+    }
+
+    /** The account whose queue went to the speaker. */
+    private var castAccount = ""
 
     // --- Remembering the queue ---
 
     private fun restore(saved: SavedQueue?) {
         if (saved == null || saved.entries.isEmpty()) return
-        player.repeatMode = saved.repeat
-        player.shuffleModeEnabled = saved.shuffle
-        player.setMediaItems(
+        phone.repeatMode = saved.repeat
+        phone.shuffleModeEnabled = saved.shuffle
+        phone.setMediaItems(
             saved.entries.map { ready(it.song.toMediaItem(it.place, it.from, it.added)) },
             saved.index.coerceIn(saved.entries.indices), saved.positionMs,
         )
@@ -136,21 +194,26 @@ class PlaybackService : MediaLibraryService() {
         if (graph.account(account) != null) save()
         account = ""
         SleepTimer.off()
-        player.stop()
-        player.clearMediaItems()
-        player.shuffleModeEnabled = false
+        if (casting) stopCasting()
+        phone.stop()
+        phone.clearMediaItems()
+        phone.shuffleModeEnabled = false
         val saved = withContext(saver) { SavedQueue.load(this@PlaybackService, to) }
-        if (player.mediaItemCount == 0) restore(saved)
+        if (phone.mediaItemCount == 0) restore(saved)
         account = to
         CarLibrary.LISTS.forEach { session?.notifyChildrenChanged(it, Int.MAX_VALUE, null) }
     }
 
     private fun save() {
         val account = account.ifEmpty { return }
-        val entries = (0 until player.mediaItemCount).mapNotNull { player.getMediaItemAt(it).queueEntry() }
+        val items = List(player.mediaItemCount) { player.getMediaItemAt(it) }
+        // A speaker that is still starting has nothing yet, or still has another account's queue.
+        if (casting && (items.isEmpty() || account != castAccount)) return
+        val whole = if (casting) window.before + items + window.rest else items
+        val entries = whole.mapNotNull { it.queueEntry() }
         val queue = if (entries.isEmpty()) null else SavedQueue(
             entries.map { SavedQueue.Entry(it.song, it.place, it.from, it.added) },
-            player.currentMediaItemIndex, player.currentPosition, player.shuffleModeEnabled, player.repeatMode,
+            player.currentMediaItemIndex + if (casting) window.before.size else 0, player.currentPosition, player.shuffleModeEnabled, player.repeatMode,
         )
         val context = applicationContext
         saver.executor.execute { runCatching { SavedQueue.save(context, account, queue) } }
@@ -189,7 +252,17 @@ class PlaybackService : MediaLibraryService() {
             heardMs = 0
             counted = false
             setVolume()
+            if (casting) onSpeaker(reason)
             save()
+        }
+
+        private fun onSpeaker(reason: Int) {
+            if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO && SleepTimer.sleep.value == Sleep.EndOfSong) {
+                player.pause()
+                SleepTimer.off()
+            }
+            val more = window.more(player.mediaItemCount - 1 - player.currentMediaItemIndex)
+            if (more.isNotEmpty()) player.addMediaItems(more)
         }
 
         override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
@@ -251,7 +324,7 @@ class PlaybackService : MediaLibraryService() {
             (if (album) entry.song.albumGain ?: entry.song.trackGain else entry.song.trackGain ?: entry.song.albumGain) ?: 0f
         }
         // Songs are only ever turned down: turning up could clip.
-        player.volume = 10f.pow(gain / 20f).coerceIn(0.05f, 1f) * fade
+        phone.volume = 10f.pow(gain / 20f).coerceIn(0.05f, 1f) * fade
     }
 
     // --- Sleep timer ---
@@ -259,7 +332,7 @@ class PlaybackService : MediaLibraryService() {
     private suspend fun sleep(sleep: Sleep?) {
         fade = 1f
         setVolume()
-        player.pauseAtEndOfMediaItems = sleep == Sleep.EndOfSong
+        phone.pauseAtEndOfMediaItems = sleep == Sleep.EndOfSong
         if (sleep !is Sleep.At) return
         delay((sleep.time - System.currentTimeMillis() - FADE_MS).coerceAtLeast(0))
         repeat(FADE_STEPS) { step ->
@@ -282,8 +355,22 @@ class PlaybackService : MediaLibraryService() {
         override fun onAddMediaItems(
             mediaSession: MediaSession, controller: MediaSession.ControllerInfo, mediaItems: MutableList<MediaItem>,
         ): ListenableFuture<MutableList<MediaItem>> {
-            if (mediaItems.all { it.queueEntry() != null }) return Futures.immediateFuture(mediaItems.map { ready(it) }.toMutableList())
-            return later { library -> mediaItems.flatMap { item -> library?.pickFor(item)?.items().orEmpty() }.toMutableList() }
+            if (mediaItems.all { it.queueEntry() != null }) return Futures.immediateFuture(forSpeaker(mediaItems.map { ready(it) }).toMutableList())
+            return later { library -> forSpeaker(mediaItems.flatMap { item -> library?.pickFor(item)?.items().orEmpty() }).toMutableList() }
+        }
+
+        private fun forSpeaker(items: List<MediaItem>) =
+            if (casting) window.fit(items.filter { Casting.canPlay(it) }) else items
+
+        /** A new queue. A speaker gets the part around the first song to play. */
+        private fun queueOf(items: List<MediaItem>, at: Int, positionMs: Long): MediaSession.MediaItemsWithStartPosition {
+            if (!casting) return MediaSession.MediaItemsWithStartPosition(items, at, positionMs)
+            val playable = items.filter { Casting.canPlay(it) }
+            if (playable.isEmpty()) throw UnsupportedOperationException("Nothing a speaker can play")
+            castAccount = account
+            val start = items.take(at.coerceAtLeast(0)).count { Casting.canPlay(it) }.coerceAtMost(playable.size - 1)
+            val part = window.open(playable, start)
+            return MediaSession.MediaItemsWithStartPosition(part.items, part.index, positionMs)
         }
 
         override fun onSetMediaItems(
@@ -291,12 +378,16 @@ class PlaybackService : MediaLibraryService() {
             startIndex: Int, startPositionMs: Long,
         ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
             val asked = mediaItems.singleOrNull()?.takeIf { it.queueEntry() == null }
-                ?: return super.onSetMediaItems(mediaSession, controller, mediaItems, startIndex, startPositionMs)
+                ?: return try {
+                    Futures.immediateFuture(queueOf(mediaItems.filter { it.queueEntry() != null }.map { ready(it) }, startIndex, startPositionMs))
+                } catch (e: UnsupportedOperationException) {
+                    Futures.immediateFailedFuture(e)
+                }
             return later { library ->
                 val pick = library?.pickFor(asked) ?: throw UnsupportedOperationException("Nothing to play")
                 pick.recent?.let(graph.settings::played)
                 player.shuffleModeEnabled = pick.shuffle
-                MediaSession.MediaItemsWithStartPosition(pick.items(), if (pick.shuffle) 0 else pick.start, 0)
+                queueOf(pick.items(), if (pick.shuffle) 0 else pick.start, 0)
             }
         }
 

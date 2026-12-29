@@ -43,6 +43,14 @@ class RealServerTest {
         val original = File(System.getenv("CRATE_TEST_MUSIC"), "Test Signal/Continuous/01.flac").readBytes()
         assertArrayEquals("the stream must be the untouched file", original, get(server.streamUrl(songs[0].id)))
         assertTrue(get(server.coverUrl(album.coverId!!)).size > 500)
+
+        // What a speaker fetches by itself, with nothing but the address.
+        fun bare(url: okhttp3.HttpUrl) = http.newCall(Request.Builder().url(url).build()).execute().use { it.code to it.body.bytes() }
+        assertArrayEquals(original, bare(server.castUrl(songs[0].id, convert = false)).second)
+        assertEquals(200, bare(server.coverUrl(album.coverId!!)).first)
+        val converted = bare(server.castUrl(songs[0].id, convert = true)).second
+        val start = converted.take(3).map { it.toInt() and 0xff }
+        assertTrue("an MP3 starts with ID3 or a frame", start == listOf(0x49, 0x44, 0x33) || (start[0] == 0xff && start[1] and 0xe0 == 0xe0))
         syncBothWays(server)
     }
 
