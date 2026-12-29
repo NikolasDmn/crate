@@ -93,6 +93,10 @@ class ListeningTest {
         ui.tapText("Newest first")
         ui.tapText("By name")
         ui.waitFor(hasText("By name"))
+        ui.tapButton("Show as a list")
+        ui.waitFor(hasText("Low Tide"))
+        ui.shot("02-albums-list")
+        ui.tapButton("Show covers")
         ui.tapText("Continuous")
         ui.waitFor(hasText("Part 3"))
         val before = playsOnServer() // the core tests may have played one of these songs

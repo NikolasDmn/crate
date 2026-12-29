@@ -8,6 +8,8 @@ app=io.github.nikolasdmn.crate
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 adb logcat -c
+# A slow emulator's own launcher can stop answering, and its dialog then covers every screenshot.
+adb shell settings put global hide_error_dialogs 1
 run() {
   timeout 900 adb shell am instrument -w -e class "crate.app.$1" "$app.test/androidx.test.runner.AndroidJUnitRunner" | tee "$out/$1.txt" || true
 }

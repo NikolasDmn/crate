@@ -108,6 +108,13 @@ fun LibraryScreen(model: AppModel) {
                 Icon(R.drawable.ic_phone, null, color = color, size = 18.dp)
                 Label("On this phone", Modifier.padding(start = 6.dp), 14.5.sp, FontWeight.SemiBold, color)
             }
+            if (model.shelf == Shelf.ALBUMS) {
+                val list = choices.albumsAsList
+                IconButton(
+                    if (list) R.drawable.ic_grid else R.drawable.ic_list, if (list) "Show covers" else "Show as a list",
+                    { model.graph.settings.change { it.copy(albumsAsList = !list) } }, color = Muted, icon = 20.dp,
+                )
+            }
         }
         val all = remember(catalog, copies.takeIf { model.onlyOnPhone }, model.onlyOnPhone) {
             val whole = catalog
@@ -123,7 +130,7 @@ fun LibraryScreen(model: AppModel) {
         }
         when (model.shelf) {
             Shelf.PLAYLISTS -> Playlists(model, all, copies)
-            Shelf.ALBUMS -> Albums(model, all, choices.album)
+            Shelf.ALBUMS -> Albums(model, all, choices.album, choices.albumsAsList)
             Shelf.ARTISTS -> Artists(model, all)
             Shelf.SONGS -> Songs(model, all, copies, sync.running, choices.song)
             Shelf.GENRES -> Genres(model, all)
@@ -169,17 +176,17 @@ private fun Playlists(model: AppModel, all: Catalog, copies: Map<String, PhoneCo
 }
 
 @Composable
-fun PlaylistLine(model: AppModel, all: Catalog, list: Playlist, copies: Map<String, PhoneCopy>) {
+fun PlaylistLine(model: AppModel, all: Catalog, list: Playlist, copies: Map<String, PhoneCopy>, withSize: Boolean = false) {
     val songs = remember(all, list) { all.songsOf(list) }
     val complete = songs.isNotEmpty() && songs.all { copies.has(it) }
     Line(
-        list.name, songs(songs.size), { model.open(Page.OfPlaylist(list.id)) },
+        list.name, if (withSize) "${songs(songs.size)}, ${size(songs.distinctBy { it.id }.sumOf { it.sizeBytes })}" else songs(songs.size), { model.open(Page.OfPlaylist(list.id)) },
         end = { Box(Modifier.padding(end = 18.dp)) { if (complete) CopyMark(copies[songs.first().id]) } },
     ) { Mosaic(songs) }
 }
 
 @Composable
-private fun Albums(model: AppModel, all: Catalog, order: AlbumOrder) {
+private fun Albums(model: AppModel, all: Catalog, order: AlbumOrder, asList: Boolean) {
     if (all.albums.isEmpty()) return Nothing(model, "albums")
     val albums = remember(all, order) { all.albums(order) }
     // A new order starts at its top.
@@ -192,12 +199,24 @@ private fun Albums(model: AppModel, all: Catalog, order: AlbumOrder) {
             else -> emptyMap()
         }
     }
+    val end = if (letters.isEmpty()) 16.dp else 30.dp
     Box(Modifier.fillMaxSize()) {
+        // The list is the same grid with one wide column, so both keep their place when one turns into the other.
         LazyVerticalGrid(
-            GridCells.Adaptive(if (room() == Room.PHONE) 98.dp else 140.dp), Modifier.fillMaxSize(), state,
-            contentPadding = PaddingValues(start = 16.dp, end = if (letters.isEmpty()) 16.dp else 30.dp, top = 2.dp, bottom = 20.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) { items(albums, key = { it.id }) { album -> AlbumTile(album, onLongClick = { model.albumMenu(album) }) { model.open(Page.OfAlbum(album)) } } }
+            if (asList) GridCells.Fixed(if (room() == Room.PHONE) 1 else 2) else GridCells.Adaptive(if (room() == Room.PHONE) 98.dp else 140.dp),
+            Modifier.fillMaxSize(), state,
+            contentPadding = PaddingValues(start = if (asList) 0.dp else 16.dp, end = if (asList) end - 16.dp else end, top = 2.dp, bottom = 20.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(if (asList) 0.dp else 14.dp),
+        ) {
+            items(albums, key = { it.id }) { album ->
+                val open = { model.open(Page.OfAlbum(album)) }
+                if (asList) {
+                    Line(album.name, album.artist, open, onLongClick = { model.albumMenu(album) }) { CoverArt(album.coverId) }
+                } else {
+                    AlbumTile(album, onLongClick = { model.albumMenu(album) }, onClick = open)
+                }
+            }
+        }
         Letters(letters, Modifier.align(Alignment.CenterEnd)) { scope.launch { state.scrollToItem(it) } }
     }
 }

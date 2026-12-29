@@ -86,7 +86,7 @@ fun DownloadsScreen(model: AppModel) {
         if (all != null) {
             val kept = all.playlists.filter { it.id in choices.kept }
             if (kept.isNotEmpty()) item { Heading("Kept up to date") }
-            items(kept, key = { "p${it.id}" }) { PlaylistLine(model, all, it, copies) }
+            items(kept, key = { "p${it.id}" }) { PlaylistLine(model, all, it, copies, withSize = true) }
             val albums = all.albums.filter { album -> all.songsOf(album).let { songs -> songs.isNotEmpty() && songs.all { copies.has(it) } } }
             if (albums.isNotEmpty()) item { Heading("Albums") }
             items(albums, key = { "a${it.id}" }) { album ->
