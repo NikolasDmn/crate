@@ -122,7 +122,13 @@ class AheadTest {
         try {
             ui.runOnUiThread { ui.model.player.play(listOf(song), 0, "One song") }
             val key = graph.downloads.key(song.id)
-            ui.waitUntil("all of it is here", 30_000) { graph.holds(key) }
+            try {
+                ui.waitUntil("all of it is here", 30_000) { graph.holds(key) }
+            } catch (e: Throwable) {
+                val now = ui.model.player.now.value
+                val log = shell("logcat -d -t 400 ExoPlayerImpl:E ExoPlayerImplInternal:E LoadTask:W *:S")
+                throw AssertionError("${graph.describeStream(key)} song=${song.sizeBytes}B/${song.durationMs}ms now=$now\n${log.takeLast(1_500)}", e)
+            }
             val size = graph.streamSource.createDataSource().run {
                 try { open(DataSpec.Builder().setUri(songUri(song.id)).setKey(key).build()) } finally { close() }
             }

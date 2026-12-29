@@ -149,6 +149,11 @@ class Graph(context: Context) {
     /** Whether data costs money right now. A test can say it does: the emulator's networks can't be relied on for it. */
     internal var metered: () -> Boolean = { network.isActiveNetworkMetered }
 
+    /** What is known of a song's stream, for a failing test to print. */
+    internal fun describeStream(key: String): String = "opened=${opened[key]} " + listOf(key, key + SMALL).joinToString {
+        "$it length=${ContentMetadata.getContentLength(streams.getContentMetadata(it))} kept=${streams.getCachedSpans(it).sumOf { span -> span.length }}"
+    }
+
     /** Where the stream of a song is kept: the file as it is, or the small one made for mobile data. */
     private fun streamKey(key: String, start: Boolean): String {
         val now = SystemClock.elapsedRealtime()
