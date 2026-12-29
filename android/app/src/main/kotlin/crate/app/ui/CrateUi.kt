@@ -12,6 +12,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -23,6 +27,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
@@ -63,11 +68,16 @@ fun CrateUi(model: AppModel) {
         Row(Modifier.fillMaxSize().hiddenIf(playerOpen)) {
             if (room != Room.PHONE) SideBar(model, room)
             Column(Modifier.weight(1f).then(if (room == Room.PHONE) Modifier else Modifier.navigationBarsPadding())) {
-                Box(Modifier.weight(1f)) { Pages(model) }
-                now?.takeIf { room != Room.WIDE }?.let {
-                    if (it.isPlaying || model.tab != Tab.HOME || model.pages.isNotEmpty()) MiniPlayer(model, it)
+                // The keyboard covers the bars below first, so a page makes room only for the rest of it.
+                var below by remember { mutableIntStateOf(0) }
+                val covered = with(LocalDensity.current) { below.toDp() }
+                Box(Modifier.weight(1f).consumeWindowInsets(PaddingValues(bottom = covered))) { Pages(model) }
+                Column(Modifier.onSizeChanged { below = it.height }) {
+                    now?.takeIf { room != Room.WIDE }?.let {
+                        if (it.isPlaying || model.tab != Tab.HOME || model.pages.isNotEmpty()) MiniPlayer(model, it)
+                    }
+                    if (room == Room.PHONE) Tabs(model)
                 }
-                if (room == Room.PHONE) Tabs(model)
             }
             now?.takeIf { room == Room.WIDE }?.let { NowPane(model, it) }
         }
@@ -101,6 +111,7 @@ private fun Pages(model: AppModel) {
             Page.Options -> OptionsScreen(model)
             Page.Crate -> CrateScreen(model)
             Page.Diary -> DiaryScreen(model)
+            Page.Upgrades -> UpgradesScreen(model)
             Page.AddServer -> SignInScreen(model, another = true)
         }
     }

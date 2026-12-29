@@ -19,6 +19,7 @@ kept.mkdir(parents=True, exist_ok=True)
 os.environ.update(
     MUSIC_ROOT=str(kept), MEDIA_SERVER="navidrome", NAVIDROME_URL="http://localhost:4533",
     NAVIDROME_USERNAME="tester", NAVIDROME_PASSWORD="tester-password",
+    MALOJA_URL="http://localhost:9", LIDARR_URL="http://localhost:9", LIDARR_API_KEY="none",
     MUSICBRAINZ_LOOKUP="false", FINGERPRINT_ENABLED="false", DEDUPE_ENABLED="false",
 )
 
@@ -26,7 +27,7 @@ import uvicorn  # noqa: E402
 from fastapi import Request  # noqa: E402
 from fastapi.responses import JSONResponse, PlainTextResponse  # noqa: E402
 
-from crate import db, devices, downloader, integrations, ytmusic  # noqa: E402
+from crate import db, devices, downloader, integrations, upgrade_requests, ytmusic  # noqa: E402
 from crate.accounts import EVERYONE  # noqa: E402
 from crate.api import app  # noqa: E402
 
@@ -103,6 +104,25 @@ def heard():
 def set_busy(on: bool):
     global busy
     busy = on
+
+
+def ask_for_flac(video, *, confirmed=False):
+    with db.get_conn() as conn:
+        db.update_want(conn, video, status="done" if confirmed else "confirm", note=None if confirmed else "Is it Low Tide by Harbour Lights?")
+
+
+upgrade_requests.run = ask_for_flac
+
+
+@app.get("/test/upgrade")
+def upgrade(video: str, gone: bool = False):
+    """Makes a kept song one that is played a lot, or not."""
+    with db.get_conn() as conn:
+        conn.execute("DELETE FROM play_counts")
+        conn.execute("DELETE FROM wants")
+        if not gone:
+            conn.execute("INSERT INTO play_counts (video_id, plays_all, plays_90d) VALUES (?, 34, 9)", (video,))
+            db.insert_want(conn, video, 34)
 
 
 db.init_db()

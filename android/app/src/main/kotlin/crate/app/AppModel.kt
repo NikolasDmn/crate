@@ -41,6 +41,7 @@ sealed interface Page {
     data object Options : Page
     data object Crate : Page
     data object Diary : Page
+    data object Upgrades : Page
     data object AddServer : Page
 }
 

@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import crate.app.AppModel
+import crate.app.Page
 import crate.app.R
 
 /** Connecting this phone to a crate server, and what that server adds. */
@@ -66,10 +67,11 @@ fun CrateScreen(model: AppModel) {
             return@Column
         }
         Choice("Connected", crate.link.baseUrl.removePrefix("https://").removePrefix("http://").trimEnd('/')) { leaving = true }
-        Label(
+        if (extras.youtube || !extras.upgrades) Label(
             if (extras.youtube) "YouTube is on. Search shows songs from there below your own." else "Nothing extra is switched on there right now.",
             Modifier.padding(horizontal = 16.dp, vertical = 8.dp), 15.sp, color = Muted, lines = 4,
         )
+        if (extras.upgrades) Choice("FLAC upgrades", "Songs you play a lot that came from YouTube") { model.open(Page.Upgrades) }
         if (tasks.isNotEmpty()) Heading("On the way to your library")
         tasks.forEach { task ->
             Line(

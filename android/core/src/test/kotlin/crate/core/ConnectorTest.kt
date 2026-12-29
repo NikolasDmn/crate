@@ -54,6 +54,17 @@ class ConnectorTest {
         assertThrows(ServerError.LoginPageInFront::class.java) { signIn() }
     }
 
+    @Test fun `a jellyfin nobody named is called jellyfin, not by its container's id`() {
+        var name = "4b6df8643dc5"
+        serve { path ->
+            if (path == "/System/Info/Public") reply("""{"ProductName":"Jellyfin Server","ServerName":"$name"}""")
+            else reply("""{"AccessToken":"t","User":{"Id":"u","Name":"sam"}}""")
+        }
+        assertEquals("Jellyfin", signIn().serverName)
+        name = "Attic"
+        assertEquals("Attic", signIn().serverName)
+    }
+
     @Test fun `another web server is not a music server`() {
         serve { reply("nope", "text/plain", 404) }
         assertThrows(ServerError.NotAMusicServer::class.java) { signIn() }

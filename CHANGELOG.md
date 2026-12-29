@@ -24,6 +24,10 @@ All notable changes to this project are documented here. Format follows
 - The Android app can send plays to ListenBrainz (or Maloja) and Last.fm. Off until
   connected.
 
+- FLAC upgrades in the Android app, for admins of a crate server that has
+  `MALOJA_URL` set: the songs played most that came from YouTube, and a button to
+  get the FLAC when Lidarr is set up too.
+
 ### Changed
 
 - Songs from YouTube are kept as YouTube's own audio (`AUDIO_FORMAT=m4a`, or
@@ -32,6 +36,8 @@ All notable changes to this project are documented here. Format follows
 
 ### Fixed
 
+- In the Android app, forms use all the room above the keyboard, and a Jellyfin
+  server nobody named is no longer listed by its container id.
 - The Android app remembers a change of repeat made while paused.
 - New downloads get their loudness written into the file. It was measured before,
   but never saved, so apps could not use it.

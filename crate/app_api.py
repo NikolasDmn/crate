@@ -13,7 +13,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from . import __version__, accounts, auth_api, devices, downloader, integrations, keep, listen, listen_api
+from . import __version__, accounts, auth_api, devices, downloader, integrations, keep, listen, listen_api, maloja, upgrades
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/app/api")
@@ -50,7 +50,11 @@ def pair(body: Pair, request: Request):
 @router.get("/about")
 def about(who: accounts.Viewer = Depends(phone)):
     """What this crate offers, so the app shows nothing that is switched off."""
-    return {"version": __version__, "name": who.name, "youtube": integrations.youtube()}
+    return {"version": __version__, "name": who.name, "youtube": integrations.youtube(), "upgrades": _sees_upgrades(who)}
+
+
+def _sees_upgrades(who: accounts.Viewer) -> bool:
+    return who.admin and maloja.configured()
 
 
 @router.delete("/device")
@@ -110,3 +114,56 @@ def youtube_keep(video_id: str, body: Keep, background_tasks: BackgroundTasks):
             background_tasks.add_task(keep.run, video_id)
             state = {"status": "downloading"}
     return state
+
+
+# --- FLAC upgrades: songs played a lot that are only from YouTube ---
+
+
+def upgrader(who: accounts.Viewer = Depends(phone)) -> None:
+    if not _sees_upgrades(who):
+        raise HTTPException(404, "FLAC upgrades are switched off")
+
+
+_UPGRADES = [Depends(upgrader)]
+
+
+def _upgrades(view: dict) -> dict:
+    def song(u: dict) -> dict:
+        return {**{k: u[k] for k in ("video_id", "title", "artist", "quality", "status", "note")}, "plays": u["plays_all"]}
+
+    return {
+        "can_request": view["can_request"],
+        "requests": [song(u) for u in view["requests"]],
+        "songs": [song(u) for u in view["picks"] + view["candidates"]],
+    }
+
+
+@router.get("/upgrades", dependencies=_UPGRADES)
+def upgrade_list():
+    return _upgrades(upgrades.overview())
+
+
+@router.post("/upgrades/{video_id}/get", dependencies=_UPGRADES)
+def upgrade_get(video_id: str, background_tasks: BackgroundTasks):
+    """Ask for the FLAC. How it goes shows in the song's `status`."""
+    return _upgrades(listen_api.upgrade_get(video_id, background_tasks))
+
+
+@router.post("/upgrades/{video_id}/confirm", dependencies=_UPGRADES)
+def upgrade_confirm(video_id: str, body: listen_api.Confirm, background_tasks: BackgroundTasks):
+    return _upgrades(listen_api.upgrade_confirm(video_id, body, background_tasks))
+
+
+@router.post("/upgrades/{video_id}/retry", dependencies=_UPGRADES)
+def upgrade_back_to_list(video_id: str):
+    return _upgrades(listen_api.upgrade_retry(video_id))
+
+
+@router.post("/upgrades/{video_id}/snooze", dependencies=_UPGRADES)
+def upgrade_snooze(video_id: str):
+    return _upgrades(listen_api.upgrade_snooze(video_id))
+
+
+@router.post("/upgrades/{video_id}/restore", dependencies=_UPGRADES)
+def upgrade_restore(video_id: str):
+    return _upgrades(listen_api.upgrade_restore(video_id))

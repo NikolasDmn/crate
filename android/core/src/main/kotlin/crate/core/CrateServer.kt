@@ -23,7 +23,27 @@ data class CrateLink(val baseUrl: String, val key: String) {
 
 /** What the crate server has switched on. */
 @Serializable
-data class Extras(val youtube: Boolean = false)
+data class Extras(val youtube: Boolean = false, val upgrades: Boolean = false)
+
+/** A song played a lot that the library has only from YouTube. */
+data class Upgrade(
+    val id: String, val title: String, val artist: String, val plays: Int, val quality: String?, val state: State, val note: String?,
+) {
+    enum class State {
+        /** Nobody asked for it yet. */
+        OPEN,
+        LOOKING,
+
+        /** The match is not certain, so a person has to say whether it is the right song. */
+        UNSURE,
+        STUCK, DONE,
+    }
+}
+
+/** [canAsk] is false when the crate server has nowhere to get a FLAC from. */
+data class Upgrades(val canAsk: Boolean = false, val asked: List<Upgrade> = emptyList(), val open: List<Upgrade> = emptyList())
+
+enum class UpgradeStep(internal val path: String) { GET("get"), NOT_NOW("snooze"), BRING_BACK("restore"), TO_LIST("retry") }
 
 /** Songs from YouTube are ordinary [Song]s with an id of their own kind. No music server knows them. */
 private const val VIDEO = "yt:"
@@ -48,7 +68,33 @@ class CrateServer(val link: CrateLink, private val http: OkHttpClient) {
     fun owns(url: HttpUrl) = url.scheme == base.scheme && url.host == base.host && url.port == base.port &&
         url.encodedPath.startsWith(base.encodedPath + API)
 
-    suspend fun extras(): Extras = Extras(youtube = get("about").bool("youtube") == true)
+    suspend fun extras(): Extras = get("about").let { Extras(youtube = it.bool("youtube") == true, upgrades = it.bool("upgrades") == true) }
+
+    suspend fun upgrades(): Upgrades = read(get("upgrades"))
+
+    /** Every step answers with the whole list as it is now. */
+    suspend fun upgrade(id: String, step: UpgradeStep): Upgrades = read(post("upgrades/$id/${step.path}"))
+
+    /** Answers the question of an [Upgrade.State.UNSURE] one. */
+    suspend fun confirm(id: String, right: Boolean): Upgrades = read(post("upgrades/$id/confirm") { put("accept", right) })
+
+    private fun read(answer: JsonObject): Upgrades {
+        fun songs(name: String) = (answer[name] as? JsonArray).orEmpty().map { it.jsonObject }.mapNotNull { song ->
+            Upgrade(
+                id = song.str("video_id") ?: return@mapNotNull null,
+                title = song.str("title") ?: "Unknown title", artist = song.str("artist").orEmpty(),
+                plays = song.int("plays") ?: 0, quality = song.str("quality"), note = song.str("note"),
+                state = when (song.str("status")) {
+                    "candidate", "snoozed", "ignored" -> Upgrade.State.OPEN
+                    "confirm" -> Upgrade.State.UNSURE
+                    "needs_manual" -> Upgrade.State.STUCK
+                    "done" -> Upgrade.State.DONE
+                    else -> Upgrade.State.LOOKING
+                },
+            )
+        }
+        return Upgrades(answer.bool("can_request") == true, songs("requests"), songs("songs"))
+    }
 
     /** Songs on YouTube Music that the library does not have. */
     suspend fun searchVideos(typed: String): List<Song> =
