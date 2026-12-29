@@ -1,6 +1,9 @@
 package crate.app
 
+import android.app.SearchManager
+import android.content.Intent
 import android.os.Bundle
+import android.provider.MediaStore
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -17,6 +20,19 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge(bars, bars)
         super.onCreate(savedInstanceState)
         setContent { CrateTheme { CrateUi(model) } }
+        if (savedInstanceState == null) take(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        take(intent)
+    }
+
+    // "Play ... on crate", said to the phone's assistant.
+    private fun take(intent: Intent?) {
+        if (intent?.action == MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH) {
+            if (model.graph.session.value != null) model.player.ask(intent.getStringExtra(SearchManager.QUERY).orEmpty())
+        }
     }
 
     override fun onStart() {
