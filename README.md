@@ -510,9 +510,15 @@ crate --version
 and needs no crate server. Connecting it to one adds the server's extras: for
 now, searching, playing and keeping songs from YouTube.
 
-1. On the Playlists tab, press **Connect phone**, then **Show a code**.
-2. Scan the picture with the phone's camera, or type the address and code in the
-   app under Settings, Crate server. A code works once, for ten minutes.
+In the app, open Settings, Crate server, and type crate's address. That is all:
+the app shows crate the sign-in it already has on your music server (a Jellyfin
+token, or Subsonic's salted hash, never the password). Crate asks its own music
+server whose it is, doesn't keep it, and gives the phone a key.
+
+A code does the same where that can't work: an account without a password or one
+that Jellyfin locks after failed sign-ins, or, with accounts off, one that isn't an admin's. On the Playlists tab, press **Connect
+phone**, then **Show a code**, and scan the picture or type the code in the app. A
+code works once, for ten minutes.
 
 The app then uses its own key, stored here only as a hash. Disconnect a phone on
 the same page to cut it off. With accounts on, the phone sees what its owner may
@@ -521,7 +527,10 @@ see, and loses access when that account is removed from the media server.
 If a login proxy such as Authentik guards crate, let the path `/app/api/` through
 without its login page (in Authentik: the proxy provider's **Unauthenticated
 Paths**, `^/app/api/.*`). Crate checks the phone's key on every request there, and
-wrong codes are limited to eight per ten minutes. Set `PUBLIC_URL` if the address
+wrong codes and sign-ins are limited to eight per ten minutes. This means a music
+server account is enough to connect a phone, without the proxy's own login. To
+allow only codes, which can only be made behind the proxy, keep
+`/app/api/sign-in` closed there. Set `PUBLIC_URL` if the address
 shown with the code isn't the one your phone can reach.
 
 YouTube has a switch under **Extras** on the Playlists tab, for admins. It starts

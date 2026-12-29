@@ -51,6 +51,11 @@ def take_try(key: tuple[str, str]) -> bool:
     return allowed
 
 
+def forget_tries(key: tuple[str, str]) -> None:
+    with _failures_lock:
+        _failures.pop(key, None)
+
+
 def _secure(request: Request) -> bool:
     return (
         request.url.scheme == "https"
@@ -83,8 +88,7 @@ def login(body: Credentials, request: Request):
         raise HTTPException(502, "Couldn't sign in just now. Try again in a minute.")
     if account is None:
         raise HTTPException(401, "Wrong name or password.")
-    with _failures_lock:
-        _failures.pop(key, None)
+    forget_tries(key)
     accounts.forget_accounts()
     response = JSONResponse({"name": account.name})
     response.set_cookie(

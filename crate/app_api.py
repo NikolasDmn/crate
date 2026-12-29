@@ -2,7 +2,8 @@
 
 A reverse proxy that guards crate with its own login page has to let /app/api
 through, so nothing here trusts the proxy: each request carries the phone's
-own key (see devices.py). The one open route is /app/api/pair.
+own key (see devices.py). The open routes are the ones that hand out a key,
+/app/api/sign-in and /app/api/pair, and /app/api/hello.
 """
 
 from __future__ import annotations
@@ -13,7 +14,8 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from . import __version__, accounts, auth_api, devices, downloader, integrations, keep, listen, listen_api, maloja, upgrades
+from . import __version__, accounts, auth_api, devices, downloader, integrations, keep, listen, listen_api, maloja, media, upgrades
+from .config import settings
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/app/api")
@@ -45,6 +47,46 @@ def pair(body: Pair, request: Request):
     if key is None:
         raise HTTPException(403, "That code is wrong or has run out. Make a new one in crate.")
     return {"key": key}
+
+
+@router.get("/hello")
+def hello():
+    """Lets the app see that this is crate, and which kind of music server it
+    uses, before it sends a sign-in here."""
+    return {"crate": True, "server": settings.media_server.strip().lower() if media.is_configured() else None}
+
+
+class SignIn(BaseModel):
+    """What the app holds for the music server. Never a password."""
+
+    user: str = Field(min_length=1, max_length=200)
+    token: str = Field(min_length=1, max_length=500)
+    salt: str = Field("", max_length=200)
+    name: str = Field("", max_length=200)
+
+
+@router.post("/sign-in")
+def sign_in(body: SignIn, request: Request):
+    """A key for a phone that is signed in to crate's own music server."""
+    if not media.is_configured():
+        raise HTTPException(404, "not found")
+    tries = (auth_api.address(request), f"phone:{body.user.casefold()}")
+    if not auth_api.take_try(tries):
+        raise HTTPException(429, "Too many tries. Wait ten minutes.")
+    try:
+        account = media.token_account(body.user, body.token, body.salt)
+    except media.LookupFailed as exc:
+        log.warning("phone sign-in: %s", exc)
+        raise HTTPException(502, "Crate couldn't reach your music server. Try again in a minute.")
+    if account is None:
+        raise HTTPException(403, "Crate couldn't confirm this account with its music server. Use a code instead.")
+    # With accounts off every phone may do everything, so only an admin's can walk in.
+    if not accounts.enabled() and not accounts.viewer_for(account).admin:
+        raise HTTPException(403, "Only an admin's account can connect by itself here. Use a code instead.")
+    auth_api.forget_tries(tries)
+    accounts.forget_accounts()
+    log.info("phone sign-in: a phone was connected")
+    return {"key": devices.sign_in(account, body.name)}
 
 
 @router.get("/about")

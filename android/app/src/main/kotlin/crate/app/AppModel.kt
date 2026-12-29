@@ -247,6 +247,9 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
 
     var crateAddress by mutableStateOf("")
     var crateCode by mutableStateOf("")
+
+    /** Shows the field for a code. Without one, the account on the music server is enough. */
+    var crateByCode by mutableStateOf(false)
     var connecting by mutableStateOf(false)
         private set
     var crateProblem by mutableStateOf<String?>(null)
@@ -256,6 +259,7 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
     fun offerCrate(address: String, code: String) {
         crateAddress = address.take(300)
         crateCode = code.take(40)
+        crateByCode = crateCode.isNotBlank()
         crateProblem = null
         if (graph.session.value != null) open(Page.Crate)
     }
@@ -266,12 +270,18 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
         crateProblem = null
         viewModelScope.launch {
             try {
-                graph.crate.connect(crateAddress, crateCode)
+                graph.crate.connect(crateAddress, if (crateByCode) crateCode else "")
                 crateAddress = ""
                 crateCode = ""
+                crateByCode = false
                 say("Connected to crate")
             } catch (e: ServerError) {
-                crateProblem = if (e is ServerError.Unreachable) "Can’t reach that address. Check it and your connection." else explain(e)
+                crateProblem = when (e) {
+                    is ServerError.Unreachable -> "Can’t reach that address. Check it and your connection."
+                    is ServerError.LoginPageInFront ->
+                        "A login page answered instead of crate. It has to let addresses that start with /app/api/ through."
+                    else -> explain(e)
+                }
             } finally {
                 connecting = false
             }

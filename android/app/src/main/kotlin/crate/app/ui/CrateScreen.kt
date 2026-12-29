@@ -38,6 +38,7 @@ fun CrateScreen(model: AppModel) {
     val hub = model.graph.crate
     val server by hub.server.collectAsStateWithLifecycle()
     val extras by hub.extras.collectAsStateWithLifecycle()
+    val session by model.graph.session.collectAsStateWithLifecycle()
     val tasks by hub.tasks.collectAsStateWithLifecycle()
     var leaving by remember { mutableStateOf(false) }
 
@@ -48,13 +49,15 @@ fun CrateScreen(model: AppModel) {
             Column(Modifier.padding(horizontal = 16.dp)) {
                 Label(
                     "Only if you run one. It adds extras such as YouTube. Your music plays without it.\n\n" +
-                        "In crate on the web, open Playlists and press Connect phone to get a code.",
+                        if (model.crateByCode) "In crate on the web, open Playlists and press Connect phone to get a code."
+                        else "It knows you by the account you use here" + (session?.let { ", ${it.userName}" } ?: "") + ". There is nothing else to type.",
                     color = Muted, lines = 10,
                 )
-                Field("Crate address", model.crateAddress, { model.crateAddress = it }, KeyboardType.Uri, hint = "crate.example.com")
-                Field("Code", model.crateCode, { model.crateCode = it }, KeyboardType.Text, last = true, onDone = model::connectCrate)
+                Field("Crate address", model.crateAddress, { model.crateAddress = it }, KeyboardType.Uri, hint = "crate.example.com",
+                    last = !model.crateByCode, onDone = model::connectCrate)
+                if (model.crateByCode) Field("Code", model.crateCode, { model.crateCode = it }, KeyboardType.Text, last = true, onDone = model::connectCrate)
                 model.crateProblem?.let { Notice(it, Modifier.fillMaxWidth().padding(top = 18.dp)) }
-                val ready = model.crateAddress.isNotBlank() && model.crateCode.isNotBlank() && !model.connecting
+                val ready = model.crateAddress.isNotBlank() && (!model.crateByCode || model.crateCode.isNotBlank()) && !model.connecting
                 Box(
                     Modifier.padding(vertical = 24.dp).fillMaxWidth().height(54.dp).clip(RoundedCornerShape(27.dp))
                         .background(if (ready) Paper else Track)
@@ -63,6 +66,13 @@ fun CrateScreen(model: AppModel) {
                 ) {
                     Label(if (model.connecting) "Connecting" else "Connect", size = 17.sp, weight = FontWeight.Bold, color = if (ready) Ground else Muted)
                 }
+                Label(
+                    if (model.crateByCode) "Use my account instead" else "Use a code instead",
+                    Modifier.align(Alignment.CenterHorizontally).clip(RoundedCornerShape(24.dp))
+                        .clickable(role = Role.Button) { model.crateByCode = !model.crateByCode }
+                        .padding(horizontal = 20.dp, vertical = 14.dp).testTag("crate-by-code"),
+                    16.sp, FontWeight.Bold,
+                )
             }
             return@Column
         }

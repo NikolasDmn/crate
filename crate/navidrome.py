@@ -161,6 +161,24 @@ def sign_in(name: str, password: str, private_ids) -> Account | None:
     return Account(id=body["id"], name=body.get("username") or name, admin=bool(body.get("isAdmin")))
 
 
+def token_account(name: str, token: str, salt: str) -> Account | None:
+    if not (name and token and salt):
+        return None
+    try:
+        with httpx.Client(timeout=15.0, headers=_HEADERS) as client:
+            resp = client.post(
+                f"{settings.navidrome_url.rstrip('/')}/rest/ping.view",
+                data={"u": name, "t": token, "s": salt, "v": "1.16.1", "c": "crate", "f": "json"},
+            )
+        resp.raise_for_status()
+        if resp.json()["subsonic-response"]["status"] != "ok":
+            return None
+    except (httpx.HTTPError, ValueError, KeyError) as exc:
+        # The request carries the sign-in: log the kind of failure only.
+        raise LookupFailed(f"Navidrome sign-in failed: {type(exc).__name__}") from None
+    return next((a for a in list_accounts() if a.name.casefold() == name.casefold()), None)
+
+
 def list_accounts(include_disabled: bool = False) -> list[Account]:
     users = _native("GET", "/api/user", params={"_start": 0, "_end": 1000})
     return [

@@ -36,6 +36,14 @@ class ExtrasTest {
             .appendQueryParameter("server", "http://10.0.2.2:8124").appendQueryParameter("code", code).build()
         ui.runOnUiThread { ui.activity.startActivity(Intent(Intent.ACTION_VIEW, link).setPackage(ui.activity.packageName)) }
         ui.waitFor(hasTestTag("connect-crate"))
+        ui.tap(hasTestTag("connect-crate"))
+        ui.waitFor(hasText("YouTube is on", substring = true), 20_000)
+
+        // Again without a code: the account on the music server is enough.
+        ui.runOnUiThread { ui.model.graph.crate.disconnect() }
+        ui.waitFor(hasTestTag("connect-crate"))
+        assertFalse("no code is asked for", ui.shown(hasContentDescription("Code")))
+        ui.onNodeWithContentDescription("Crate address").performTextInput("http://10.0.2.2:8124")
         ui.shot("18-crate-server")
         ui.tap(hasTestTag("connect-crate"))
         ui.waitFor(hasText("YouTube is on", substring = true), 20_000)

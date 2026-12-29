@@ -238,3 +238,118 @@ def test_an_upgrade_can_be_put_off_brought_back_and_asked_for(server, pool_track
         db.update_want(conn, VID, status="confirm", note="Is it this one?")
     assert do("confirm", json={"accept": True}).status_code == 200
     assert asked == [(VID, False), (VID, True)]
+
+
+# --- connecting with the account the phone already has ---
+
+
+def _walk_in(user="Ana", token="good", **more):
+    return _client().post("/app/api/sign-in", json={"user": user, "token": token, "name": "Pixel", **more})
+
+
+@pytest.fixture
+def tokens(monkeypatch):
+    monkeypatch.setattr(
+        media, "token_account",
+        lambda name, token, salt: next((a for a in media.list_accounts() if a.name == name and token == "good"), None),
+    )
+
+
+def test_a_phone_signed_in_to_the_music_server_needs_no_code(server_mode, tokens):
+    assert _client().get("/app/api/hello").json() == {"crate": True, "server": "jellyfin"}
+    key = _walk_in().json()["key"]
+    about = _client().get("/app/api/about", headers={"Authorization": f"Bearer {key}"}).json()
+    assert about["name"] == "Ana"
+    # Ana sees the phone and can cut it off, like one connected with a code.
+    ana = _signed_in("Ana")
+    [phone] = ana.get("/listen/api/devices").json()
+    assert ana.delete(f"/listen/api/devices/{phone['id']}").status_code == 200
+    assert _client().get("/app/api/about", headers={"Authorization": f"Bearer {key}"}).status_code == 401
+
+
+def test_wrong_sign_ins_are_refused_and_limited(server_mode, tokens):
+    answers = [_walk_in(token="bad").status_code for _ in range(9)]
+    assert answers == [403] * 8 + [429]
+    # Someone else's tries don't count against Ben.
+    assert _walk_in("Ben").status_code == 200
+
+
+def test_a_server_that_is_down_is_not_a_wrong_sign_in(server_mode, monkeypatch):
+    def down(*_):
+        raise media.LookupFailed("no answer")
+
+    monkeypatch.setattr(media, "token_account", down)
+    assert _walk_in().status_code == 502
+
+
+def test_with_accounts_off_only_an_admin_walks_in(server, monkeypatch):
+    people = {"boss": media.Account("b", "boss", admin=True), "guest": media.Account("g", "guest")}
+    monkeypatch.setattr(media, "token_account", lambda name, token, salt: people[name])
+    assert _walk_in("guest").status_code == 403
+    key = _walk_in("boss").json()["key"]
+    assert _client().get("/app/api/about", headers={"Authorization": f"Bearer {key}"}).status_code == 200
+
+
+def test_without_a_music_server_there_is_nobody_to_ask(server, monkeypatch):
+    monkeypatch.setattr(media, "is_configured", lambda: False)
+    assert _client().get("/app/api/hello").json() == {"crate": True, "server": None}
+    assert _walk_in().status_code == 404
+
+
+def _answers(monkeypatch, module, handler):
+    import httpx
+
+    real = httpx.Client
+    monkeypatch.setattr(module.httpx, "Client", lambda **kw: real(transport=httpx.MockTransport(handler), **kw))
+
+
+def test_jellyfin_says_whose_token_it_is(monkeypatch):
+    import httpx
+
+    from crate import jellyfin
+
+    monkeypatch.setattr(settings, "jellyfin_url", "http://jelly")
+    me = {"Id": "a1", "Name": "Ana", "Policy": {"IsAdministrator": False, "LoginAttemptsBeforeLockout": -1}}
+    asked, open_to_anyone, tried = [], [], []
+
+    def handler(request):
+        if request.method == "POST":
+            tried.append(request.url.path)
+            return httpx.Response(200, json={"AccessToken": "t"}) if open_to_anyone else httpx.Response(401)
+        asked.append(request)
+        return httpx.Response(200, json=me) if 'Token="abc123"' in request.headers["authorization"] else httpx.Response(401)
+
+    _answers(monkeypatch, jellyfin, handler)
+    assert jellyfin.token_account("Ana", "abc123", "") == media.Account("a1", "Ana")
+    assert str(asked[0].url) == "http://jelly/Users/Me"
+    assert jellyfin.token_account("Ana", "wrong", "") is None
+    # Nothing that could end the quoted header value is sent at all.
+    assert jellyfin.token_account("Ana", 'x", Token="abc123', "") is None
+    assert len(asked) == 2
+    open_to_anyone.append(True)  # no password: anybody can sign in as Ana
+    assert jellyfin.token_account("Ana", "abc123", "") is None
+    assert tried[-1] == "/Sessions/Logout"
+    # A failed try could lock this account, so none is made.
+    open_to_anyone.clear()
+    tried.clear()
+    me["Policy"]["LoginAttemptsBeforeLockout"] = 3
+    assert jellyfin.token_account("Ana", "abc123", "") is None and not tried
+
+
+def test_navidrome_checks_a_salted_token(monkeypatch):
+    import httpx
+
+    from crate import navidrome
+
+    monkeypatch.setattr(settings, "navidrome_url", "http://navi")
+    monkeypatch.setattr(navidrome, "list_accounts", lambda include_disabled=False: [media.Account("n1", "ana")])
+
+    def handler(request):
+        assert request.url.path == "/rest/ping.view" and not request.url.query  # not in anyone's access log
+        ok = b"t=good" in request.content
+        return httpx.Response(200, json={"subsonic-response": {"status": "ok" if ok else "failed"}})
+
+    _answers(monkeypatch, navidrome, handler)
+    assert navidrome.token_account("Ana", "good", "salt") == media.Account("n1", "ana")
+    assert navidrome.token_account("Ana", "bad", "salt") is None
+    assert navidrome.token_account("Ana", "good", "") is None
