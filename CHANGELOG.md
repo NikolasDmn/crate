@@ -51,6 +51,8 @@ All notable changes to this project are documented here. Format follows
 
 ### Fixed
 
+- The play, pause and skip buttons that launchers such as Niagara show for the
+  playing app now work with the Android app.
 - In the Android app, forms use all the room above the keyboard, and a Jellyfin
   server nobody named is no longer listed by its container id.
 - A queue of thousands of songs in the Android app no longer makes Android's

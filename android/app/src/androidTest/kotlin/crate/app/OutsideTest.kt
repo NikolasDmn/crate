@@ -4,6 +4,7 @@ import android.appwidget.AppWidgetHost
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.graphics.BitmapFactory
+import android.os.Bundle
 import android.view.Gravity
 import android.view.View
 import android.widget.FrameLayout
@@ -12,13 +13,18 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaBrowser
+import androidx.media3.session.MediaLibraryService.MediaLibrarySession
+import androidx.media3.session.MediaSession
 import androidx.media3.session.SessionToken
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.google.common.util.concurrent.ListenableFuture
 import crate.app.play.PlaybackService
 import crate.app.play.PlayerWidget
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -39,6 +45,28 @@ class OutsideTest {
     }
 
     private fun <T> ListenableFuture<T>.wait(): T = get(20, TimeUnit.SECONDS)
+
+    /** A launcher that shows the player, as far as this app can tell: a stranger. */
+    @Test
+    fun strangersCanPressTheButtonsOnly() = main {
+        val player = ExoPlayer.Builder(ui.activity).build()
+        val session = MediaLibrarySession.Builder(ui.activity, player, object : MediaLibrarySession.Callback {}).setId("test").build()
+        try {
+            fun commands(trusted: Boolean) = PlaybackService.allow(
+                session, MediaSession.ControllerInfo.createTestOnlyControllerInfo("some.launcher", 1, 1, 0, 0, trusted, Bundle.EMPTY, true),
+            ).availablePlayerCommands
+            val stranger = commands(trusted = false)
+            listOf(
+                Player.COMMAND_PLAY_PAUSE, Player.COMMAND_SEEK_TO_NEXT, Player.COMMAND_SEEK_TO_PREVIOUS,
+                Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM, Player.COMMAND_GET_METADATA,
+            ).forEach { assertTrue("command $it", stranger.contains(it)) }
+            assertFalse(stranger.contains(Player.COMMAND_SET_MEDIA_ITEM) || stranger.contains(Player.COMMAND_CHANGE_MEDIA_ITEMS))
+            assertTrue(commands(trusted = true).contains(Player.COMMAND_CHANGE_MEDIA_ITEMS))
+        } finally {
+            session.release()
+            player.release()
+        }
+    }
 
     @Test
     fun carAndWidget() = ui.explaining {
