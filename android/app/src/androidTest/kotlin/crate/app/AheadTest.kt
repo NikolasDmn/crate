@@ -13,6 +13,7 @@ import crate.app.play.LookAhead
 import crate.app.play.songUri
 import crate.app.play.toMediaItem
 import crate.core.Song
+import crate.core.Tone
 import crate.core.Waveform
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -64,6 +65,26 @@ class AheadTest {
         ui.runOnUiThread { ui.model.player.toggle() }
         ui.shot("32-waveform")
         ui.runOnUiThread { ui.model.playerOpen = false }
+    }
+
+    @Test
+    fun theEqualiserWorksWhilePlaying() {
+        ui.findSetting("Sound")
+        ui.tapText("Sound")
+        val songs = ui.model.catalog.value!!.songs
+        ui.runOnUiThread { ui.model.player.play(songs, 0, "Everything") }
+        ui.waitUntil("it plays", 20_000) { ui.model.player.now.value?.isPlaying == true }
+        ui.tapText("Equaliser")
+        ui.tapText("More bass")
+        ui.waitUntil("remembered") { graph.settings.choices.value.tones[graph.outputs.now.value.key]?.bands == Tone.PRESETS["More bass"] }
+        ui.tapText("1.25×")
+        ui.shot("33-sound")
+        Thread.sleep(2_000)
+        assertTrue("still plays", ui.model.player.now.value!!.isPlaying)
+        ui.tapText("Normal")
+        ui.tapText("Equaliser")
+        ui.waitUntil("off again") { graph.settings.choices.value.let { it.speed == 1f && it.tones.values.none { tone -> tone.on } } }
+        ui.runOnUiThread { ui.model.player.toggle() }
     }
 
     @Test

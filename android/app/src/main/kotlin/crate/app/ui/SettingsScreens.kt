@@ -1,8 +1,5 @@
 package crate.app.ui
 
-import android.content.ActivityNotFoundException
-import android.content.Intent
-import android.media.audiofx.AudioEffect
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -40,7 +37,6 @@ import crate.app.data.PhoneCopy
 import crate.app.data.Updates
 import crate.app.has
 import crate.app.play.Casting
-import crate.app.play.PlaybackService
 import crate.core.Session
 
 @Composable
@@ -125,27 +121,12 @@ fun OptionsScreen(model: AppModel) {
         item { TopBar("Settings", model::back) }
         item { Heading("Playing") }
         item {
-            Toggle("Even volume", "Louder songs are turned down to match. Albums keep their own quiet and loud parts.", choices.evenVolume) { on ->
-                model.graph.settings.change { it.copy(evenVolume = on) }
-            }
-        }
-        item {
-            // Not every phone has one. Then there is nothing to show.
-            val context = LocalContext.current
-            val equaliser = remember {
-                Intent(AudioEffect.ACTION_DISPLAY_AUDIO_EFFECT_CONTROL_PANEL)
-                    .putExtra(AudioEffect.EXTRA_AUDIO_SESSION, PlaybackService.audioSession)
-                    .putExtra(AudioEffect.EXTRA_PACKAGE_NAME, context.packageName)
-                    .putExtra(AudioEffect.EXTRA_CONTENT_TYPE, AudioEffect.CONTENT_TYPE_MUSIC)
-                    .takeIf { it.resolveActivity(context.packageManager) != null }
-            }
-            if (equaliser != null) Choice("Equaliser", "Opens the one that came with your phone") {
-                try {
-                    context.startActivity(equaliser)
-                } catch (e: ActivityNotFoundException) {
-                    model.say("Your phone’s equaliser didn’t open")
-                }
-            }
+            val output by model.graph.outputs.now.collectAsStateWithLifecycle()
+            val parts = listOfNotNull(
+                "Even volume".takeIf { choices.evenVolume }, "Equaliser".takeIf { choices.tones[output.key]?.on == true },
+                "${choices.speed}× speed".takeIf { choices.speed != 1f },
+            )
+            Choice("Sound", if (parts.isEmpty()) "Equaliser, even volume and speed" else parts.joinToString(", ")) { model.open(Page.Sound) }
         }
         item {
             // Only on phones that can cast at all.
@@ -233,7 +214,7 @@ private fun Server(session: Session, on: Boolean, pick: () -> Unit) = Row(
 }
 
 @Composable
-private fun Toggle(title: String, about: String, on: Boolean, change: (Boolean) -> Unit) = Row(
+internal fun Toggle(title: String, about: String, on: Boolean, change: (Boolean) -> Unit) = Row(
     Modifier.fillMaxWidth().heightIn(min = 60.dp).toggleable(on, role = Role.Switch, onValueChange = change).padding(horizontal = 16.dp, vertical = 8.dp),
     verticalAlignment = Alignment.CenterVertically,
 ) {

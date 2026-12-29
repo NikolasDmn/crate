@@ -33,6 +33,7 @@ import com.google.common.util.concurrent.SettableFuture
 import crate.app.MainActivity
 import crate.app.graph
 import crate.core.Heard
+import crate.core.Tone
 import crate.core.Catalog
 import crate.core.isVideo
 import kotlinx.coroutines.CancellationException
@@ -43,6 +44,7 @@ import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
@@ -75,13 +77,14 @@ class PlaybackService : MediaLibraryService() {
     /** The account the queue belongs to. Empty while there is none, or while queues are being swapped. */
     private var account = ""
 
+    private val shaper = Shaper()
     private var fade = 1f
     private var heardMs = 0L
     private var counted = false
 
     override fun onCreate() {
         super.onCreate()
-        phone = ExoPlayer.Builder(this, Renderers(this))
+        phone = ExoPlayer.Builder(this, Renderers(this, shaper))
             .setMediaSourceFactory(DefaultMediaSourceFactory(graph.playbackSource))
             .setLoadControl(LookAhead.patientLoading(this))
             .setAudioAttributes(
@@ -110,6 +113,11 @@ class PlaybackService : MediaLibraryService() {
         scope.launch { graph.session.collectLatest { if (graph.accountKey != account) swap(graph.accountKey) } }
         scope.launch { SleepTimer.sleep.collectLatest { sleep(it) } }
         scope.launch { graph.settings.choices.collectLatest { setVolume() } }
+        scope.launch {
+            combine(graph.settings.choices, graph.outputs.now) { choices, output -> choices.tones[output.key]?.heard ?: Tone.FLAT }
+                .distinctUntilChanged().collect(shaper::set)
+        }
+        scope.launch { graph.settings.choices.map { it.speed }.distinctUntilChanged().collect(phone::setPlaybackSpeed) }
         scope.launch { graph.settings.choices.map { it.cast }.distinctUntilChanged().collect { if (it) startCasting() else stopCasting() } }
     }
 
@@ -255,7 +263,7 @@ class PlaybackService : MediaLibraryService() {
             val passed = now - before
             before = now
             if (!player.isPlaying) continue
-            heardMs += passed
+            heardMs += (passed * player.playbackParameters.speed).toLong()
             if (++ticks % 15 == 0) save()
             val length = player.duration
             // Half the song, or four minutes of a long one.
@@ -505,9 +513,9 @@ class PlaybackService : MediaLibraryService() {
         }
     }
 
-    private class Renderers(context: Context) : DefaultRenderersFactory(context) {
+    private class Renderers(context: Context, private val shaper: Shaper) : DefaultRenderersFactory(context) {
         override fun buildAudioSink(context: Context, floatOutput: Boolean, playbackParams: Boolean): AudioSink =
-            DefaultAudioSink.Builder(context).setAudioProcessors(probe?.processors ?: emptyArray()).build()
+            DefaultAudioSink.Builder(context).setAudioProcessors(arrayOf(shaper, *probe?.processors.orEmpty())).build()
     }
 
     /** Lets a test listen in on the player and on the exact samples sent to the audio output. */
