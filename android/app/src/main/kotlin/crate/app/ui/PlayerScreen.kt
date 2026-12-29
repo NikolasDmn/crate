@@ -113,8 +113,11 @@ private fun NowPage(model: AppModel, now: NowPlaying, sleep: () -> Unit) {
                 it.height(48.dp).clip(RoundedCornerShape(12.dp))
                     .clickable(enabled = album != null, onClickLabel = "Go to album") { album?.let { a -> model.open(Page.OfAlbum(a)) } },
                 Alignment.Center,
-            ) { Label(now.entry.from.ifEmpty { song.album }, size = 15.sp, weight = FontWeight.SemiBold) }
-        }) { IconButton(R.drawable.ic_more, "More", { model.menu = SongMenu(song) }) }
+            ) { Label(speaker(now) ?: now.entry.from.ifEmpty { song.album }, size = 15.sp, weight = FontWeight.SemiBold) }
+        }) {
+            CastButton(model, now)
+            IconButton(R.drawable.ic_more, "More", { model.menu = SongMenu(song) })
+        }
         BesideOrBelow(Modifier.weight(1f), wide, { modifier ->
             Box(modifier.padding(top = 8.dp), Alignment.Center) {
                 CoverArt(song.coverId, Modifier.shadow(24.dp, RoundedCornerShape(12.dp)), 12.dp)
@@ -130,54 +133,11 @@ private fun NowPage(model: AppModel, now: NowPlaying, sleep: () -> Unit) {
                     if (song.favourite) "Remove from favourites" else "Add to favourites", { model.favourite(song) }, icon = 27.dp,
                 )
             }
-            Column {
-                var dragged by remember(now.entry.entry) { mutableStateOf<Float?>(null) }
-                val position = position(model, now)
-                val length = now.durationMs.coerceAtLeast(1).toFloat()
-                val shown = dragged ?: position.toFloat().coerceIn(0f, length)
-                SeekBar(
-                    fraction = shown / length,
-                    description = "${clock(shown.toLong())} of ${clock(now.durationMs)}",
-                    onDrag = { dragged = it * length },
-                    onSeek = {
-                        player.seek((it * length).toLong())
-                        dragged = null
-                    },
-                )
-                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
-                    Label(clock(shown.toLong()), size = 14.sp, color = soft)
-                    Label(clock(now.durationMs), size = 14.sp, color = soft)
-                }
-            }
+            Progress(model, now)
             if (problem != null) {
                 Notice("This song couldn’t be played. Check your connection, then press play.", Modifier.fillMaxWidth().padding(top = 8.dp))
             }
-            Row(Modifier.fillMaxWidth().padding(top = 8.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                IconButton(
-                    R.drawable.ic_shuffle, if (now.shuffle) "Shuffle, on" else "Shuffle, off", player::shuffle,
-                    fill = if (now.shuffle) Paper.copy(alpha = 0.2f) else Color.Transparent,
-                )
-                IconButton(R.drawable.ic_previous, "Previous", player::previous, icon = 32.dp, size = 60.dp)
-                val playing = now.isPlaying || now.isLoading
-                IconButton(
-                    if (playing) R.drawable.ic_pause else R.drawable.ic_play, if (playing) "Pause" else "Play", player::toggle,
-                    color = Ground, icon = 34.dp, size = 76.dp, fill = Paper,
-                )
-                IconButton(R.drawable.ic_next, "Next", player::next, icon = 32.dp, size = 60.dp)
-                val repeating = now.repeat != Player.REPEAT_MODE_OFF
-                Box(contentAlignment = Alignment.Center) {
-                    IconButton(
-                        R.drawable.ic_repeat,
-                        when (now.repeat) {
-                            Player.REPEAT_MODE_ONE -> "Repeat, this song"
-                            Player.REPEAT_MODE_ALL -> "Repeat, everything"
-                            else -> "Repeat, off"
-                        },
-                        player::repeat, fill = if (repeating) Paper.copy(alpha = 0.2f) else Color.Transparent,
-                    )
-                    if (now.repeat == Player.REPEAT_MODE_ONE) Label("1", size = 10.sp, weight = FontWeight.ExtraBold)
-                }
-            }
+            Transport(model, now)
             Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), Arrangement.SpaceBetween) {
                 IconButton(R.drawable.ic_lyrics, "Lyrics", { model.lyricsOpen = true })
                 IconButton(
@@ -201,6 +161,62 @@ private fun NowPage(model: AppModel, now: NowPlaying, sleep: () -> Unit) {
                     Label("Next, ${next.song.artist}", size = 14.sp, color = soft)
                 }
             }
+        }
+    }
+}
+
+/** Where the song is, to drag along. */
+@Composable
+internal fun Progress(model: AppModel, now: NowPlaying) {
+    val soft = Paper.copy(alpha = 0.82f)
+    Column {
+        var dragged by remember(now.entry.entry) { mutableStateOf<Float?>(null) }
+        val position = position(model, now)
+        val length = now.durationMs.coerceAtLeast(1).toFloat()
+        val shown = dragged ?: position.toFloat().coerceIn(0f, length)
+        SeekBar(
+            fraction = shown / length,
+            description = "${clock(shown.toLong())} of ${clock(now.durationMs)}",
+            onDrag = { dragged = it * length },
+            onSeek = {
+                model.player.seek((it * length).toLong())
+                dragged = null
+            },
+        )
+        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
+            Label(clock(shown.toLong()), size = 14.sp, color = soft)
+            Label(clock(now.durationMs), size = 14.sp, color = soft)
+        }
+    }
+}
+
+@Composable
+internal fun Transport(model: AppModel, now: NowPlaying) {
+    val player = model.player
+    Row(Modifier.fillMaxWidth().padding(top = 8.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+        IconButton(
+            R.drawable.ic_shuffle, if (now.shuffle) "Shuffle, on" else "Shuffle, off", model::shuffle,
+            fill = if (now.shuffle) Paper.copy(alpha = 0.2f) else Color.Transparent,
+        )
+        IconButton(R.drawable.ic_previous, "Previous", player::previous, icon = 32.dp, size = 60.dp)
+        val playing = now.isPlaying || now.isLoading
+        IconButton(
+            if (playing) R.drawable.ic_pause else R.drawable.ic_play, if (playing) "Pause" else "Play", player::toggle,
+            color = Ground, icon = 34.dp, size = 76.dp, fill = Paper,
+        )
+        IconButton(R.drawable.ic_next, "Next", player::next, icon = 32.dp, size = 60.dp)
+        val repeating = now.repeat != Player.REPEAT_MODE_OFF
+        Box(contentAlignment = Alignment.Center) {
+            IconButton(
+                R.drawable.ic_repeat,
+                when (now.repeat) {
+                    Player.REPEAT_MODE_ONE -> "Repeat, this song"
+                    Player.REPEAT_MODE_ALL -> "Repeat, everything"
+                    else -> "Repeat, off"
+                },
+                player::repeat, fill = if (repeating) Paper.copy(alpha = 0.2f) else Color.Transparent,
+            )
+            if (now.repeat == Player.REPEAT_MODE_ONE) Label("1", size = 10.sp, weight = FontWeight.ExtraBold)
         }
     }
 }

@@ -53,6 +53,8 @@ fun HomeScreen(model: AppModel) {
     val copies by model.graph.downloads.copies.collectAsStateWithLifecycle()
     val sync by model.graph.sync.state.collectAsStateWithLifecycle()
     val all = catalog
+    val room = room()
+    val across = if (room == Room.PHONE) 2 else 3
 
     LazyColumn(Modifier.fillMaxSize().statusBarsPadding(), contentPadding = PaddingValues(bottom = 20.dp)) {
         item {
@@ -76,7 +78,7 @@ fun HomeScreen(model: AppModel) {
                 }
             }
         }
-        now?.takeIf { !it.isPlaying }?.let { item { Resume(model, it) } }
+        now?.takeIf { !it.isPlaying && room != Room.WIDE }?.let { item { Resume(model, it) } }
         if (all == null) {
             item { Message(if (sync.problem == null) "Fetching your music" else "Your library isn’t on this phone yet.") }
             return@LazyColumn
@@ -86,10 +88,10 @@ fun HomeScreen(model: AppModel) {
         val jump = jumpBackIn(all, choices.recent, here, hereList)
         if (jump.isNotEmpty()) {
             item { Heading(if (sync.noServer) "On this phone" else "Jump back in") }
-            items(jump.chunked(2)) { pair ->
+            items(jump.chunked(across)) { pair ->
                 Row(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp), Arrangement.spacedBy(8.dp)) {
                     pair.forEach { JumpTile(model, all, it, Modifier.weight(1f)) }
-                    if (pair.size == 1) Spacer(Modifier.weight(1f))
+                    repeat(across - pair.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
         }
@@ -157,10 +159,11 @@ private fun Resume(model: AppModel, now: NowPlaying) {
 }
 
 @Composable
-fun AlbumRow(model: AppModel, albums: List<Album>) = LazyRow(
-    contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
-) {
-    items(albums, key = { it.id }) { album -> AlbumTile(album, Modifier.width(138.dp)) { model.open(Page.OfAlbum(album)) } }
+fun AlbumRow(model: AppModel, albums: List<Album>) {
+    val width = if (room() == Room.PHONE) 138.dp else 172.dp
+    LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        items(albums, key = { it.id }) { album -> AlbumTile(album, Modifier.width(width)) { model.open(Page.OfAlbum(album)) } }
+    }
 }
 
 @Composable

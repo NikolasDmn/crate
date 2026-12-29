@@ -19,9 +19,14 @@ All notable changes to this project are documented here. Format follows
   in the library. A kept song is never pruned.
 - Several servers in the Android app, each with its own library, queue, kept
   playlists and downloads.
+- A tablet layout for the Android app.
+- The Android app can cast to a Chromecast. Off until switched on.
+- The Android app can send plays to ListenBrainz (or Maloja) and Last.fm. Off until
+  connected.
 
 ### Fixed
 
+- The Android app remembers a change of repeat made while paused.
 - A wrong setting for one scheduled job no longer stops crate from starting.
 
 ### Added

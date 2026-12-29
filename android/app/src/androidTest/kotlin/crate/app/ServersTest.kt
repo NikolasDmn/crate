@@ -1,16 +1,13 @@
 package crate.app
 
 import androidx.compose.ui.test.hasContentDescription
-import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
-import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import crate.app.data.PhoneCopy
@@ -29,12 +26,7 @@ class ServersTest {
     @get:Rule
     val ui = createAndroidComposeRule<MainActivity>()
 
-    private fun settings(row: String) {
-        ui.tapTab("Home")
-        ui.tapButton("Settings")
-        ui.waitFor(hasScrollAction())
-        ui.onAllNodes(hasScrollAction()).onFirst().performScrollToNode(hasText(row, substring = true))
-    }
+    private fun settings(row: String) = ui.findSetting(row)
 
     private fun playing(title: String) = ui.waitUntil("$title plays", 30_000) {
         ui.model.player.now.value?.let { it.isPlaying && it.song.title == title } == true

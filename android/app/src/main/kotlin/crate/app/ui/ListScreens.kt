@@ -76,6 +76,7 @@ private fun Header(
     picture: @Composable () -> Unit,
 ) {
     val tone = coverTone(coverId)
+    val large = room() != Room.PHONE
     Column(
         Modifier.fillMaxWidth().background(Brush.verticalGradient(0f to tone, 0.8f to tone.shade(0.5f), 1f to Ground)).statusBarsPadding(),
     ) {
@@ -84,10 +85,10 @@ private fun Header(
             menu()
         }
         Row(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp), verticalAlignment = Alignment.Bottom) {
-            Box(Modifier.size(148.dp)) { picture() }
-            Column(Modifier.weight(1f).padding(start = 16.dp)) {
+            Box(Modifier.size(if (large) 232.dp else 148.dp)) { picture() }
+            Column(Modifier.weight(1f).padding(start = if (large) 24.dp else 16.dp)) {
                 Label(
-                    title, Modifier.semantics { heading() }, if (title.length > 22) 22.sp else 28.sp, FontWeight.ExtraBold, lines = 4,
+                    title, Modifier.semantics { heading() }, (if (title.length > 22) 22.sp else 28.sp) * (if (large) 1.5f else 1f), FontWeight.ExtraBold, lines = 4,
                 )
                 lines()
             }

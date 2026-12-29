@@ -11,6 +11,7 @@ import androidx.media3.datasource.cache.NoOpCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import crate.app.data.CrateHub
+import crate.app.data.Diaries
 import crate.app.data.Downloads
 import crate.app.data.KeepUpJob
 import crate.app.data.Accounts
@@ -98,6 +99,9 @@ class Graph(context: Context) {
 
     /** The optional crate server. */
     val crate: CrateHub = CrateHub(app, this, secrets)
+
+    /** ListenBrainz and Last.fm. Off until connected. */
+    val diaries: Diaries = Diaries(app, this, secrets)
 
     private fun extrasAt(url: HttpUrl) = crate.server.value?.takeIf { it.owns(url) }
 
@@ -188,7 +192,12 @@ class Graph(context: Context) {
         SavedQueue.save(app, gone.key, null)
         listOf(File(app.filesDir, "library"), lyrics, covers).forEach { File(it, gone.key).deleteRecursively() }
         File(app.cacheDir, "car-covers").deleteRecursively()
-        if (shown == null) KeepUpJob.cancel(app)
+        if (shown == null) {
+            KeepUpJob.cancel(app)
+            // The next person to sign in on this phone is not writing in this one's diary.
+            Diaries.Kind.entries.forEach(diaries::disconnect)
+            diaries.stopAsking()
+        }
     }
 
     /** From the phone when they were read before, so they are there offline too. */

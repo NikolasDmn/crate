@@ -38,6 +38,7 @@ import crate.app.Page
 import crate.app.data.Choices
 import crate.app.data.PhoneCopy
 import crate.app.has
+import crate.app.play.Casting
 import crate.app.play.PlaybackService
 import crate.core.Session
 
@@ -145,6 +146,14 @@ fun OptionsScreen(model: AppModel) {
                 }
             }
         }
+        item {
+            // Only on phones that can cast at all.
+            val context = LocalContext.current
+            if (remember { Casting.isPossible(context) }) Toggle(
+                "Chromecast", "Shows a cast button in the player when one is on your Wi-Fi. It plays straight from your server, so it is given your sign-in there.",
+                choices.cast,
+            ) { on -> model.graph.settings.change { it.copy(cast = on) } }
+        }
         item { Heading("Library") }
         item {
             val about = when {
@@ -159,6 +168,10 @@ fun OptionsScreen(model: AppModel) {
         item {
             val crate by model.graph.crate.server.collectAsStateWithLifecycle()
             Choice("Crate server", if (crate == null) "Optional. Not connected" else "Connected") { model.open(Page.Crate) }
+        }
+        item {
+            val diaries by model.graph.diaries.connected.collectAsStateWithLifecycle()
+            Choice("Share what you play", if (diaries.isEmpty()) "Optional. ListenBrainz or Last.fm" else diaries.keys.joinToString(" and ") { it.label }) { model.open(Page.Diary) }
         }
         item { Heading(if (accounts.size > 1) "Servers" else "Account") }
         if (accounts.size > 1) items(accounts, key = { "s${it.key}" }) { account ->

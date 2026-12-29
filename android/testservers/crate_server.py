@@ -3,7 +3,9 @@
 
 Usage: crate_server.py WORKDIR [PORT]. Run it with a Python that has crate installed.
 Uses the Navidrome from start.py, and puts kept songs in WORKDIR/music/kept,
-which that Navidrome reads. GET /test/code makes a pairing code.
+which that Navidrome reads. GET /test/code makes a pairing code. It also stands in for
+ListenBrainz at /test/listenbrainz (the token is "tester-token"); GET /test/listens shows
+what arrived there.
 """
 import os
 import pathlib
@@ -21,6 +23,8 @@ os.environ.update(
 )
 
 import uvicorn  # noqa: E402
+from fastapi import Request  # noqa: E402
+from fastapi.responses import JSONResponse, PlainTextResponse  # noqa: E402
 
 from crate import db, devices, downloader, integrations, ytmusic  # noqa: E402
 from crate.accounts import EVERYONE  # noqa: E402
@@ -70,9 +74,35 @@ downloader.download_new_tracks = download
 
 @app.get("/test/code")
 def code():
-    from fastapi.responses import PlainTextResponse
-
     return PlainTextResponse(devices.new_code(EVERYONE))
+
+
+listens: list[dict] = []
+busy = False
+
+
+@app.get("/test/listenbrainz/1/validate-token")
+def validate(request: Request):
+    return {"valid": request.headers.get("authorization") == "Token tester-token", "user_name": "tester"}
+
+
+@app.post("/test/listenbrainz/1/submit-listens")
+async def submit(request: Request):
+    if busy:
+        return JSONResponse({}, 503)
+    listens.extend((await request.json())["payload"])
+    return {"status": "ok"}
+
+
+@app.get("/test/listens")
+def heard():
+    return listens
+
+
+@app.get("/test/busy")
+def set_busy(on: bool):
+    global busy
+    busy = on
 
 
 db.init_db()

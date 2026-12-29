@@ -172,7 +172,7 @@ private fun Albums(model: AppModel, all: Catalog) {
     }
     Box(Modifier.fillMaxSize()) {
         LazyVerticalGrid(
-            GridCells.Adaptive(98.dp), Modifier.fillMaxSize(), state,
+            GridCells.Adaptive(if (room() == Room.PHONE) 98.dp else 140.dp), Modifier.fillMaxSize(), state,
             contentPadding = PaddingValues(start = 16.dp, end = if (letters.isEmpty()) 16.dp else 30.dp, top = 2.dp, bottom = 20.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(14.dp),
         ) { items(albums, key = { it.id }) { album -> AlbumTile(album) { model.open(Page.OfAlbum(album)) } } }
