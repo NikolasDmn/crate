@@ -1,0 +1,131 @@
+package crate.app
+
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import crate.app.play.LookAhead
+import crate.app.play.songUri
+import crate.app.play.toMediaItem
+import crate.core.Song
+import crate.core.Waveform
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/** A train and a tunnel: songs the player has not reached yet are here before the connection goes. */
+@RunWith(AndroidJUnit4::class)
+class AheadTest {
+    @get:Rule
+    val ui = createAndroidComposeRule<MainActivity>()
+
+    private val graph get() = ui.model.graph
+
+    private fun item(song: Song): MediaItem =
+        song.toMediaItem().buildUpon().setUri(songUri(song.id)).setCustomCacheKey(graph.downloads.key(song.id)).build()
+
+    // Holds a few seconds only, so the next songs can't come from the player itself.
+    private fun player() = ExoPlayer.Builder(ui.activity)
+        .setMediaSourceFactory(DefaultMediaSourceFactory(graph.playbackSource))
+        .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(5_500, 5_500, 500, 500).build()).build()
+
+    @Test
+    fun theSeekBarShowsTheSong() {
+        ui.waitFor(hasTestTag("tab-Home"), 30_000)
+        ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }
+        val all = ui.model.catalog.value!!
+        val album = all.albums.first { it.name == "Night Bus Home" }
+        ui.runOnUiThread {
+            ui.model.playAlbum(album, all.songsOf(album))
+            ui.model.playerOpen = true
+        }
+        val song = all.songsOf(album).first()
+        var wave: Waveform? = null
+        val began = System.currentTimeMillis()
+        ui.waitUntil("measured", 30_000) { runBlocking { graph.waveforms.of(song) }.also { wave = it } != null }
+        android.util.Log.i("crate-test", "WAVEFORM after ${System.currentTimeMillis() - began} ms: ${wave!!.fit(24).joinToString { "%.2f".format(it) }}")
+        val bars = wave!!.bars
+        val start = bars.take(20).average()
+        val middle = bars.slice(80..130).average()
+        assertTrue("quiet at first, was $start then $middle", start < middle / 2)
+        ui.waitUntil("the middle", 15_000) { var at = 0L; ui.runOnUiThread { at = ui.model.player.positionMs }; at in 2_500..5_500 }
+        ui.runOnUiThread { ui.model.player.toggle() }
+        ui.shot("32-waveform")
+        ui.runOnUiThread { ui.model.playerOpen = false }
+    }
+
+    @Test
+    fun theNextSongsPlayWithoutAConnection() {
+        ui.waitFor(hasTestTag("tab-Home"), 30_000)
+        ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }
+        val songs = ui.model.catalog.value!!.songs
+        // A long one to start on, so there is time to fetch, then short ones.
+        val long = songs.filter { it.durationMs in 7_000..9_000 }.take(1)
+        val fresh = long + songs.filter { it.durationMs in 2_000..4_000 }.take(4)
+        assertEquals("song lengths were ${songs.map { it.durationMs }}", 5, fresh.size)
+        // Earlier tests download and play the same songs. Take them off the phone first.
+        ui.runOnUiThread { graph.downloads.remove(fresh) }
+        ui.waitUntil("the copies are gone", 30_000) { fresh.none { graph.downloads.copies.value.has(it) } }
+        val keys = fresh.map { graph.downloads.key(it.id) }
+        keys.forEach(graph::forgetStream)
+        val before = keys.map { graph.holds(it) }
+
+        val scope = CoroutineScope(Dispatchers.Main)
+        lateinit var first: ExoPlayer
+        ui.runOnUiThread {
+            first = player()
+            first.setMediaItems(fresh.map(::item))
+            first.prepare()
+            first.play()
+            scope.launch { LookAhead(ui.activity, graph).run { first } }
+        }
+        var reached = 0
+        ui.waitUntil("the songs after the next one are here", 40_000) {
+            ui.runOnUiThread { reached = first.currentMediaItemIndex }
+            keys.drop(2).all { graph.holds(it) }
+        }
+        android.util.Log.i("crate-test", "AHEAD before=$before while playing song ${reached + 1} of 5")
+        assertTrue("well before their turn", reached <= 1)
+        ui.runOnUiThread {
+            scope.cancel()
+            first.release()
+        }
+
+        shell("svc wifi disable")
+        shell("svc data disable")
+        try {
+            Thread.sleep(3_000)
+            var problem: PlaybackException? = null
+            var ended = false
+            lateinit var second: ExoPlayer
+            ui.runOnUiThread {
+                second = player()
+                second.addListener(object : Player.Listener {
+                    override fun onPlayerError(error: PlaybackException) { problem = error }
+                    override fun onPlaybackStateChanged(state: Int) { if (state == Player.STATE_ENDED) ended = true }
+                })
+                second.setMediaItems(fresh.drop(2).map(::item))
+                second.prepare()
+                second.play()
+            }
+            ui.waitUntil("three songs play offline", 60_000) { ended || problem != null }
+            assertEquals(null, problem)
+            ui.runOnUiThread { second.release() }
+        } finally {
+            shell("svc wifi enable")
+            shell("svc data enable")
+        }
+    }
+}

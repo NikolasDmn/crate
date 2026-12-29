@@ -32,6 +32,7 @@ adb shell wm density reset
 adb shell am force-stop "$app"
 run CastTest
 run DiaryTest
+run AheadTest
 adb shell am force-stop "$app"
 python3 -m http.server 8001 --directory app/build/outputs/apk >/dev/null 2>&1 &
 web=$!
@@ -50,4 +51,5 @@ grep -q "^OK (" "$out/TabletWide.txt"
 grep -q "^OK (" "$out/TabletTest.txt"
 grep -q "^OK (" "$out/CastTest.txt"
 grep -q "^OK (" "$out/DiaryTest.txt"
+grep -q "^OK (" "$out/AheadTest.txt"
 grep -q "^OK (" "$out/UpdateTest.txt"

@@ -24,7 +24,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -54,7 +56,9 @@ import crate.app.play.Sleep
 import crate.app.play.SleepTimer
 import crate.core.LyricLine
 import crate.core.ServerError
+import crate.core.Waveform
 import crate.core.isVideo
+import kotlinx.coroutines.delay
 
 @Composable
 fun PlayerScreen(model: AppModel, now: NowPlaying) {
@@ -165,6 +169,26 @@ private fun NowPage(model: AppModel, now: NowPlaying, sleep: () -> Unit) {
     }
 }
 
+/** The shape of the playing song, once all of it is on the phone. Works out the next one while it is at it. */
+@Composable
+private fun waveform(model: AppModel, now: NowPlaying): Waveform? {
+    val queue by model.player.queue.collectAsStateWithLifecycle()
+    val next = queue.upcoming.firstOrNull()?.song
+    val waves = model.graph.waveforms
+    val wave by key(now.song.id) {
+        produceState<Waveform?>(null) {
+            while (value == null) {
+                value = waves.of(now.song)
+                if (value == null) delay(2_000)
+            }
+        }
+    }
+    LaunchedEffect(next?.id, wave != null) {
+        while (next != null && wave != null && waves.of(next) == null) delay(10_000)
+    }
+    return wave
+}
+
 /** Where the song is, to drag along. */
 @Composable
 internal fun Progress(model: AppModel, now: NowPlaying) {
@@ -174,6 +198,7 @@ internal fun Progress(model: AppModel, now: NowPlaying) {
         val position = position(model, now)
         val length = now.durationMs.coerceAtLeast(1).toFloat()
         val shown = dragged ?: position.toFloat().coerceIn(0f, length)
+        val wave = waveform(model, now)
         SeekBar(
             fraction = shown / length,
             description = "${clock(shown.toLong())} of ${clock(now.durationMs)}",
@@ -182,6 +207,7 @@ internal fun Progress(model: AppModel, now: NowPlaying) {
                 model.player.seek((it * length).toLong())
                 dragged = null
             },
+            wave = wave,
         )
         Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
             Label(clock(shown.toLong()), size = 14.sp, color = soft)

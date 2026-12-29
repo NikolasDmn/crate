@@ -83,6 +83,7 @@ class PlaybackService : MediaLibraryService() {
         super.onCreate()
         phone = ExoPlayer.Builder(this, Renderers(this))
             .setMediaSourceFactory(DefaultMediaSourceFactory(graph.playbackSource))
+            .setLoadControl(LookAhead.patientLoading(this))
             .setAudioAttributes(
                 AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),
                 true,
@@ -105,6 +106,7 @@ class PlaybackService : MediaLibraryService() {
         audioSession = phone.audioSessionId
         tellEqualiser(AudioEffect.ACTION_OPEN_AUDIO_EFFECT_CONTROL_SESSION)
         scope.launch { everySecond() }
+        scope.launch { LookAhead(this@PlaybackService, graph).run { if (casting) null else player } }
         scope.launch { graph.session.collectLatest { if (graph.accountKey != account) swap(graph.accountKey) } }
         scope.launch { SleepTimer.sleep.collectLatest { sleep(it) } }
         scope.launch { graph.settings.choices.collectLatest { setVolume() } }

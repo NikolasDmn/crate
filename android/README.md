@@ -12,12 +12,17 @@ These are still test builds.
 - **Syncs** playlists, favourites and play counts both ways. Changes made offline
   are sent later. If a playlist was reordered in both places, the phone's order
   wins; the replaced version stays under "Earlier versions" for 30 days.
+- **Plays through dead spots**. While streaming it fetches the whole song and the next
+  four, or two on mobile data. Streamed songs stay for a while, up to 1 GB, so
+  hearing one again costs no data.
 - **Downloads** songs, albums or whole playlists. A kept playlist fetches new
   songs by itself, on Wi-Fi and up to 32 GB unless you change that. Songs that
   leave the playlist stay on the phone until you remove them.
 - **Keeps several servers apart**. Each has its own library, queue, kept playlists
   and downloads; the storage limit covers them all. Switch in Settings. The ones
   not on screen still sync, and fetch for kept playlists, a few times a day.
+- **Shows the shape of the song** on the seek bar, measured on the phone once all
+  of the song is there. It costs no data; until then the bar is a plain line.
 - **A first page from your own listening**: favourite playlists, new albums, what
   you played lately, what you have not heard in a month and what you never played,
   and mixes of the same. Play counts come from your server, so a new phone knows

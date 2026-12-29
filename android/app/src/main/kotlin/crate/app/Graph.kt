@@ -2,11 +2,14 @@ package crate.app
 
 import android.content.Context
 import android.net.Uri
+import android.util.LruCache
 import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.cache.ContentMetadata
+import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.NoOpCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.datasource.okhttp.OkHttpDataSource
@@ -22,6 +25,7 @@ import crate.app.data.Updates
 import crate.app.data.digest
 import crate.app.data.key
 import crate.app.play.SavedQueue
+import crate.app.play.Waveforms
 import crate.core.Connector
 import crate.core.LibraryStore
 import crate.core.LyricLine
@@ -115,20 +119,50 @@ class Graph(context: Context) {
     private val covers = File(app.filesDir, "covers")
     private val lyrics = File(app.filesDir, "lyrics")
 
+    /** Songs that were streamed, or fetched ahead. The ones not heard for longest make room for new ones. */
+    private val streams = File(app.cacheDir, "streams").let { folder ->
+        folder.mkdirs()
+        SimpleCache(folder, LeastRecentlyUsedCacheEvictor((folder.usableSpace / 10).coerceIn(100_000_000, 1_000_000_000)), database)
+    }
+
+    // What a real address stands for. It holds a sign-in, and the caches write down the address they are told.
+    private val standsFor = LruCache<String, Uri>(50)
+
     /** Turns crate:// addresses into real ones at the last moment, so no link with a sign-in in it is stored or shown to other apps. */
     val source = ResolvingDataSource.Factory(
         DefaultDataSource.Factory(app, OkHttpDataSource.Factory(http)),
-        ResolvingDataSource.Resolver { spec: DataSpec -> resolve(spec) },
+        object : ResolvingDataSource.Resolver {
+            override fun resolveDataSpec(dataSpec: DataSpec) = resolve(dataSpec).also { standsFor.put(it.uri.toString(), dataSpec.uri) }
+            override fun resolveReportedUri(uri: Uri): Uri = standsFor[uri.toString()] ?: uri.buildUpon().clearQuery().build()
+        },
     )
+
+    /** Reads a song from the server and keeps it for a while. */
+    val streamSource: CacheDataSource.Factory = CacheDataSource.Factory()
+        .setCache(streams)
+        .setUpstreamDataSourceFactory(source)
+        .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+
+    /** True when a streamed song is here from start to end. */
+    fun holds(key: String): Boolean {
+        val length = ContentMetadata.getContentLength(streams.getContentMetadata(key))
+        return length > 0 && streams.isCached(key, 0, length)
+    }
+
+    /** Drops what was kept of a streamed song, so a test can start without it. */
+    internal fun forgetStream(key: String) = streams.removeResource(key)
 
     /** Plays the copy on the phone when there is one, the server otherwise. */
     val playbackSource: CacheDataSource.Factory = CacheDataSource.Factory()
         .setCache(music)
-        .setUpstreamDataSourceFactory(source)
+        .setUpstreamDataSourceFactory(streamSource)
         .setCacheWriteDataSinkFactory(null)
 
     val settings = Settings(app)
     val downloads = Downloads(app, this, database, music, source)
+
+    private val waves = File(app.filesDir, "waves")
+    val waveforms = Waveforms(waves, this)
 
     private val _store = MutableStateFlow<LibraryStore?>(null)
 
@@ -192,8 +226,9 @@ class Graph(context: Context) {
         save()
         settings.forget(gone.key)
         SavedQueue.save(app, gone.key, null)
-        listOf(File(app.filesDir, "library"), lyrics, covers).forEach { File(it, gone.key).deleteRecursively() }
+        listOf(File(app.filesDir, "library"), lyrics, covers, waves).forEach { File(it, gone.key).deleteRecursively() }
         File(app.cacheDir, "car-covers").deleteRecursively()
+        scope.launch(Dispatchers.IO) { streams.keys.filter { it.startsWith("${gone.key}/") }.forEach(streams::removeResource) }
         if (shown == null) {
             KeepUpJob.cancel(app)
             // The next person to sign in on this phone is not writing in this one's diary.

@@ -42,9 +42,22 @@ def make_music():
         encode(chunk, "Test Signal", "Continuous", n, f"Part {n}", "0x2B6A78", LYRICS if n == 1 else None)
     names = [("Low Tide", "Harbour Lights", "0x8A3B2A"), ("Paper Moons", "Ada Finch", "0x4A3566"),
              ("Night Bus Home", "The Commuters", "0x1F3D2B"), ("Field Notes", "Ada Finch", "0xB98A3C")]
+    songs = {n: shaped(signal[:RATE * 6], n) for n in range(1, 4)}
     for album, artist, colour in names:
         for n in range(1, 4):
-            encode(signal[:RATE * 6].tobytes(), artist, album, n, f"Song {n}", colour)
+            encode(songs[n], artist, album, n, f"Song {n}", colour)
+
+
+def shaped(sound, n):
+    """A quiet start, a loud middle with a beat, a break and a fade out, so its waveform is worth looking at."""
+    louder = array.array("h")
+    for at in range(0, len(sound), 441):
+        t = at / len(sound)
+        level = 0.15 + t * 1.5 if t < 0.25 else 0.25 if 0.55 < t < 0.68 else 1.0 if t < 0.9 else (1 - t) * 9 + 0.05
+        beat = 0.45 + 0.55 * abs(math.sin(t * math.pi * (14 + 5 * n)))
+        gain = min(level * beat * 4, 4)
+        louder.extend(int(max(-32000, min(32000, value * gain))) for value in sound[at:at + 441])
+    return louder.tobytes()
 
 
 def encode(pcm, artist, album, n, title, colour, lyrics=None):
