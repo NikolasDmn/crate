@@ -11,6 +11,7 @@ import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
@@ -225,6 +226,8 @@ class ListeningTest {
         ui.waitFor(hasContentDescription("Play most played"))
         ui.shot("31-mix")
         ui.tapButton("Back")
+        // The page comes back where it was left. What says the server is gone is at its top.
+        ui.onAllNodes(hasScrollAction()).onFirst().performScrollToIndex(0)
 
         shell("svc wifi disable")
         shell("svc data disable")
