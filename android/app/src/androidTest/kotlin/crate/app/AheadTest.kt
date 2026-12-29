@@ -175,7 +175,7 @@ class AheadTest {
             try {
                 ui.waitUntil("the two overlap", 10_000) { Crossfader.done == before + 1 }
             } catch (e: Throwable) {
-                throw AssertionError(shell("logcat -d -t 60 -s Crossfade ExoPlayerImplInternal").takeLast(2_500), e)
+                throw AssertionError("now=${ui.model.player.now.value?.let { "${it.song.title} playing=${it.isPlaying}" }}\n" + shell("logcat -d -s Crossfade").takeLast(2_500), e)
             }
             assertTrue("still plays", ui.model.player.now.value!!.isPlaying)
             playFromFourSeconds(sameAlbum)
