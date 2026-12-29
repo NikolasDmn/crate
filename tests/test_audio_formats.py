@@ -6,9 +6,10 @@ import subprocess
 import threading
 from functools import partial
 
+import mutagen
 import pytest
 
-from crate import audiofile, core, db, downloader, reconcile, tagging
+from crate import audiofile, core, db, downloader, reconcile, replaygain, tagging
 from crate.config import settings
 from crate.downloader import DownloadedTrack
 
@@ -153,3 +154,17 @@ def test_a_restart_adopts_every_format(make, music_root):
     assert core.adopt_unrecorded_downloads() == 3
     with db.get_conn() as c:
         assert {r["video_id"] for r in db.list_pool_tracks(c)} == {"vid00000000", "vid00000001", "vid00000002"}
+
+
+@pytest.mark.skipif(not (shutil.which("rsgain") and shutil.which("ffmpeg")), reason="needs rsgain and ffmpeg")
+@pytest.mark.parametrize("mode", ["track", "album"])
+def test_loudness_is_written_beside_the_marks(make, music_root, monkeypatch, mode):
+    monkeypatch.setattr(settings, "rsgain_mode", mode)
+    paths = [make(suffix) for suffix in audiofile.SUFFIXES]
+    for path in paths:
+        tagging.mark_pool_track(path, VID)
+    replaygain.apply_replaygain(paths)
+    for path in paths:
+        gains = [key for key in mutagen.File(path).keys() if key.lower().endswith("replaygain_track_gain")]
+        assert gains, f"no loudness in {path.name}"
+        assert tagging.is_crate_managed(path) and tagging.crate_video_id(path) == VID

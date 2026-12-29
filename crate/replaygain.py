@@ -17,6 +17,7 @@ def apply_replaygain(paths: list[Path]) -> None:
     if not paths:
         return
 
+    # "-s i" is what writes the tags. Without it rsgain only prints what it measured.
     mode = settings.rsgain_mode.lower()
     if mode == "album":
         # -a treats the given files as one album; group per playlist folder
@@ -25,9 +26,9 @@ def apply_replaygain(paths: list[Path]) -> None:
         for p in paths:
             by_dir.setdefault(str(p.parent), []).append(str(p))
         for files in by_dir.values():
-            _run(["rsgain", "custom", "-a", *files])
+            _run(["rsgain", "custom", "-s", "i", "-a", *files])
     else:
-        _run(["rsgain", "custom", *[str(p) for p in paths]])
+        _run(["rsgain", "custom", "-s", "i", *[str(p) for p in paths]])
 
 
 def _run(cmd: list[str]) -> None:
