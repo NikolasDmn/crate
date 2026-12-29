@@ -13,10 +13,12 @@ import crate.app.play.LookAhead
 import crate.app.play.songUri
 import crate.app.play.toMediaItem
 import crate.core.Song
+import crate.core.Waveform
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -38,6 +40,31 @@ class AheadTest {
     private fun player() = ExoPlayer.Builder(ui.activity)
         .setMediaSourceFactory(DefaultMediaSourceFactory(graph.playbackSource))
         .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(5_500, 5_500, 500, 500).build()).build()
+
+    @Test
+    fun theSeekBarShowsTheSong() {
+        ui.waitFor(hasTestTag("tab-Home"), 30_000)
+        ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }
+        val all = ui.model.catalog.value!!
+        val album = all.albums.first { it.name == "Night Bus Home" }
+        ui.runOnUiThread {
+            ui.model.playAlbum(album, all.songsOf(album))
+            ui.model.playerOpen = true
+        }
+        val song = all.songsOf(album).first()
+        var wave: Waveform? = null
+        val began = System.currentTimeMillis()
+        ui.waitUntil("measured", 30_000) { runBlocking { graph.waveforms.of(song) }.also { wave = it } != null }
+        android.util.Log.i("crate-test", "WAVEFORM after ${System.currentTimeMillis() - began} ms: ${wave!!.fit(24).joinToString { "%.2f".format(it) }}")
+        val bars = wave!!.bars
+        val start = bars.take(20).average()
+        val middle = bars.slice(80..130).average()
+        assertTrue("quiet at first, was $start then $middle", start < middle / 2)
+        ui.waitUntil("the middle", 15_000) { var at = 0L; ui.runOnUiThread { at = ui.model.player.positionMs }; at in 2_500..5_500 }
+        ui.runOnUiThread { ui.model.player.toggle() }
+        ui.shot("32-waveform")
+        ui.runOnUiThread { ui.model.playerOpen = false }
+    }
 
     @Test
     fun theNextSongsPlayWithoutAConnection() {

@@ -23,6 +23,7 @@ All notable changes to this project are documented here. Format follows
 - The Android app notices a new build once a day and installs it when told to. The
   new `android/new-key.sh` makes the signing key that lets it go over the old one,
   with downloads and sign-in kept.
+- The Android app shows a waveform on the seek bar, measured on the phone.
 - The Android app's first page shows favourite playlists, recently played albums,
   albums not heard lately or never played, the most played artists, and mixes.
   Play counts are read from the music server. Playlists have a heart, kept on the

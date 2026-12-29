@@ -25,6 +25,7 @@ import crate.app.data.Updates
 import crate.app.data.digest
 import crate.app.data.key
 import crate.app.play.SavedQueue
+import crate.app.play.Waveforms
 import crate.core.Connector
 import crate.core.LibraryStore
 import crate.core.LyricLine
@@ -157,6 +158,9 @@ class Graph(context: Context) {
     val settings = Settings(app)
     val downloads = Downloads(app, this, database, music, source)
 
+    private val waves = File(app.filesDir, "waves")
+    val waveforms = Waveforms(waves, this)
+
     private val _store = MutableStateFlow<LibraryStore?>(null)
 
     val store: StateFlow<LibraryStore?> = _store.asStateFlow()
@@ -219,7 +223,7 @@ class Graph(context: Context) {
         save()
         settings.forget(gone.key)
         SavedQueue.save(app, gone.key, null)
-        listOf(File(app.filesDir, "library"), lyrics, covers).forEach { File(it, gone.key).deleteRecursively() }
+        listOf(File(app.filesDir, "library"), lyrics, covers, waves).forEach { File(it, gone.key).deleteRecursively() }
         File(app.cacheDir, "car-covers").deleteRecursively()
         scope.launch(Dispatchers.IO) { streams.keys.filter { it.startsWith("${gone.key}/") }.forEach(streams::removeResource) }
         if (shown == null) {
