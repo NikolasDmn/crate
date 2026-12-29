@@ -178,7 +178,7 @@ fun AlbumScreen(model: AppModel, album: Album) {
 
 @Composable
 private fun TrackLine(model: AppModel, song: Song, albumArtist: String, current: Boolean, copy: PhoneCopy?, play: () -> Unit) = Row(
-    Modifier.fillMaxWidth().heightIn(min = 56.dp)
+    Modifier.fillMaxWidth().swipesToQueue { model.queue(song) }.heightIn(min = 56.dp)
         .combinedClickable(role = Role.Button, onClickLabel = "Play", onLongClick = { model.menu = SongMenu(song) }, onClick = play)
         .padding(start = 16.dp),
     verticalAlignment = Alignment.CenterVertically,

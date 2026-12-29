@@ -106,6 +106,11 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
         if (songs.isNotEmpty()) batch = Batch(album.name, songs, album.coverId)
     }
 
+    fun queue(song: Song) {
+        player.addToQueue(listOf(song))
+        say("Added to the queue")
+    }
+
     fun say(text: String, undo: (() -> Unit)? = null) {
         note = Note(text, undo)
         noteTimer?.cancel()
