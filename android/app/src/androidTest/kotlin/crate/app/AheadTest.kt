@@ -5,7 +5,11 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeRight
 import androidx.media3.common.MediaItem
@@ -75,6 +79,23 @@ class AheadTest {
         ui.runOnUiThread { ui.model.player.toggle() }
         ui.shot("32-waveform")
         ui.runOnUiThread { ui.model.playerOpen = false }
+    }
+
+    @Test
+    fun aPlaylistFillsItself() {
+        ui.waitFor(hasTestTag("tab-Home"), 30_000)
+        ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }
+        ui.tapTab("Library")
+        ui.tapText("Playlists")
+        ui.tapText("Make one that fills itself")
+        ui.onNodeWithContentDescription("Name").performTextInput("Everything lately")
+        ui.shot("34-rules")
+        ui.tapText("Save")
+        ui.waitFor(hasText("Change the rules"))
+        ui.shot("35-fills-itself")
+        ui.tapText("Change the rules")
+        ui.onNodeWithText("Delete playlist").performScrollTo().performClick()
+        ui.waitUntil("it is gone", 10_000) { graph.settings.choices.value.smart.isEmpty() }
     }
 
     @Test

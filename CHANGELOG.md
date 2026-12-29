@@ -15,6 +15,8 @@ All notable changes to this project are documented here. Format follows
   a playlist.
 - Albums can also be listed by release year, most played or last played, and
   songs by artist, newest, most played or last played. The choice is remembered.
+- Playlists that fill themselves, from rules such as genre, decade, favourites or
+  songs not played in a while. They stay on the phone.
 - Crossfade in the Android app, for songs of different albums. Off until
   switched on.
 - The Android app connects to crate with the account it already uses on the music

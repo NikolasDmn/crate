@@ -3,6 +3,7 @@ package crate.app.data
 import android.content.Context
 import androidx.core.content.edit
 import crate.core.Tone
+import crate.core.Smart
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -17,7 +18,12 @@ data class Recent(val kind: Kind, val id: String) {
 
 /** What one account keeps on this phone, and what was played from it. */
 @Serializable
-data class Mine(val kept: Set<String> = emptySet(), val recent: List<Recent> = emptyList(), val loved: Set<String> = emptySet())
+data class Mine(
+    val kept: Set<String> = emptySet(),
+    val recent: List<Recent> = emptyList(),
+    val loved: Set<String> = emptySet(),
+    val smart: List<Smart> = emptyList(),
+)
 
 @Serializable
 data class Choices(
@@ -48,7 +54,9 @@ data class Choices(
     val recent: List<Recent> = emptyList(),
     /** Favourite playlists. Servers have no common way to keep these, so they stay on the phone. */
     val loved: Set<String> = emptySet(),
-    /** The account that [kept], [recent] and [loved] belong to. */
+    /** Playlists made of rules. No server has a common way to keep them either. */
+    val smart: List<Smart> = emptyList(),
+    /** The account that [kept], [recent], [loved] and [smart] belong to. */
     val account: String? = null,
     /** The same for the accounts that are not on screen. */
     val others: Map<String, Mine> = emptyMap(),
@@ -76,15 +84,15 @@ class Settings(context: Context) {
     /** Brings back what belongs to this account and puts the last one's away. Preferences are shared. */
     fun use(account: String?) = change {
         if (it.account == account) return@change it
-        val before = Mine(it.kept, it.recent, it.loved)
+        val before = Mine(it.kept, it.recent, it.loved, it.smart)
         val all = if (it.account == null) it.others else it.others + (it.account to before)
         val mine = all[account] ?: if (it.account == null) before else Mine()
-        it.copy(kept = mine.kept, recent = mine.recent, loved = mine.loved, account = account, others = all.filterKeys { key -> key != account })
+        it.copy(kept = mine.kept, recent = mine.recent, loved = mine.loved, smart = mine.smart, account = account, others = all.filterKeys { key -> key != account })
     }
 
     /** What belongs to one account goes when it signs out. */
     fun forget(account: String) = change {
         val left = it.copy(others = it.others - account)
-        if (it.account == account) left.copy(kept = emptySet(), recent = emptyList(), loved = emptySet(), account = null) else left
+        if (it.account == account) left.copy(kept = emptySet(), recent = emptyList(), loved = emptySet(), smart = emptyList(), account = null) else left
     }
 }
