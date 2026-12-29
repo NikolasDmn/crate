@@ -3,6 +3,7 @@ package crate.app.play
 import android.content.ComponentName
 import android.content.Context
 import androidx.core.content.ContextCompat
+import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
@@ -115,6 +116,13 @@ class PlayerLink(private val context: Context) {
         // Choosing a song in a list plays that list in its order.
         it.shuffleModeEnabled = false
         it.setMediaItems(songs.mapIndexed { i, song -> song.toMediaItem(i.toDouble(), from) }, startAt, 0)
+        it.prepare()
+        it.play()
+    }
+
+    /** Plays what best fits these words, or a shuffle of everything when there are none. */
+    fun ask(words: String) = act {
+        it.setMediaItem(MediaItem.Builder().setRequestMetadata(MediaItem.RequestMetadata.Builder().setSearchQuery(words).build()).build())
         it.prepare()
         it.play()
     }

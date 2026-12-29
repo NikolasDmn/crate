@@ -15,9 +15,12 @@ run ListeningTest
 # The second test starts in a new process, as after the phone was restarted.
 adb shell am force-stop "$app"
 run ResumeTest
+adb shell appwidget grantbind --package "$app" --user 0
+run OutsideTest
 adb pull "/sdcard/Android/data/$app/files/shots" "$out/" || true
 adb logcat -d >"$out/log.txt"
 grep "crate-test:" "$out/log.txt" || true
 grep -A 12 "FATAL EXCEPTION" "$out/log.txt" || true
 grep -q "^OK (" "$out/ListeningTest.txt"
 grep -q "^OK (" "$out/ResumeTest.txt"
+grep -q "^OK (" "$out/OutsideTest.txt"

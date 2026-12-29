@@ -135,6 +135,7 @@ class Graph(context: Context) {
         File(app.filesDir, "library").deleteRecursively()
         lyrics.deleteRecursively()
         covers.deleteRecursively()
+        File(app.cacheDir, "car-covers").deleteRecursively()
         secrets.clear()
         server = null
         _session.value = null

@@ -83,6 +83,7 @@ class ListeningTest {
         ui.shot("02-albums")
         ui.tapText("Continuous")
         ui.waitFor(hasText("Part 3"))
+        val before = playsOnServer() // the core tests may have played one of these songs
         ui.tapButton("Play album")
         ui.waitUntil(20_000) { ear.isPlaying }
         ui.shot("03-album")
@@ -106,12 +107,11 @@ class ListeningTest {
         Thread.sleep(2_000)
         ui.tapButton("Close player")
         // All three songs were heard to the end, so the server counts three plays.
-        ui.waitUntil("plays on the server", 40_000) {
-            val album = ask("search3", "&query=Continuous&songCount=0&artistCount=0").getJSONObject("searchResult3").getJSONArray("album").getJSONObject(0)
-            android.util.Log.i("crate-test", "PLAYS ${album.optInt("playCount")}, waiting ${ui.model.graph.store.value?.waiting?.value?.plays}, problem ${ui.model.graph.sync.state.value.problem}")
-            album.optInt("playCount") == 3
-        }
+        ui.waitUntil("plays on the server", 40_000) { playsOnServer() == before + 3 }
     }
+
+    private fun playsOnServer() = ask("search3", "&query=Continuous&songCount=0&artistCount=0")
+        .getJSONObject("searchResult3").getJSONArray("album").getJSONObject(0).optInt("playCount")
 
     private fun playlists() {
         ui.tapButton("More for Part 2")

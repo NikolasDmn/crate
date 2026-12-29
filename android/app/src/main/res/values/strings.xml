@@ -2,4 +2,10 @@
 <resources>
     <string name="app_name">crate</string>
     <string name="downloads_channel">Downloads</string>
+    <string name="widget_description">The playing song, with play and skip</string>
+    <string name="widget_empty">Nothing playing</string>
+    <string name="play">Play</string>
+    <string name="pause">Pause</string>
+    <string name="previous">Previous song</string>
+    <string name="next">Next song</string>
 </resources>

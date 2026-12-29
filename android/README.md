@@ -15,6 +15,8 @@ These are still test builds.
 - **Downloads** songs, albums or whole playlists. A kept playlist fetches new
   songs by itself, on Wi-Fi and up to 32 GB unless you change that. Songs that
   leave the playlist stay on the phone until you remove them.
+- **Works outside the app**: Android Auto (browse, search and voice), a home
+  screen widget, headphone buttons, and the phone's own equaliser if it has one.
 
 ## Layout
 
@@ -47,6 +49,8 @@ stops the app to check that it resumes.
 
 - Passwords are not stored. The server's token (or Subsonic's salted hash) is
   encrypted with a key held by the phone.
+- Android Auto lists apps that are not from Google Play only after "Unknown
+  sources" is switched on in its developer settings.
 - Plain http is tried by itself only for home-network addresses.
 - Every change to `master` publishes the `android-test` pre-release, signed with a
   throwaway key. Uninstall the previous test build before installing a new one.

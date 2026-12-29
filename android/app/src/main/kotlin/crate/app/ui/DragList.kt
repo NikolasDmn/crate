@@ -5,6 +5,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.verticalDrag
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyListLayoutInfo
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -12,8 +13,10 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
@@ -25,6 +28,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import crate.app.R
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * Drag to reorder in a LazyColumn. The list on screen changes while the finger
@@ -38,6 +42,9 @@ class DragState(private val list: LazyListState) {
 
     /** Where the finger holds the row, from the top of the list. */
     private var top by mutableFloatStateOf(0f)
+
+    /** The layout in which the last swap was made. Positions in it are out of date after that. */
+    private var swappedIn: LazyListLayoutInfo? = null
 
     fun start(key: Any) {
         val row = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == key } ?: return
@@ -53,17 +60,27 @@ class DragState(private val list: LazyListState) {
     }
 
     private fun check(key: Any, swap: (Any) -> Unit) {
-        val rows = list.layoutInfo.visibleItemsInfo
+        val info = list.layoutInfo
+        if (info === swappedIn) return
+        val rows = info.visibleItemsInfo
         val me = rows.firstOrNull { it.key == key } ?: return
         val middle = top + me.size / 2f
         val over = rows.firstOrNull { it.key != key && middle > it.offset && middle < it.offset + it.size } ?: return
         // The list otherwise scrolls along with the row that was at its top.
         val first = list.firstVisibleItemIndex
         if (over.index == first || me.index == first) list.requestScrollToItem(first, list.firstVisibleItemScrollOffset)
+        swappedIn = info
         swap(over.key)
     }
 
-    fun stop() {
+    /** Lets a quick last move find its place, then lets go of the row. */
+    suspend fun settle(swap: (Any) -> Unit) {
+        val key = dragging ?: return
+        repeat(4) {
+            withFrameNanos { }
+            if (dragging != key) return
+            check(key, swap)
+        }
         dragging = null
     }
 
@@ -104,6 +121,7 @@ fun DragEdges(state: DragState, swap: (Any) -> Unit) {
 /** The handle at the end of a row. */
 @Composable
 fun Grip(state: DragState, key: Any, name: String, swap: (Any) -> Unit, drop: () -> Unit, nudge: (Int) -> Unit) {
+    val scope = rememberCoroutineScope()
     val onSwap by rememberUpdatedState(swap)
     val onDrop by rememberUpdatedState(drop)
     val onNudge by rememberUpdatedState(nudge)
@@ -126,8 +144,10 @@ fun Grip(state: DragState, key: Any, name: String, swap: (Any) -> Unit, drop: ()
                         state.drag(change.positionChange().y) { onSwap(it) }
                         change.consume()
                     }
-                    state.stop()
-                    onDrop()
+                    scope.launch {
+                        state.settle { onSwap(it) }
+                        onDrop()
+                    }
                 }
             },
         Alignment.Center,
