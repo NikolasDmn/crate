@@ -11,9 +11,9 @@ import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.Player
 import androidx.media3.common.audio.AudioProcessor
@@ -218,12 +218,10 @@ class ListeningTest {
         ui.waitFor(hasText("Pick up where you left off"))
         ui.waitFor(hasText("Favourite playlists"))
         ui.shot("13-home")
-        val page = ui.onAllNodes(hasScrollAction()).onFirst()
-        page.performScrollToNode(hasText("Mixes"))
-        // One album is played by now, too few for a row of played ones. The last row has the rest.
-        page.performScrollToNode(hasText("Low Tide"))
+        // Down to the end, where all of the mixes are in view. A row that is half hidden can't be tapped in a test.
+        repeat(2) { ui.onAllNodes(hasScrollAction()).onFirst().performTouchInput { swipeUp() } }
+        ui.waitFor(hasText("Low Tide"))
         ui.shot("30-home-more")
-        page.performScrollToNode(hasText("Mixes"))
         ui.tapText("Most played")
         ui.waitFor(hasContentDescription("Play most played"))
         ui.shot("31-mix")
