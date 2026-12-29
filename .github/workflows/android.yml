@@ -103,24 +103,38 @@ jobs:
         with:
           name: crate-android-device-test
           path: ${{ runner.temp }}/device
-      # Test builds get a throwaway key, so each one has to be installed fresh.
-      - name: Sign with a throwaway key
+      # With the key from new-key.sh a build installs over the last one. Without
+      # it there is a throwaway key, and each build has to be installed fresh.
+      - name: Sign
+        id: sign
         working-directory: ${{ runner.temp }}
+        env:
+          KEY: ${{ secrets.ANDROID_KEY }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
-          pass=$(openssl rand -hex 16)
-          keytool -genkeypair -keystore test.jks -storepass "$pass" -alias test -keyalg RSA -keysize 3072 -validity 365 -dname "CN=crate test build"
+          umask 077
+          if [ -n "$KEY" ]; then
+            printf %s "$KEY" | base64 -d > key.jks
+            printf %s "$KEY_PASSWORD" > key.pass
+            echo "notes=An early test build for Android 8 or newer. It installs over the last one and keeps your downloads. A build whose page said to uninstall the previous one has to be uninstalled, one last time." >> "$GITHUB_OUTPUT"
+          else
+            openssl rand -hex 16 | tr -d '\n' > key.pass
+            keytool -genkeypair -keystore key.jks -storepass:file key.pass -alias test -keyalg RSA -keysize 3072 -validity 365 -dname "CN=crate test build"
+            echo "notes=An early test build for Android 8 or newer. Uninstall the previous test build first: each one is signed with a new key." >> "$GITHUB_OUTPUT"
+          fi
           "$tools/zipalign" -P 16 4 apk/*.apk aligned.apk
-          "$tools/apksigner" sign --ks test.jks --ks-pass "pass:$pass" --out crate-android-test.apk aligned.apk
+          "$tools/apksigner" sign --ks key.jks --ks-pass file:key.pass --out crate-android-test.apk aligned.apk
           "$tools/apksigner" verify --print-certs crate-android-test.apk
-          rm test.jks
+          rm key.jks key.pass
       - name: Publish the pre-release
         working-directory: ${{ runner.temp }}
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          NOTES: ${{ steps.sign.outputs.notes }}
         run: |
           gh release delete android-test --cleanup-tag --yes || true
           gh release create android-test crate-android-test.apk device/shots/*.png \
             --prerelease --target "$GITHUB_SHA" --title "Android test build ${{ github.run_number }}" \
-            --notes "An early test build for Android 8 or newer. Uninstall the previous test build first: each one is signed with a new key."
+            --notes "$NOTES"

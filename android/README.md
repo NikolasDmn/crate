@@ -75,7 +75,12 @@ stops the app to check that it resumes.
 - Android Auto lists apps that are not from Google Play only after "Unknown
   sources" is switched on in its developer settings.
 - Plain http is tried by itself only for home-network addresses.
-- Every change to `master` publishes the `android-test` pre-release, signed with a
-  throwaway key. Uninstall the previous test build before installing a new one.
+- Every change to `master` publishes the `android-test` pre-release. The app asks
+  GitHub for a newer one once a day while it is open, unless that is switched off
+  in Settings, and installs it only when told to.
+- To make a new build install over the old one, run `sh new-key.sh` once. It makes
+  a signing key and stores it as the repository secrets `ANDROID_KEY` and
+  `ANDROID_KEY_PASSWORD`. Without them each build is signed with a throwaway key,
+  and the previous one has to be uninstalled first.
 - The typeface is Schibsted Grotesk, under the SIL Open Font License
   (`SCHIBSTED_GROTESK_OFL.txt`).

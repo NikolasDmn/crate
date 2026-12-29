@@ -46,6 +46,7 @@ class MainActivity : ComponentActivity() {
         model.graph.downloads.resume()
         model.sync()
         model.refreshCrate()
+        model.graph.updates.lookNowAndThen()
     }
 
     override fun onStop() {

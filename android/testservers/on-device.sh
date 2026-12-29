@@ -32,6 +32,11 @@ adb shell wm density reset
 adb shell am force-stop "$app"
 run CastTest
 run DiaryTest
+adb shell am force-stop "$app"
+python3 -m http.server 8001 --directory app/build/outputs/apk >/dev/null 2>&1 &
+web=$!
+run UpdateTest
+kill "$web"
 adb pull "/sdcard/Android/data/$app/files/shots" "$out/" || true
 adb logcat -d >"$out/log.txt"
 grep "crate-test:" "$out/log.txt" || true
@@ -45,3 +50,4 @@ grep -q "^OK (" "$out/TabletWide.txt"
 grep -q "^OK (" "$out/TabletTest.txt"
 grep -q "^OK (" "$out/CastTest.txt"
 grep -q "^OK (" "$out/DiaryTest.txt"
+grep -q "^OK (" "$out/UpdateTest.txt"
