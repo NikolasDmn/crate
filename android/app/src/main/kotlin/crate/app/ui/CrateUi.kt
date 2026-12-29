@@ -224,7 +224,10 @@ fun MiniPlayer(model: AppModel, now: NowPlaying) {
             .clickable(onClickLabel = "Open player") { model.playerOpen = true }.testTag("mini-player"),
     ) {
         Row(Modifier.fillMaxSize().padding(start = 9.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            AnimatedContent(now.song, Modifier.weight(1f), { swap() }, contentKey = { it.id }, label = "song") { song ->
+            AnimatedContent(
+                now.song, Modifier.weight(1f).skipsSideways(model.player::previous, model.player::next), { swap() },
+                contentKey = { it.id }, label = "song",
+            ) { song ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     CoverArt(song.coverId, Modifier.size(44.dp))
                     Column(Modifier.weight(1f).padding(start = 12.dp)) {

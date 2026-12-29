@@ -109,6 +109,9 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
     var adding by mutableStateOf<List<Song>?>(null)
 
     var shelf by mutableStateOf(Shelf.PLAYLISTS)
+    /** The song whose details are on screen. */
+    var details by mutableStateOf<Song?>(null)
+
     /** Whether the choice of orders is on screen. */
     var ordering by mutableStateOf(false)
     var onlyOnPhone by mutableStateOf(false)

@@ -44,6 +44,8 @@ import crate.app.Page
 import crate.app.R
 import crate.app.has
 import crate.core.Album
+import crate.core.Song
+import crate.core.details
 import crate.core.isVideo
 
 /** A panel from the bottom. A tap beside it or Back closes it. */
@@ -80,6 +82,7 @@ fun SongSheets(model: AppModel) {
     model.batch?.let { BatchSheet(model, it) }
     model.adding?.let { AddSheet(model) }
     if (model.ordering) OrderSheet(model)
+    model.details?.let { DetailsSheet(model, it) }
 }
 
 @Composable
@@ -148,6 +151,24 @@ private fun SongMenuSheet(model: AppModel) {
             val album = catalog?.album(song.albumId) ?: Album(song.albumId, song.album, song.albumArtist, coverId = song.coverId)
             SheetRow(R.drawable.ic_album, "Go to album", song.album.take(24)) { model.open(Page.OfAlbum(album)) }
             SheetRow(R.drawable.ic_artist, "Go to artist", song.albumArtist.take(24)) { model.open(Page.OfArtist(song.albumArtist)) }
+            SheetRow(R.drawable.ic_info, "Details", song.format?.uppercase().orEmpty()) { close(); model.details = song }
+        }
+    }
+}
+
+/** The song's file and its history, to read. */
+@Composable
+private fun DetailsSheet(model: AppModel, song: Song) {
+    val catalog by model.catalog.collectAsStateWithLifecycle()
+    Sheet({ model.details = null }) {
+        Label(song.title, Modifier.padding(horizontal = 20.dp, vertical = 6.dp), 20.sp, FontWeight.Bold)
+        Column(Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState())) {
+            catalog?.details(song).orEmpty().forEach { (name, value) ->
+                Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 7.dp).semantics(mergeDescendants = true) {}) {
+                    Label(name, Modifier.weight(1f), 15.sp, color = Muted)
+                    Label(value, Modifier.weight(1.4f), 15.sp, lines = 3)
+                }
+            }
         }
     }
 }

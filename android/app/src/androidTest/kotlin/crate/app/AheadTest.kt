@@ -21,6 +21,7 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import crate.app.SongMenu
 import crate.app.Page
 import crate.app.play.Crossfader
 import crate.app.play.LookAhead
@@ -79,6 +80,18 @@ class AheadTest {
         ui.runOnUiThread { ui.model.player.toggle() }
         ui.shot("32-waveform")
         ui.runOnUiThread { ui.model.playerOpen = false }
+    }
+
+    @Test
+    fun aSongTellsAboutItsFile() {
+        ui.waitFor(hasTestTag("tab-Home"), 30_000)
+        ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }
+        val song = ui.model.catalog.value!!.songs.first { it.format == "flac" }
+        ui.runOnUiThread { ui.model.menu = SongMenu(song) }
+        ui.onNodeWithText("Details").performScrollTo().performClick()
+        ui.waitFor(hasText("Bit rate", substring = true))
+        ui.shot("36-details")
+        ui.runOnUiThread { ui.model.details = null }
     }
 
     @Test
