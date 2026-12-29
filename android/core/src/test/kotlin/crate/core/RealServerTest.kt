@@ -105,10 +105,14 @@ class RealServerTest {
         two.sync(server)
         assertEquals(long, two.list(id).songIds)
 
+        val plays = one.catalog.value!!.song(e)!!.plays
         one.setFavourite(e, true)
         one.addPlay(e)
         one.sync(server)
-        two.sync(server)
+        two.sync(server, everything = true)
+        val played = two.catalog.value!!.song(e)!!
+        assertEquals(plays + 1, played.plays)
+        assertTrue("played just now, was ${played.playedAt}", System.currentTimeMillis() - played.playedAt in 0..60_000)
         assertTrue(two.catalog.value!!.song(e)!!.favourite)
         one.setFavourite(e, false)
         one.sync(server)

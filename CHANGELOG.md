@@ -21,6 +21,10 @@ All notable changes to this project are documented here. Format follows
 - The Android app notices a new build once a day and installs it when told to. The
   new `android/new-key.sh` makes the signing key that lets it go over the old one,
   with downloads and sign-in kept.
+- The Android app's first page shows favourite playlists, recently played albums,
+  albums not heard lately or never played, the most played artists, and mixes.
+  Play counts are read from the music server. Playlists have a heart, kept on the
+  phone.
 - Several servers in the Android app, each with its own library, queue, kept
   playlists and downloads.
 - A tablet layout for the Android app.
@@ -47,6 +51,8 @@ All notable changes to this project are documented here. Format follows
 
 ### Fixed
 
+- The play, pause and skip buttons that launchers such as Niagara show for the
+  playing app now work with the Android app.
 - In the Android app, forms use all the room above the keyboard, and a Jellyfin
   server nobody named is no longer listed by its container id.
 - A queue of thousands of songs in the Android app no longer makes Android's

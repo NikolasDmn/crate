@@ -58,6 +58,7 @@ import crate.app.SongMenu
 import crate.app.data.PhoneCopy
 import crate.app.has
 import crate.core.Album
+import crate.core.Mix
 import crate.core.Playlist
 import crate.core.PlaylistVersion
 import crate.core.ServerError
@@ -240,6 +241,12 @@ fun PlaylistScreen(model: AppModel, id: String) {
         if (songs.isNotEmpty()) item {
             Actions({ model.playPlaylist(list, songs, shuffle = true) }, { model.playPlaylist(list, songs) }, "Play playlist") {
                 DownloadButton(model, list.name, songs, copies, list, list.id in choices.kept)
+                val loved = model.isLoved(list, choices.loved)
+                IconButton(
+                    if (loved) R.drawable.ic_heart_full else R.drawable.ic_heart,
+                    if (loved) "Remove from favourite playlists" else "Add to favourite playlists",
+                    { model.love(list) }, Modifier.padding(start = 4.dp),
+                )
                 if (list.editable) IconButton(R.drawable.ic_grip, "Change the order", { editing = true }, Modifier.padding(start = 4.dp))
             }
         } else {
@@ -380,20 +387,26 @@ private fun SongsOf(model: AppModel, songs: List<Song>, from: String) {
 }
 
 @Composable
-fun FavouritesScreen(model: AppModel) {
+fun MixScreen(model: AppModel, mix: Mix) {
     val catalog by model.catalog.collectAsStateWithLifecycle()
     val copies by model.graph.downloads.copies.collectAsStateWithLifecycle()
-    val songs = remember(catalog) { catalog?.songs?.filter { it.favourite }.orEmpty() }
+    val home by model.home.collectAsStateWithLifecycle()
+    // Playing a song changes most of these, and the list should not move under someone's thumb. Favourites follow the heart.
+    var picked by remember { mutableStateOf<List<Song>?>(null) }
+    if (picked == null) picked = home?.mixes?.get(mix)
+    val songs = if (mix == Mix.FAVOURITES) remember(catalog) { catalog?.songs?.filter { it.favourite }.orEmpty() } else picked.orEmpty()
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
-        TopBar("Favourite songs", model::back)
+        TopBar(mix.label, model::back)
         if (songs.isEmpty()) {
-            Message("Tap the heart on a song to keep it here.")
+            if (mix == Mix.FAVOURITES) Message("Tap the heart on a song to keep it here.")
+            else if (home != null) Message("Nothing fits here right now.")
             return@Column
         }
-        Actions({ model.player.shuffled(songs, "Favourite songs") }, { model.player.play(songs, 0, "Favourite songs") }, "Play favourites") {
-            DownloadButton(model, "Favourite songs", songs, copies)
+        Actions({ model.player.shuffled(songs, mix.label) }, { model.player.play(songs, 0, mix.label) }, if (mix == Mix.FAVOURITES) "Play favourites" else "Play ${mix.label.lowercase()}") {
+            // One tap should not start copying a whole library.
+            if (mix != Mix.EVERYTHING) DownloadButton(model, mix.label, songs, copies)
         }
-        SongsOf(model, songs, "Favourite songs")
+        SongsOf(model, songs, mix.label)
     }
 }
 

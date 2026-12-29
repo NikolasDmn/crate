@@ -385,6 +385,9 @@ class PlaybackService : MediaLibraryService() {
      * Android Auto browses [CarLibrary] and sends one of its ids, or the words that were spoken.
      */
     private inner class Requests : MediaLibrarySession.Callback {
+        override fun onConnectAsync(session: MediaSession, controller: MediaSession.ControllerInfo): ListenableFuture<MediaSession.ConnectionResult> =
+            Futures.immediateFuture(allow(session, controller))
+
         override fun onPostConnect(session: MediaSession, controller: MediaSession.ControllerInfo) {
             if (!session.isMediaNotificationController(controller)) return
             sharesQueue = true // what a new connection starts with
@@ -519,6 +522,26 @@ class PlaybackService : MediaLibraryService() {
         @VisibleForTesting
         @Volatile
         var probe: Probe? = null
+
+        /**
+         * Android hides most apps from this one, and the player library trusts only what it can see. A launcher or a
+         * watch app that shows the player would get no answer to its buttons. So the buttons work for everyone.
+         * Changing the queue stays with this app, the system, and whatever else is known.
+         */
+        @VisibleForTesting
+        fun allow(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
+            val answer = MediaSession.ConnectionResult.AcceptedResultBuilder(session, controller)
+            if (!controller.isTrusted) answer.setAvailablePlayerCommands(
+                MediaSession.ConnectionResult.DEFAULT_UNTRUSTED_PLAYER_COMMANDS.buildUpon().addAll(
+                    Player.COMMAND_PLAY_PAUSE, Player.COMMAND_PREPARE, Player.COMMAND_STOP,
+                    Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM, Player.COMMAND_SEEK_BACK, Player.COMMAND_SEEK_FORWARD,
+                    Player.COMMAND_SEEK_TO_PREVIOUS, Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
+                    Player.COMMAND_SEEK_TO_NEXT, Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
+                    Player.COMMAND_SET_SHUFFLE_MODE, Player.COMMAND_SET_REPEAT_MODE,
+                ).build(),
+            )
+            return answer.build()
+        }
 
         /** For the phone's equaliser. 0 while there is no player. */
         @Volatile

@@ -3,14 +3,18 @@ package crate.app
 import android.os.PowerManager
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.Player
 import androidx.media3.common.audio.AudioProcessor
@@ -131,6 +135,8 @@ class ListeningTest {
         ui.tapText("Playlists")
         ui.tapText("Night drive")
         ui.waitFor(hasText("4 songs", substring = true))
+        ui.tapButton("Add to favourite playlists")
+        ui.waitFor(hasContentDescription("Remove from favourite playlists"))
         ui.shot("07-playlist")
 
         // Drag the last song to the top.
@@ -211,7 +217,17 @@ class ListeningTest {
         ui.shot("12-downloads")
         ui.tapTab("Home")
         ui.waitFor(hasText("Pick up where you left off"))
+        ui.waitFor(hasText("Favourite playlists"))
         ui.shot("13-home")
+        // Down to the end, where all of the mixes are in view. A row that is half hidden can't be tapped in a test.
+        repeat(2) { ui.onAllNodes(hasScrollAction()).onFirst().performTouchInput { swipeUp() } }
+        ui.shot("30-home-more")
+        ui.tapText("Most played")
+        ui.waitFor(hasContentDescription("Play most played"))
+        ui.shot("31-mix")
+        ui.tapButton("Back")
+        // The page comes back where it was left. What says the server is gone is at its top.
+        ui.onAllNodes(hasScrollAction()).onFirst().performScrollToIndex(0)
 
         shell("svc wifi disable")
         shell("svc data disable")

@@ -18,6 +18,10 @@ These are still test builds.
 - **Keeps several servers apart**. Each has its own library, queue, kept playlists
   and downloads; the storage limit covers them all. Switch in Settings. The ones
   not on screen still sync, and fetch for kept playlists, a few times a day.
+- **A first page from your own listening**: favourite playlists, new albums, what
+  you played lately, what you have not heard in a month and what you never played,
+  and mixes of the same. Play counts come from your server, so a new phone knows
+  them too. A row with too little in it stays away.
 - **Fits a tablet**: tabs at the side, and on a wide screen the playlists and the
   player stay in view next to the page.
 - **Casts to a Chromecast**, once switched on in Settings. The speaker fetches the

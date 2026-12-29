@@ -35,6 +35,9 @@ data class Song(
     val albumGain: Float? = null,
     val favourite: Boolean = false,
     val added: Long = 0,
+    /** By this person, on any device the server counts. */
+    val plays: Int = 0,
+    val playedAt: Long = 0,
 )
 
 @Serializable

@@ -57,6 +57,7 @@ import crate.app.data.PhoneCopy
 import crate.app.has
 import crate.core.Artist
 import crate.core.Catalog
+import crate.core.Mix
 import crate.core.Playlist
 import kotlinx.coroutines.launch
 
@@ -134,7 +135,7 @@ private fun Playlists(model: AppModel, all: Catalog, copies: Map<String, PhoneCo
     val favourites = remember(all) { all.songs.count { it.favourite } }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 20.dp)) {
         if (favourites > 0) item {
-            Line("Favourite songs", songs(favourites), { model.open(Page.Favourites) }) {
+            Line("Favourite songs", songs(favourites), { model.open(Page.OfMix(Mix.FAVOURITES)) }) {
                 Box(Modifier.size(46.dp).clip(RoundedCornerShape(6.dp)).background(Raised), Alignment.Center) {
                     Icon(R.drawable.ic_heart_full, null, color = Accent)
                 }

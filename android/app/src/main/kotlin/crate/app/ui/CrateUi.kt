@@ -106,7 +106,7 @@ private fun Pages(model: AppModel) {
             is Page.OfPlaylist -> PlaylistScreen(model, page.id)
             is Page.OfArtist -> ArtistScreen(model, page.name)
             is Page.OfGenre -> GenreScreen(model, page.name)
-            Page.Favourites -> FavouritesScreen(model)
+            is Page.OfMix -> MixScreen(model, page.mix)
             Page.Downloads -> DownloadsScreen(model)
             Page.Options -> OptionsScreen(model)
             Page.Crate -> CrateScreen(model)

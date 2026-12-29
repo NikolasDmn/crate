@@ -124,12 +124,16 @@ class LibraryStoreTest {
         store.addPlay("b")
         store.addPlay("gone")
         assertTrue(store.catalog.value!!.song("a")!!.favourite)
+        assertEquals(1, store.catalog.value!!.song("b")!!.plays)
         assertThrows(ServerError.Unreachable::class.java) { store.sync() }
         server.offline = false
         store.sync()
         store.sync()
         assertEquals(setOf("a"), server.favourites)
         assertEquals(listOf("b" to time), server.plays)
+        // Still one after it was sent, whether or not the songs were read again.
+        assertEquals(1, store.catalog.value!!.song("b")!!.plays)
+        assertEquals(time, store.catalog.value!!.song("b")!!.playedAt)
         assertTrue(store.catalog.value!!.song("a")!!.favourite)
     }
 

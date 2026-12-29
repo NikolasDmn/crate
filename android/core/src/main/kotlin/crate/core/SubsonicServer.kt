@@ -158,6 +158,8 @@ class SubsonicServer(override val session: Session, private val http: OkHttpClie
         albumGain = obj("replayGain")?.float("albumGain"),
         favourite = str("starred") != null,
         added = time("created"),
+        plays = int("playCount") ?: 0,
+        playedAt = time("played"),
     )
 
     companion object {
