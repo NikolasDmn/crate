@@ -70,12 +70,14 @@ class AheadTest {
     fun theNextSongsPlayWithoutAConnection() {
         ui.waitFor(hasTestTag("tab-Home"), 30_000)
         ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }
-        val copies = graph.downloads.copies.value
-        // What an earlier test played may be here already.
-        val fresh = ui.model.catalog.value!!.songs.filter { !copies.has(it) && it.durationMs in 5_000..7_000 }
-            .sortedBy { graph.holds(graph.downloads.key(it.id)) }.take(5)
-        assertEquals(5, fresh.size)
+        val songs = ui.model.catalog.value!!.songs
+        val fresh = songs.filter { it.durationMs in 5_000..7_000 }.take(5)
+        assertEquals("song lengths were ${songs.map { it.durationMs }}", 5, fresh.size)
+        // Earlier tests download and play the same songs. Take them off the phone first.
+        ui.runOnUiThread { graph.downloads.remove(fresh) }
+        ui.waitUntil("the copies are gone", 30_000) { fresh.none { graph.downloads.copies.value.has(it) } }
         val keys = fresh.map { graph.downloads.key(it.id) }
+        keys.forEach(graph::forgetStream)
         val before = keys.map { graph.holds(it) }
 
         val scope = CoroutineScope(Dispatchers.Main)

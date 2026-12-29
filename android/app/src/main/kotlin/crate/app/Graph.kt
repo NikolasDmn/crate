@@ -149,6 +149,9 @@ class Graph(context: Context) {
         return length > 0 && streams.isCached(key, 0, length)
     }
 
+    /** Drops what was kept of a streamed song, so a test can start without it. */
+    internal fun forgetStream(key: String) = streams.removeResource(key)
+
     /** Plays the copy on the phone when there is one, the server otherwise. */
     val playbackSource: CacheDataSource.Factory = CacheDataSource.Factory()
         .setCache(music)
