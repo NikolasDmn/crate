@@ -1,5 +1,8 @@
 package crate.app.ui
 
+import androidx.compose.ui.semantics.Role
+import androidx.compose.material3.TextButton
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -98,7 +101,7 @@ fun SearchScreen(model: AppModel) {
                     singleLine = true, cursorBrush = SolidColor(Accent),
                     textStyle = TextStyle(color = Paper, fontFamily = Grotesk, fontSize = 17.sp),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }),
+                    keyboardActions = KeyboardActions(onSearch = { model.rememberSearch(); keyboard?.hide() }),
                 )
             }
             if (model.typed.isNotEmpty()) IconButton(R.drawable.ic_close, "Clear search", { model.typed = "" }, color = Muted, icon = 20.dp)
@@ -108,7 +111,8 @@ fun SearchScreen(model: AppModel) {
         ) { Kind.entries.forEach { Chip(it.label, kind == it) { kind = it } } }
 
         val all = catalog
-        if (all == null || model.typed.isBlank()) return@Column
+        if (model.typed.isBlank()) return@Column Searches(model)
+        if (all == null) return@Column
         val songs = found.songs.takeIf { kind == Kind.ALL || kind == Kind.SONGS }.orEmpty()
         val albums = found.albums.takeIf { kind == Kind.ALL || kind == Kind.ALBUMS }.orEmpty()
         val artists = found.artists.takeIf { kind == Kind.ALL || kind == Kind.ARTISTS }.orEmpty()
@@ -137,6 +141,31 @@ fun SearchScreen(model: AppModel) {
                 items(answer?.getOrNull().orEmpty(), key = { it.id }) { song ->
                     SongLine(model, song, null, now?.song?.id == song.id) { model.play(song) }
                 }
+            }
+        }
+    }
+}
+
+/** What was searched for before, one tap from being searched again. */
+@Composable
+private fun Searches(model: AppModel) {
+    val choices by model.graph.settings.choices.collectAsStateWithLifecycle()
+    if (choices.searches.isEmpty()) return
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 20.dp)) {
+        item { Heading("Recent") }
+        items(choices.searches, key = { it }) { typed ->
+            Row(
+                Modifier.fillMaxWidth().height(52.dp).clickable(role = Role.Button, onClickLabel = "Search again") { model.typed = typed }
+                    .padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(R.drawable.ic_search, null, color = Muted, size = 20.dp)
+                Label(typed, Modifier.weight(1f).padding(start = 14.dp), 16.5.sp)
+            }
+        }
+        item {
+            TextButton({ model.graph.settings.change { it.copy(searches = emptyList()) } }, Modifier.padding(horizontal = 4.dp)) {
+                Label("Clear recent searches", weight = FontWeight.SemiBold, color = Muted)
             }
         }
     }
