@@ -71,7 +71,9 @@ class AheadTest {
         ui.waitFor(hasTestTag("tab-Home"), 30_000)
         ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }
         val songs = ui.model.catalog.value!!.songs
-        val fresh = songs.filter { it.durationMs in 5_000..7_000 }.take(5)
+        // A long one to start on, so there is time to fetch, then short ones.
+        val long = songs.filter { it.durationMs in 7_000..9_000 }.take(1)
+        val fresh = long + songs.filter { it.durationMs in 2_000..4_000 }.take(4)
         assertEquals("song lengths were ${songs.map { it.durationMs }}", 5, fresh.size)
         // Earlier tests download and play the same songs. Take them off the phone first.
         ui.runOnUiThread { graph.downloads.remove(fresh) }
