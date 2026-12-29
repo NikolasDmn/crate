@@ -1,0 +1,100 @@
+package crate.app
+
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import crate.app.play.LookAhead
+import crate.app.play.songUri
+import crate.app.play.toMediaItem
+import crate.core.Song
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/** A train and a tunnel: songs the player has not reached yet are here before the connection goes. */
+@RunWith(AndroidJUnit4::class)
+class AheadTest {
+    @get:Rule
+    val ui = createAndroidComposeRule<MainActivity>()
+
+    private val graph get() = ui.model.graph
+
+    private fun item(song: Song): MediaItem =
+        song.toMediaItem().buildUpon().setUri(songUri(song.id)).setCustomCacheKey(graph.downloads.key(song.id)).build()
+
+    // Holds a few seconds only, so the next songs can't come from the player itself.
+    private fun player() = ExoPlayer.Builder(ui.activity)
+        .setMediaSourceFactory(DefaultMediaSourceFactory(graph.playbackSource))
+        .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(5_500, 5_500, 500, 500).build()).build()
+
+    @Test
+    fun theNextSongsPlayWithoutAConnection() {
+        ui.waitFor(hasTestTag("tab-Home"), 30_000)
+        ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }
+        val copies = graph.downloads.copies.value
+        // What an earlier test played may be here already.
+        val fresh = ui.model.catalog.value!!.songs.filter { !copies.has(it) && it.durationMs in 5_000..7_000 }
+            .sortedBy { graph.holds(graph.downloads.key(it.id)) }.take(5)
+        assertEquals(5, fresh.size)
+        val keys = fresh.map { graph.downloads.key(it.id) }
+        val before = keys.map { graph.holds(it) }
+
+        val scope = CoroutineScope(Dispatchers.Main)
+        lateinit var first: ExoPlayer
+        ui.runOnUiThread {
+            first = player()
+            first.setMediaItems(fresh.map(::item))
+            first.prepare()
+            first.play()
+            scope.launch { LookAhead(ui.activity, graph).run { first } }
+        }
+        var reached = 0
+        ui.waitUntil("the songs after the next one are here", 40_000) {
+            reached = first.currentMediaItemIndex
+            keys.drop(2).all { graph.holds(it) }
+        }
+        android.util.Log.i("crate-test", "AHEAD before=$before while playing song ${reached + 1} of 5")
+        assertTrue("well before their turn", reached <= 1)
+        ui.runOnUiThread {
+            scope.cancel()
+            first.release()
+        }
+
+        shell("svc wifi disable")
+        shell("svc data disable")
+        try {
+            Thread.sleep(3_000)
+            var problem: PlaybackException? = null
+            var ended = false
+            lateinit var second: ExoPlayer
+            ui.runOnUiThread {
+                second = player()
+                second.addListener(object : Player.Listener {
+                    override fun onPlayerError(error: PlaybackException) { problem = error }
+                    override fun onPlaybackStateChanged(state: Int) { if (state == Player.STATE_ENDED) ended = true }
+                })
+                second.setMediaItems(fresh.drop(2).map(::item))
+                second.prepare()
+                second.play()
+            }
+            ui.waitUntil("three songs play offline", 60_000) { ended || problem != null }
+            assertEquals(null, problem)
+            ui.runOnUiThread { second.release() }
+        } finally {
+            shell("svc wifi enable")
+            shell("svc data enable")
+        }
+    }
+}

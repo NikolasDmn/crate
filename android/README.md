@@ -12,6 +12,9 @@ These are still test builds.
 - **Syncs** playlists, favourites and play counts both ways. Changes made offline
   are sent later. If a playlist was reordered in both places, the phone's order
   wins; the replaced version stays under "Earlier versions" for 30 days.
+- **Plays through dead spots**. While streaming it fetches the whole song and the next
+  four, or two on mobile data. Streamed songs stay for a while, up to 1 GB, so
+  hearing one again costs no data.
 - **Downloads** songs, albums or whole playlists. A kept playlist fetches new
   songs by itself, on Wi-Fi and up to 32 GB unless you change that. Songs that
   leave the playlist stay on the phone until you remove them.

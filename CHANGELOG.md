@@ -18,6 +18,8 @@ All notable changes to this project are documented here. Format follows
   trace of YouTube on the listen page, and playlist syncs and daily mixes pause.
 - `/app/api` for the phone app: search YouTube Music, play a song, and keep one
   in the library. A kept song is never pruned.
+- While streaming, the Android app fetches the next songs ahead, so music goes on
+  without a connection. Streamed songs are kept for a while, up to 1 GB.
 - The Android app notices a new build once a day and installs it when told to. The
   new `android/new-key.sh` makes the signing key that lets it go over the old one,
   with downloads and sign-in kept.
