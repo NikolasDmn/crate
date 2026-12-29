@@ -166,7 +166,11 @@ class AheadTest {
             }
             val before = Crossfader.done
             playFromFourSeconds(other)
-            ui.waitUntil("the two overlap", 10_000) { Crossfader.done == before + 1 }
+            try {
+                ui.waitUntil("the two overlap", 10_000) { Crossfader.done == before + 1 }
+            } catch (e: Throwable) {
+                throw AssertionError(shell("logcat -d -t 60 -s Crossfade ExoPlayerImplInternal").takeLast(2_500), e)
+            }
             assertTrue("still plays", ui.model.player.now.value!!.isPlaying)
             playFromFourSeconds(sameAlbum)
             Thread.sleep(1_000)

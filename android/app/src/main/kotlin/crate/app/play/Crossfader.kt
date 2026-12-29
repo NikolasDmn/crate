@@ -1,5 +1,6 @@
 package crate.app.play
 
+import android.util.Log
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import crate.core.Crossfade
@@ -75,10 +76,15 @@ class Crossfader(
             tail.playWhenReady = false
             tail.prepare()
             ready = entry.entry to from
+            Log.d(TAG, "ready ${overlap}ms before the end, $left ms from now")
         }
         if (left > 0) return left.coerceIn(1, SOON_MS)
         val tail = tail
-        if (tail != null && tail.playbackState == Player.STATE_READY) fade(tail, (overlap - (-left)).coerceAtLeast(1))
+        if (tail != null && tail.playbackState == Player.STATE_READY) {
+            fade(tail, (overlap - (-left)).coerceAtLeast(1))
+        } else {
+            Log.d(TAG, "left out: the end of the song was not ready (${tail?.playbackState}, ${tail?.playerError?.errorCodeName})")
+        }
         return drop()
     }
 
@@ -105,6 +111,7 @@ class Crossfader(
                 // The next song may need a moment to start. The fade waits for it.
                 if (player.isPlaying) passed += FRAME_MS
             }
+            Log.d(TAG, "over after $passed of $length ms, interrupted=$interrupted playing=${player.playWhenReady}")
             if (!interrupted && player.playWhenReady) done++
         } finally {
             fading = false
@@ -125,7 +132,9 @@ class Crossfader(
 
     // A jump or a skip by the listener ends the overlap at once.
     override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
-        if (fading && !moving) interrupted = true
+        if (fading && !moving && reason == Player.DISCONTINUITY_REASON_SEEK) {
+            interrupted = true
+        }
     }
 
     companion object {
@@ -134,6 +143,7 @@ class Crossfader(
         var done = 0
             private set
 
+        private const val TAG = "Crossfade"
         private const val AHEAD_MS = 3_000L
         private const val LATE_MS = 500L
         private const val SOON_MS = 200L
