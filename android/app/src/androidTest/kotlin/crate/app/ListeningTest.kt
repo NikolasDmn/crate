@@ -198,6 +198,10 @@ class ListeningTest {
         ui.runOnUiThread { ui.model.player.shuffle() }
         ui.waitUntil("back in order", 40_000) { ui.model.player.queue.value.let { it.index == at && it.entries.size == 3_000 } }
         assertEquals(List(3_000) { it.toDouble() }, ui.model.player.queue.value.entries.map { it.place })
+        // Bluetooth copies the list at every change and runs out of memory over one like this.
+        val shared = shell("dumpsys media_session").lines().filter { "size=" in it }
+        android.util.Log.i("crate-test", "SHARED QUEUE ${shared.joinToString { it.trim() }}")
+        assertFalse("$shared", shared.any { "size=3000" in it })
     }
 
     private fun offline(original: ByteArray) {

@@ -55,6 +55,22 @@ class ExtrasTest {
             ui.model.catalog.value!!.songs.any { it.title == "lantern two" } && ui.model.graph.crate.tasks.value.isEmpty()
         }
 
+        // A song from YouTube that is played a lot by now. Asking for its FLAC ends at the stand-in for Lidarr.
+        URL("http://10.0.2.2:8124/test/upgrade?video=video000002").readText()
+        ui.findSetting("FLAC upgrades")
+        ui.tapText("FLAC upgrades")
+        ui.waitFor(hasText("Get FLAC"), 20_000)
+        ui.shot("28-upgrades")
+        ui.tapButton("Not now, lantern two")
+        ui.waitFor(hasText("Nothing to upgrade", substring = true))
+        ui.tapText("Undo")
+        ui.tapText("Get FLAC")
+        ui.waitFor(hasText("Yes, get it"), 30_000)
+        ui.shot("29-upgrade-question")
+        ui.tapText("Yes, get it")
+        ui.waitFor(hasText("now a FLAC", substring = true), 30_000)
+        ui.tapTab("Search")
+
         ui.runOnUiThread { ui.model.graph.crate.disconnect() }
         ui.onNodeWithContentDescription("Search your music").performTextClearance()
         ui.onNodeWithContentDescription("Search your music").performTextInput("lantern")

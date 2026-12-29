@@ -7,7 +7,7 @@ import sqlite3
 import pytest
 from test_accounts import _client, _signed_in, server, server_mode  # noqa: F401
 
-from crate import accounts, core, db, devices, keep, listen, media, scheduler
+from crate import accounts, core, db, devices, keep, listen, media, scheduler, upgrade_requests
 from crate.config import settings
 
 VID = "abcdefghijk"
@@ -191,3 +191,50 @@ def test_a_wrong_setting_for_one_extra_does_not_stop_crate(server, monkeypatch):
         assert running.get_job("sync_check_poll") and not running.get_job("daily_mixes")
     finally:
         scheduler.shutdown()
+
+
+def _want(vid=VID, plays=34):
+    with db.get_conn() as conn:
+        conn.execute("INSERT INTO play_counts (video_id, plays_all, plays_90d) VALUES (?, ?, ?)", (vid, plays, 5))
+        db.insert_want(conn, vid, plays)
+
+
+def test_upgrades_are_offered_only_with_maloja_and_only_to_admins(server_mode, monkeypatch):
+    admin, ben = _pair(_signed_in("nick")), _pair(_signed_in("Ben"))
+    phone = _client()
+
+    def seen(key):
+        return phone.get("/app/api/about", headers=key).json()["upgrades"], phone.get("/app/api/upgrades", headers=key).status_code
+
+    assert seen(admin) == seen(ben) == (False, 404)
+    monkeypatch.setattr(settings, "maloja_url", "http://maloja")
+    assert seen(admin) == (True, 200)
+    assert seen(ben) == (False, 404)
+    assert phone.get("/app/api/upgrades").status_code == 401
+
+
+def test_an_upgrade_can_be_put_off_brought_back_and_asked_for(server, pool_track, monkeypatch):
+    pool_track(VID, title="Low Tide")
+    _want()
+    monkeypatch.setattr(settings, "maloja_url", "http://maloja")
+    phone, key = _client(), _pair(_client())
+
+    def do(action, **kw):
+        return phone.post(f"/app/api/upgrades/{VID}/{action}", headers=key, **kw)
+
+    [song] = phone.get("/app/api/upgrades", headers=key).json()["songs"]
+    assert (song["title"], song["plays"], song["status"]) == ("Low Tide", 34, "candidate")
+    assert do("snooze").json()["songs"] == []
+    assert len(do("restore").json()["songs"]) == 1
+    assert do("get").status_code == 409, "there is no Lidarr to ask"
+
+    monkeypatch.setattr(settings, "lidarr_url", "http://lidarr")
+    monkeypatch.setattr(settings, "lidarr_api_key", "k")
+    asked = []
+    monkeypatch.setattr(upgrade_requests, "run", lambda vid, confirmed=False: asked.append((vid, confirmed)))
+    answer = do("get").json()
+    assert answer["can_request"] and answer["songs"] == [] and answer["requests"][0]["status"] == "requested"
+    with db.get_conn() as conn:
+        db.update_want(conn, VID, status="confirm", note="Is it this one?")
+    assert do("confirm", json={"accept": True}).status_code == 200
+    assert asked == [(VID, False), (VID, True)]

@@ -170,6 +170,10 @@ fun OptionsScreen(model: AppModel) {
             Choice("Crate server", if (crate == null) "Optional. Not connected" else "Connected") { model.open(Page.Crate) }
         }
         item {
+            val extras by model.graph.crate.extras.collectAsStateWithLifecycle()
+            if (extras.upgrades) Choice("FLAC upgrades", "Songs you play a lot that came from YouTube") { model.open(Page.Upgrades) }
+        }
+        item {
             val diaries by model.graph.diaries.connected.collectAsStateWithLifecycle()
             Choice("Share what you play", if (diaries.isEmpty()) "Optional. ListenBrainz or Last.fm" else diaries.keys.joinToString(" and ") { it.label }) { model.open(Page.Diary) }
         }

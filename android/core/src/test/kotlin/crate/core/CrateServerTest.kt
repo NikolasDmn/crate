@@ -43,6 +43,21 @@ class CrateServerTest {
             assertTrue(it.body.bytes().size > 10_000)
         }
 
+        // The stand-in has one song that is played a lot, once it was kept.
+        assertTrue(crate.extras().upgrades)
+        while (crate.keep(song) is Keeping.Working) Thread.sleep(500)
+        URL("$address/test/upgrade?video=${song.id.removePrefix("yt:")}").readText()
+        val list = crate.upgrades()
+        assertTrue(list.canAsk)
+        val pick = list.open.single()
+        assertEquals("night train one" to 34, pick.title to pick.plays)
+        assertEquals(emptyList<Upgrade>(), crate.upgrade(pick.id, UpgradeStep.NOT_NOW).open)
+        assertEquals(pick, crate.upgrade(pick.id, UpgradeStep.BRING_BACK).open.single())
+        assertEquals(Upgrade.State.LOOKING, crate.upgrade(pick.id, UpgradeStep.GET).asked.single().state)
+        assertEquals(Upgrade.State.UNSURE, crate.upgrades().asked.single().state)
+        assertEquals(pick.id, crate.confirm(pick.id, right = false).open.single().id)
+        URL("$address/test/upgrade?video=${song.id.removePrefix("yt:")}&gone=true").readText()
+
         crate.leave()
         assertThrows(ServerError.WrongLogin::class.java) { runBlocking { crate.extras() } }
     }

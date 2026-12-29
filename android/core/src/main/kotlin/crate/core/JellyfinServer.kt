@@ -184,6 +184,8 @@ class JellyfinServer(
     }
 
     companion object {
+        /** What Jellyfin calls itself in a container when nobody gave it a name. */
+        private val CONTAINER_ID = Regex("[0-9a-f]{12}")
         private const val SONG_FIELDS = "MediaSources,DateCreated,Genres"
 
         fun header(deviceId: String, clientVersion: String, token: String? = null) = buildString {
@@ -197,7 +199,7 @@ class JellyfinServer(
             return http.ask(request) { response, body ->
                 val info = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
                 if (response.isSuccessful && info?.str("ProductName")?.contains("Jellyfin", true) == true) {
-                    info.str("ServerName") ?: "Jellyfin"
+                    info.str("ServerName")?.takeUnless(CONTAINER_ID::matches) ?: "Jellyfin"
                 } else {
                     null
                 }

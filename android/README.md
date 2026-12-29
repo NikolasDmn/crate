@@ -34,6 +34,9 @@ These are still test builds.
 - **Adds YouTube**, only if you connect a crate server that has it switched on.
   Search then shows songs from there too; they play right away and can be put in
   the library or on a playlist. Without one there is no trace of it.
+- **Offers FLAC upgrades** to admins of a crate server that has them switched on:
+  the songs you play most that came from YouTube, and getting the FLAC through
+  Lidarr. Crate's daily mixes are ordinary playlists, so they simply show up.
 
 ## Layout
 
