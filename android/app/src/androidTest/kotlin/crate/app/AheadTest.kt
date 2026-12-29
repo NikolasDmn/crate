@@ -5,6 +5,8 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.cache.CacheWriter
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -95,13 +97,52 @@ class AheadTest {
         graph.settings.change { it.copy(goOn = true) }
         try {
             ui.runOnUiThread { ui.model.player.play(listOf(song), 0, "One song") }
-            ui.waitUntil("more songs", 30_000) { ui.model.player.queue.value.entries.size > 1 }
+            // What an earlier test left playing gets similar songs too, the moment the setting is on.
+            ui.waitUntil("more songs", 30_000) {
+                ui.model.player.queue.value.entries.let { it.size > 1 && it.first().song.id == song.id }
+            }
             val more = ui.model.player.queue.value.entries.drop(1)
             assertTrue(more.all { it.from == "Similar songs" && it.song.id != song.id })
             ui.waitUntil("the next one plays", 20_000) { ui.model.player.now.value?.song?.id == more.first().song.id }
         } finally {
             graph.settings.change { it.copy(goOn = false) }
             ui.runOnUiThread { ui.model.player.toggle() }
+        }
+    }
+
+    @Test
+    fun smallerFilesOnMobileData() {
+        ui.waitFor(hasTestTag("tab-Home"), 30_000)
+        ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }
+        // One of the long songs, so there is room to jump ahead in it.
+        val song = ui.model.catalog.value!!.songs.first { it.durationMs in 7_000..9_000 }
+        // Earlier tests may have it on the phone already.
+        ui.runOnUiThread { graph.downloads.remove(listOf(song)) }
+        ui.waitUntil("the copy is gone", 30_000) { !graph.downloads.copies.value.has(song) }
+        graph.forgetStream(graph.downloads.key(song.id))
+        graph.settings.change { it.copy(smallOnMobile = true) }
+        val real = graph.metered
+        graph.metered = { true }
+        try {
+            val key = graph.downloads.key(song.id)
+            // Fetched whole, as songs ahead are. The player itself keeps nothing of a file that
+            // is converted as it goes, because its size isn't known until the end.
+            val spec = DataSpec.Builder().setUri(songUri(song.id)).setKey(key).build()
+            CacheWriter(graph.streamSource.createDataSource(), spec, null, null).cache()
+            assertTrue("all of it is here", graph.holds(key))
+            val size = graph.streamSource.createDataSource().run {
+                try { open(spec) } finally { close() }
+            }
+            android.util.Log.i("crate-test", "SMALL $size instead of ${song.sizeBytes} bytes")
+            assertTrue(size in 1..song.sizeBytes / 2)
+            ui.runOnUiThread { ui.model.player.play(listOf(song), 0, "One song") }
+            ui.waitUntil("it plays", 20_000) { ui.model.player.now.value?.let { it.isPlaying && it.song.id == song.id } == true }
+            ui.runOnUiThread { ui.model.player.seek(4_000) }
+            var at = 0L
+            ui.waitUntil("it can jump", 10_000) { ui.runOnUiThread { at = ui.model.player.positionMs }; at >= 4_000 }
+        } finally {
+            graph.metered = real
+            graph.settings.change { it.copy(smallOnMobile = false) }
         }
     }
 

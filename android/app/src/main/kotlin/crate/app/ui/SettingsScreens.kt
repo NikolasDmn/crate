@@ -134,6 +134,12 @@ fun OptionsScreen(model: AppModel) {
             }
         }
         item {
+            Toggle(
+                "Save mobile data", "Streams big files as MP3 when you’re not on Wi-Fi, about a fifth of the data. Albums that run together get small gaps.",
+                choices.smallOnMobile,
+            ) { on -> model.graph.settings.change { it.copy(smallOnMobile = on) } }
+        }
+        item {
             // Only on phones that can cast at all.
             val context = LocalContext.current
             if (remember { Casting.isPossible(context) }) Toggle(

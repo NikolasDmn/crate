@@ -71,6 +71,9 @@ interface MusicServer {
      */
     fun castUrl(songId: String, convert: Boolean): HttpUrl
 
+    /** The song as an MP3 of 192 kbit/s, for connections where every megabyte counts. */
+    fun smallUrl(songId: String): HttpUrl
+
     fun coverUrl(coverId: String, size: Int = 600): HttpUrl
 
     /** Sent with every request to this server, and to no other host. */

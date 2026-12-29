@@ -24,6 +24,7 @@ All notable changes to this project are documented here. Format follows
   new `android/new-key.sh` makes the signing key that lets it go over the old one,
   with downloads and sign-in kept.
 - The Android app shows a waveform on the seek bar, measured on the phone.
+- The Android app can stream smaller files on mobile data. Off until switched on.
 - The Android app can go on with similar songs when the queue ends. Off until
   switched on.
 - An equaliser in the Android app, remembered for each output, and playback speed.

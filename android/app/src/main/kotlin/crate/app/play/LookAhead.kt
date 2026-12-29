@@ -49,7 +49,8 @@ class LookAhead(private val context: Context, private val graph: Graph) {
     private fun next(player: Player): Wanted? {
         if (!player.playWhenReady || player.playbackState != Player.STATE_READY) return null
         // The playing song goes first.
-        val left = player.duration.takeIf { it != C.TIME_UNSET }?.minus(player.currentPosition) ?: return null
+        val left = (player.duration.takeIf { it != C.TIME_UNSET } ?: player.currentMediaItem?.queueEntry()?.song?.durationMs ?: return null) -
+            player.currentPosition
         val held = player.totalBufferedDuration
         if (held < minOf(left, ENOUGH_MS) - 1_000) return null
         // Songs the player has reached by itself are written down as it reads them.
