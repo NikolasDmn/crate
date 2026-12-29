@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Optional
 
-from . import db, m3u, matching, media, replaygain, tagging, trash
+from . import audiofile, db, m3u, matching, media, replaygain, tagging, trash
 from .config import settings
 from .downloader import (
     BatchResult,
@@ -132,7 +132,7 @@ def adopt_unrecorded_downloads() -> int:
         with db.get_conn() as conn:
             known = {r["video_id"] for r in db.list_pool_tracks(conn)}
         adopted = 0
-        for path in settings.pool_dir.glob("*.mp3"):
+        for path in (p for p in settings.pool_dir.glob("*") if p.suffix.lower() in audiofile.SUFFIXES):
             match = _POOL_ID_RE.search(path.stem)
             if not match or match.group(1) in known or match.group(1) not in archived:
                 continue

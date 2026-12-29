@@ -1,4 +1,5 @@
 from pathlib import Path
+from typing import Literal
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -58,6 +59,9 @@ class Settings(BaseSettings):
     # How often the scheduler wakes up to check which synced playlists are due.
     scheduler_poll_minutes: float = 15.0
 
+    # What crate keeps from YouTube. "m4a" and "opus" are YouTube's own audio,
+    # copied without converting it. "mp3" converts, at audio_quality.
+    audio_format: Literal["m4a", "opus", "mp3"] = "m4a"
     audio_quality: str = "320k"  # passed to yt-dlp --audio-quality
     rsgain_mode: str = "track"  # "track" or "album"
 

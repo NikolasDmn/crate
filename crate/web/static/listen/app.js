@@ -462,7 +462,7 @@ function renderUpgrades(data) {
   }
   const picks = parts.length;
   if (data.picks.length) {
-    parts.push(h("p", { class: "hint" }, "You play these a lot, and crate only has them as MP3."));
+    parts.push(h("p", { class: "hint" }, "You play these a lot, and crate only has them from YouTube."));
     parts.push(h("ul", { class: "rows" }, data.picks.map((u) => upgradeRow(u, decide(u)))));
   } else {
     parts.push(h("p", { class: "hint" }, data.refreshed_at
@@ -577,7 +577,7 @@ function healthSection() {
       j.detail ? h("p", {}, j.detail) : null))];
   if (healthData.held.length) {
     parts.push(h("details", { class: "held kept", open: $(".kept")?.open },
-      h("summary", {}, `Songs kept as MP3 (${healthData.held.length})`),
+      h("summary", {}, `Songs kept as they are (${healthData.held.length})`),
       healthData.held.map((s) => h("div", { class: "job" },
         h("div", { class: "job-head" }, h("b", {}, [s.title, s.artist].filter(Boolean).join(" · "))),
         h("p", {}, s.reason)))));

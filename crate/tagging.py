@@ -6,10 +6,8 @@ import socket
 from pathlib import Path
 
 import musicbrainzngs
-from mutagen.easyid3 import EasyID3
-from mutagen.id3 import ID3, TXXX, ID3NoHeaderError
-from mutagen.mp3 import MP3
 
+from . import audiofile
 from .config import settings
 from .downloader import DownloadedTrack
 
@@ -32,28 +30,20 @@ def split_title(raw: str) -> tuple[str | None, str]:
 
 
 def apply_basic_tags(track: DownloadedTrack) -> None:
-    """Quick-and-dirty ID3 pass: title, artist (parsed if needed), track number.
+    """Quick-and-dirty tag pass: title, artist (parsed if needed), track number.
 
     Intentionally not a full library-grade tagging pass -- yt-dlp's own
     FFmpegMetadata postprocessor already wrote most of this; this just fills
     gaps and normalizes artist when yt-dlp only had a channel/uploader name.
     """
-    try:
-        tags = EasyID3(track.path)
-    except ID3NoHeaderError:
-        tags = EasyID3()
-        tags.save(track.path)
-        tags = EasyID3(track.path)
-
     parsed_artist, parsed_title = split_title(track.title)
     artist = track.artist or parsed_artist or "Unknown Artist"
     title = parsed_title if parsed_artist else track.title
 
-    tags["title"] = title
-    tags["artist"] = artist
+    tags = {audiofile.TITLE: title, audiofile.ARTIST: artist}
     if track.track_number:
-        tags["tracknumber"] = str(track.track_number)
-    tags.save(track.path)
+        tags[audiofile.TRACK] = str(track.track_number)
+    audiofile.write_tags(track.path, **tags)
 
 
 @contextlib.contextmanager
@@ -105,9 +95,7 @@ def enrich_with_musicbrainz(track: DownloadedTrack) -> None:
         return
 
     try:
-        tags = EasyID3(track.path)
-        tags["artist"] = mb_artist
-        tags.save(track.path)
+        audiofile.write_tags(track.path, artist=mb_artist)
     except Exception as exc:  # noqa: BLE001
         log.debug("failed writing MB-enriched tags for %r: %s", track.path, exc)
 
@@ -116,8 +104,8 @@ def mark_pool_track(path: Path, video_id: str) -> None:
     """Stamp a pool file as crate-owned.
 
     Two separate jobs here. `albumartist` walls the pool off from the user's
-    own library in Jellyfin's Artists/Albums views. The TXXX frames are the
-    real ownership proof: Jellyfin ignores TXXX entirely (verified -- 0 of
+    own library in Jellyfin's Artists/Albums views. The marks are the
+    real ownership proof: Jellyfin ignores such fields (verified for MP3 -- 0 of
     6205 items expose a non-empty Tags field), so they are a private channel
     that survives the DB being lost or rebuilt, and they let crate prove a
     file is its own before ever considering deleting it.
@@ -132,19 +120,8 @@ def mark_pool_track(path: Path, video_id: str) -> None:
     id surfaced by Jellyfin as authoritative ProviderIds would manufacture
     false match confirmations later.
     """
-    try:
-        tags = EasyID3(path)
-    except ID3NoHeaderError:
-        tags = EasyID3()
-        tags.save(path)
-        tags = EasyID3(path)
-    tags["albumartist"] = settings.playlist_albumartist
-    tags.save(path)
-
-    id3 = ID3(path)
-    id3.setall("TXXX:CRATE_MANAGED", [TXXX(encoding=3, desc="CRATE_MANAGED", text="1")])
-    id3.setall("TXXX:CRATE_VIDEO_ID", [TXXX(encoding=3, desc="CRATE_VIDEO_ID", text=video_id)])
-    id3.save(path)
+    audiofile.write_tags(path, albumartist=settings.playlist_albumartist)
+    audiofile.write_marks(path, {"CRATE_MANAGED": "1", "CRATE_VIDEO_ID": video_id})
 
 
 def read_audio_quality(path: Path) -> tuple[str | None, int | None]:
@@ -155,8 +132,8 @@ def read_audio_quality(path: Path) -> tuple[str | None, int | None]:
     itself. This exists so the UI can show what you are trading up from.
     """
     try:
-        info = MP3(path).info
-        return path.suffix.lstrip(".").lower(), int(info.bitrate / 1000) if info.bitrate else None
+        _, bitrate = audiofile.info(path)
+        return path.suffix.lstrip(".").lower(), bitrate // 1000 or None
     except Exception:  # noqa: BLE001
         return path.suffix.lstrip(".").lower() or None, None
 
@@ -166,20 +143,18 @@ def read_file_metadata(path: Path) -> tuple[str | None, str | None, int | None]:
 
     Needed because matching requires artist and duration, and those are not
     always known from the context that created the pool row -- the storage
-    migration, for one, only has a filename to go on. The tags and the MP3
-    header have the real values, so read them from the file rather than
+    migration, for one, only has a filename to go on. The tags and the
+    file itself have the real values, so read them from the file rather than
     leaving the row unmatchable forever.
     """
     title = artist = None
     duration_ms = None
     try:
-        tags = EasyID3(path)
-        title = (tags.get("title") or [None])[0]
-        artist = (tags.get("artist") or [None])[0]
+        title, artist = audiofile.read_tags(path)
     except Exception:  # noqa: BLE001 -- missing/broken tags are not fatal
         pass
     try:
-        duration = MP3(path).info.length
+        duration, _ = audiofile.info(path)
         if duration:
             duration_ms = int(duration * 1000)
     except Exception:  # noqa: BLE001
@@ -193,25 +168,17 @@ def is_crate_managed(path: Path) -> bool:
     anything (the others being a pool_tracks row and residing under
     pool_dir). Any error reading it means "not proven", never "yes"."""
     try:
-        id3 = ID3(path)
+        return audiofile.read_mark(path, "CRATE_MANAGED") == "1"
     except Exception:  # noqa: BLE001 -- unreadable is not ownership
         return False
-    for frame in id3.getall("TXXX"):
-        if frame.desc == "CRATE_MANAGED" and frame.text and frame.text[0] == "1":
-            return True
-    return False
 
 
 def crate_video_id(path: Path) -> str | None:
     """The source video id crate recorded in the file itself, if any."""
     try:
-        id3 = ID3(path)
+        return audiofile.read_mark(path, "CRATE_VIDEO_ID")
     except Exception:  # noqa: BLE001
         return None
-    for frame in id3.getall("TXXX"):
-        if frame.desc == "CRATE_VIDEO_ID" and frame.text:
-            return frame.text[0]
-    return None
 
 
 def write_playlist_cover(slug: str, track_paths: list[Path]) -> None:
@@ -229,11 +196,10 @@ def write_playlist_cover(slug: str, track_paths: list[Path]) -> None:
 
     for path in track_paths:
         try:
-            id3 = ID3(path)
+            cover = audiofile.cover(path)
         except Exception:  # noqa: BLE001
             continue
-        apics = id3.getall("APIC")
-        if not apics:
+        if cover is None:
             continue
-        dest.write_bytes(apics[0].data)
+        dest.write_bytes(cover[0])
         return
