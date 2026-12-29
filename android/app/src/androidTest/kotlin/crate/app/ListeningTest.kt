@@ -220,7 +220,8 @@ class ListeningTest {
         ui.shot("13-home")
         val page = ui.onAllNodes(hasScrollAction()).onFirst()
         page.performScrollToNode(hasText("Mixes"))
-        page.performScrollToNode(hasText("Recently played"))
+        // One album is played by now, too few for a row of played ones. The last row has the rest.
+        page.performScrollToNode(hasText("Low Tide"))
         ui.shot("30-home-more")
         page.performScrollToNode(hasText("Mixes"))
         ui.tapText("Most played")
