@@ -57,6 +57,9 @@ interface MusicServer {
     /** Counts a play that happened at [atMs], which can be long ago. */
     suspend fun reportPlay(songId: String, atMs: Long)
 
+    /** Ids of songs the server thinks go well with this one, best first. Empty when it has no idea. */
+    suspend fun similar(songId: String, count: Int): List<String>
+
     suspend fun lyrics(songId: String): List<LyricLine>
 
     /** The original file, never transcoded. */

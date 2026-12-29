@@ -129,6 +129,11 @@ fun OptionsScreen(model: AppModel) {
             Choice("Sound", if (parts.isEmpty()) "Equaliser, even volume and speed" else parts.joinToString(", ")) { model.open(Page.Sound) }
         }
         item {
+            Toggle("Keep the music going", "Adds similar songs from your library when the queue is about to end.", choices.goOn) { on ->
+                model.graph.settings.change { it.copy(goOn = on) }
+            }
+        }
+        item {
             // Only on phones that can cast at all.
             val context = LocalContext.current
             if (remember { Casting.isPossible(context) }) Toggle(

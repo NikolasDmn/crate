@@ -27,6 +27,8 @@ data class Choices(
     val limitGb: Int? = 32,
     /** Plays songs at an even loudness, when the server knows how loud they are. */
     val evenVolume: Boolean = true,
+    /** Goes on with similar songs when the queue runs out. Off until asked for: an album is allowed to end. */
+    val goOn: Boolean = false,
     /** How each output sounds, by its key. */
     val tones: Map<String, Tone> = emptyMap(),
     val speed: Float = 1f,

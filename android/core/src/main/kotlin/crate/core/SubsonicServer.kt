@@ -105,6 +105,15 @@ class SubsonicServer(override val session: Session, private val http: OkHttpClie
         call("scrobble", "id" to songId, "time" to "$atMs", "submission" to "true")
     }
 
+    // Navidrome needs Last.fm or another source set up for this, and answers with nothing or an error without one.
+    override suspend fun similar(songId: String, count: Int): List<String> = try {
+        call("getSimilarSongs", "id" to songId, "count" to "$count").obj("similarSongs").list("song").mapNotNull { it.str("id") }
+    } catch (e: ServerError.Gone) {
+        emptyList()
+    } catch (e: ServerError.Failed) {
+        emptyList()
+    }
+
     override suspend fun lyrics(songId: String): List<LyricLine> {
         val found = try {
             call("getLyricsBySongId", "id" to songId).obj("lyricsList").list("structuredLyrics")

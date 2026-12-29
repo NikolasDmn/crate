@@ -118,6 +118,10 @@ class RealServerTest {
         one.sync(server)
         assertTrue(one.waiting.value.isEmpty)
         assertEquals(emptySet<String>(), server.favouriteSongs())
+        // Which songs is up to the server, but the ids have to be ones the library knows.
+        val alike = server.similar(e, 10)
+        println("SIMILAR ${server.session.kind}: ${alike.size}")
+        assertTrue(alike.all { one.catalog.value!!.song(it) != null })
         val found = songs.associate { it.title to server.lyrics(it.id) }
         assertEquals(listOf<Long?>(0, 2_500, 5_000), found.getValue("Part 1").map { it.atMs })
         assertEquals("with a little noise", found.getValue("Part 1")[1].text)
