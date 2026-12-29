@@ -102,7 +102,7 @@ fun HomeScreen(model: AppModel) {
         }
         val here = { album: Album -> !sync.noServer || all.songsOf(album).any { copies.has(it) } }
         val hereList = { list: Playlist -> !sync.noServer || all.songsOf(list).any { copies.has(it) } }
-        val jump = remember(all, choices.recent, sync.noServer, copies) { jumpBackIn(all, choices.recent, here, hereList) }
+        val jump = jumpBackIn(all, choices.recent, here, hereList)
         if (jump.isNotEmpty()) {
             item { Heading(if (sync.noServer) "On this phone" else "Jump back in") }
             items(jump.chunked(across)) { pair ->
