@@ -97,6 +97,8 @@ def until(what, check, seconds=150):
 def start_navidrome():
     sh("docker", "run", "-d", "--rm", "--name", "crate-navidrome", "-p", "4533:4533", "-v", f"{music}:/music:ro",
        "-e", "ND_DEVAUTOCREATEADMINPASSWORD=tester-password", "-e", "ND_ENABLEINSIGHTSCOLLECTOR=false",
+       # Similar songs would otherwise be asked of outside services, which can take longer than a test waits.
+       "-e", "ND_ENABLEEXTERNALSERVICES=false",
        "deluan/navidrome:latest")
     base = "http://localhost:4533"
     until("Navidrome", lambda: urllib.request.urlopen(f"{base}/ping", timeout=5))
