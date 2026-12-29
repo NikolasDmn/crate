@@ -11,6 +11,7 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import crate.app.Page
 import crate.app.play.Crossfader
 import crate.app.play.LookAhead
 import crate.app.play.songUri
@@ -179,6 +180,23 @@ class AheadTest {
             graph.settings.change { it.copy(crossfade = 0) }
             ui.runOnUiThread { ui.model.player.toggle() }
         }
+    }
+
+    @Test
+    fun aWholeAlbumGoesOntoTheQueue() {
+        ui.waitFor(hasTestTag("tab-Home"), 30_000)
+        ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }
+        val all = ui.model.catalog.value!!
+        val tide = all.albums.first { it.name == "Low Tide" }
+        val first = all.songs.first { it.album == "Paper Moons" }
+        ui.runOnUiThread { ui.model.player.play(listOf(first), 0, "One song") }
+        ui.waitUntil("it plays", 20_000) { ui.model.player.now.value?.song?.id == first.id }
+        ui.runOnUiThread { ui.model.open(Page.OfAlbum(tide)) }
+        ui.tapButton("More for Low Tide")
+        ui.tapText("Add to queue")
+        val wanted = listOf(first.id) + all.songsOf(tide).map { it.id }
+        ui.waitUntil("the album is queued", 10_000) { ui.model.player.queue.value.entries.map { it.song.id } == wanted }
+        ui.runOnUiThread { ui.model.player.toggle() }
     }
 
     @Test

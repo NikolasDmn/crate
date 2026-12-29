@@ -52,6 +52,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import crate.app.AppModel
+import crate.app.Batch
 import crate.app.Page
 import crate.app.R
 import crate.app.SongMenu
@@ -147,6 +148,8 @@ fun AlbumScreen(model: AppModel, album: Album) {
                 Label(listOfNotNull(album.year?.toString(), songs(count)).joinToString(", "), size = 14.5.sp, color = soft)
                 val format = songs.mapNotNull { it.format?.uppercase() }.distinct().singleOrNull()
                 if (songs.isNotEmpty()) Label(listOfNotNull(length(songs), format).joinToString(", "), size = 14.5.sp, color = soft)
+            }, menu = {
+                if (songs.isNotEmpty()) IconButton(R.drawable.ic_more, "More for ${album.name}", { model.batch = Batch(album.name, songs, album.coverId) })
             }) { CoverArt(album.coverId, corner = 10.dp) }
         }
         if (songs.isNotEmpty()) item {
@@ -232,6 +235,7 @@ fun PlaylistScreen(model: AppModel, id: String) {
                     DropdownMenu(menu, { menu = false }, containerColor = Raised) {
                         if (list.editable) DropdownMenuItem({ Label("Rename") }, { menu = false; renaming = true })
                         if (list.editable) DropdownMenuItem({ Label("Change the order") }, { menu = false; editing = true })
+                        DropdownMenuItem({ Label("Play next") }, { menu = false; model.player.playNext(songs); model.say("Plays next") })
                         DropdownMenuItem({ Label("Add to the queue") }, { menu = false; model.player.addToQueue(songs); model.say("Added to the queue") })
                         DropdownMenuItem({ Label("Earlier versions") }, { menu = false; history = true })
                     }
@@ -362,7 +366,8 @@ private fun AlbumsPage(model: AppModel, title: String, albums: List<Album>, song
         TopBar(title, model::back) {
             if (songs.isNotEmpty()) {
                 IconButton(R.drawable.ic_shuffle, "Shuffle", { model.player.shuffled(songs, title) }, Modifier.padding(end = 4.dp))
-                IconButton(R.drawable.ic_play, "Play all", { model.player.play(songs, 0, title) }, Modifier.padding(end = 12.dp), Ground, fill = Paper)
+                IconButton(R.drawable.ic_play, "Play all", { model.player.play(songs, 0, title) }, Modifier.padding(end = 4.dp), Ground, fill = Paper)
+                IconButton(R.drawable.ic_more, "More for $title", { model.batch = Batch(title, songs) })
             }
         }
         if (albums.isEmpty() && songs.isNotEmpty()) {
@@ -372,7 +377,7 @@ private fun AlbumsPage(model: AppModel, title: String, albums: List<Album>, song
         LazyVerticalGrid(
             GridCells.Adaptive(140.dp), Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp),
             horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(18.dp),
-        ) { items(albums, key = { it.id }) { album -> AlbumTile(album, about = about(album)) { model.open(Page.OfAlbum(album)) } } }
+        ) { items(albums, key = { it.id }) { album -> AlbumTile(album, about = about(album), onLongClick = { model.albumMenu(album) }) { model.open(Page.OfAlbum(album)) } } }
     }
 
 @Composable
@@ -396,7 +401,10 @@ fun MixScreen(model: AppModel, mix: Mix) {
     if (picked == null) picked = home?.mixes?.get(mix)
     val songs = if (mix == Mix.FAVOURITES) remember(catalog) { catalog?.songs?.filter { it.favourite }.orEmpty() } else picked.orEmpty()
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
-        TopBar(mix.label, model::back)
+        TopBar(mix.label, model::back) {
+            // The whole library is more than anyone queues.
+            if (songs.isNotEmpty() && mix != Mix.EVERYTHING) IconButton(R.drawable.ic_more, "More for ${mix.label}", { model.batch = Batch(mix.label, songs) })
+        }
         if (songs.isEmpty()) {
             if (mix == Mix.FAVOURITES) Message("Tap the heart on a song to keep it here.")
             else if (home != null) Message("Nothing fits here right now.")

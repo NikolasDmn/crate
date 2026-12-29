@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import crate.app.AppModel
+import crate.app.Batch
 import crate.app.Page
 import crate.app.R
 import crate.app.has
@@ -76,7 +77,25 @@ fun SheetRow(@DrawableRes icon: Int, text: String, end: String = "", color: Colo
 @Composable
 fun SongSheets(model: AppModel) {
     model.menu?.let { SongMenuSheet(model) }
+    model.batch?.let { BatchSheet(model, it) }
     model.adding?.let { AddSheet(model) }
+}
+
+@Composable
+private fun BatchSheet(model: AppModel, batch: Batch) {
+    val close = { model.batch = null }
+    Sheet(close) {
+        Row(Modifier.padding(start = 20.dp, end = 20.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            CoverArt(batch.coverId, Modifier.size(54.dp))
+            Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
+                Label(batch.name, size = 17.sp, weight = FontWeight.SemiBold)
+                Label(songs(batch.songs.size), size = 14.sp, color = Muted)
+            }
+        }
+        SheetRow(R.drawable.ic_play_next, "Play next") { close(); model.player.playNext(batch.songs); model.say("Plays next") }
+        SheetRow(R.drawable.ic_queue, "Add to queue") { close(); model.player.addToQueue(batch.songs); model.say("Added to the queue") }
+        SheetRow(R.drawable.ic_add_to_playlist, "Add to playlist") { close(); model.adding = batch.songs }
+    }
 }
 
 @Composable
