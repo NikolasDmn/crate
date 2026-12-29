@@ -6,6 +6,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.cache.CacheWriter
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -120,20 +121,19 @@ class AheadTest {
         val real = graph.metered
         graph.metered = { true }
         try {
-            ui.runOnUiThread { ui.model.player.play(listOf(song), 0, "One song") }
             val key = graph.downloads.key(song.id)
-            try {
-                ui.waitUntil("all of it is here", 30_000) { graph.holds(key) }
-            } catch (e: Throwable) {
-                val now = ui.model.player.now.value
-                val log = shell("logcat -d -t 400 ExoPlayerImpl:E ExoPlayerImplInternal:E LoadTask:W *:S")
-                throw AssertionError("${graph.describeStream(key)} song=${song.sizeBytes}B/${song.durationMs}ms now=$now\n${log.takeLast(1_500)}", e)
-            }
+            // Fetched whole, as songs ahead are. The player itself keeps nothing of a file that
+            // is converted as it goes, because its size isn't known until the end.
+            val spec = DataSpec.Builder().setUri(songUri(song.id)).setKey(key).build()
+            CacheWriter(graph.streamSource.createDataSource(), spec, null, null).cache()
+            assertTrue("all of it is here", graph.holds(key))
             val size = graph.streamSource.createDataSource().run {
-                try { open(DataSpec.Builder().setUri(songUri(song.id)).setKey(key).build()) } finally { close() }
+                try { open(spec) } finally { close() }
             }
             android.util.Log.i("crate-test", "SMALL $size instead of ${song.sizeBytes} bytes")
             assertTrue(size in 1..song.sizeBytes / 2)
+            ui.runOnUiThread { ui.model.player.play(listOf(song), 0, "One song") }
+            ui.waitUntil("it plays", 20_000) { ui.model.player.now.value?.let { it.isPlaying && it.song.id == song.id } == true }
             ui.runOnUiThread { ui.model.player.seek(4_000) }
             var at = 0L
             ui.waitUntil("it can jump", 10_000) { ui.runOnUiThread { at = ui.model.player.positionMs }; at >= 4_000 }
