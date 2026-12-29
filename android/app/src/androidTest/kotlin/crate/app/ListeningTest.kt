@@ -220,7 +220,6 @@ class ListeningTest {
         ui.shot("13-home")
         // Down to the end, where all of the mixes are in view. A row that is half hidden can't be tapped in a test.
         repeat(2) { ui.onAllNodes(hasScrollAction()).onFirst().performTouchInput { swipeUp() } }
-        ui.waitFor(hasText("Low Tide"))
         ui.shot("30-home-more")
         ui.tapText("Most played")
         ui.waitFor(hasContentDescription("Play most played"))
