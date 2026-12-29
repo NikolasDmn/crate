@@ -5,11 +5,13 @@ import android.os.ParcelFileDescriptor
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.AndroidComposeTestRule
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.rules.ActivityScenarioRule
 import androidx.test.platform.app.InstrumentationRegistry
@@ -37,6 +39,14 @@ fun Ui.tap(what: SemanticsMatcher) {
 fun Ui.tapText(text: String) = tap(hasText(text))
 fun Ui.tapButton(name: String) = tap(hasContentDescription(name))
 fun Ui.tapTab(name: String) = tap(hasTestTag("tab-$name"))
+
+/** Opens Settings and brings a row into view. */
+fun Ui.findSetting(row: String) {
+    tapTab("Home")
+    tapButton("Settings")
+    waitFor(hasScrollAction())
+    onAllNodes(hasScrollAction()).onFirst().performScrollToNode(hasText(row, substring = true))
+}
 
 val Ui.model get() = ViewModelProvider(activity)[AppModel::class.java]
 

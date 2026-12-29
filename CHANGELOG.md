@@ -21,6 +21,8 @@ All notable changes to this project are documented here. Format follows
   playlists and downloads.
 - A tablet layout for the Android app.
 - The Android app can cast to a Chromecast. Off until switched on.
+- The Android app can send plays to ListenBrainz (or Maloja) and Last.fm. Off until
+  connected.
 
 ### Fixed
 

@@ -32,6 +32,7 @@ import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.SettableFuture
 import crate.app.MainActivity
 import crate.app.graph
+import crate.core.Heard
 import crate.core.Catalog
 import crate.core.isVideo
 import kotlinx.coroutines.CancellationException
@@ -236,8 +237,10 @@ class PlaybackService : MediaLibraryService() {
             // Half the song, or four minutes of a long one.
             if (!counted && length > 0 && heardMs >= minOf(length / 2, 240_000)) {
                 counted = true
-                player.currentMediaItem?.queueEntry()?.takeIf { !it.song.isVideo }?.let { entry ->
-                    graph.store.value?.addPlay(entry.song.id)
+                val song = player.currentMediaItem?.queueEntry()?.song ?: continue
+                graph.diaries.heard(Heard(song.title, song.artist, if (song.isVideo) "" else song.album, length, System.currentTimeMillis() - heardMs))
+                if (!song.isVideo) {
+                    graph.store.value?.addPlay(song.id)
                     graph.sync.soon()
                 }
             }

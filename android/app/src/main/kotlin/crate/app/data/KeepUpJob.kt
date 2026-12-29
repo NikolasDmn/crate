@@ -18,6 +18,7 @@ class KeepUpJob : JobService() {
     override fun onStartJob(params: JobParameters): Boolean {
         work = graph.scope.launch {
             graph.crate.step()
+            graph.diaries.send()
             graph.sync.sync().join()
             graph.sync.syncOthers()
             // Downloads run inside this job's own time, which needs no notification.

@@ -25,6 +25,10 @@ These are still test builds.
   address it is given holds your sign-in. Files it can't play are converted to
   MP3 by the server. Songs from YouTube stay on the phone. The app needs Google
   Play services for this and for nothing else.
+- **Shares what you play** with ListenBrainz, a server that works like it (Maloja,
+  for one) or Last.fm, once you connect one in Settings. It goes straight from the
+  phone, and plays made offline are sent later. Last.fm needs an API key of your
+  own. Leave a service off here if your music server already sends plays to it.
 - **Works outside the app**: Android Auto (browse, search and voice), a home
   screen widget, headphone buttons, and the phone's own equaliser if it has one.
 - **Adds YouTube**, only if you connect a crate server that has it switched on.

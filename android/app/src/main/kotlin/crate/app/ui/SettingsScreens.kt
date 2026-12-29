@@ -169,6 +169,10 @@ fun OptionsScreen(model: AppModel) {
             val crate by model.graph.crate.server.collectAsStateWithLifecycle()
             Choice("Crate server", if (crate == null) "Optional. Not connected" else "Connected") { model.open(Page.Crate) }
         }
+        item {
+            val diaries by model.graph.diaries.connected.collectAsStateWithLifecycle()
+            Choice("Share what you play", if (diaries.isEmpty()) "Optional. ListenBrainz or Last.fm" else diaries.keys.joinToString(" and ") { it.label }) { model.open(Page.Diary) }
+        }
         item { Heading(if (accounts.size > 1) "Servers" else "Account") }
         if (accounts.size > 1) items(accounts, key = { "s${it.key}" }) { account ->
             Server(account.session, account.session == session) { model.switchTo(account) }

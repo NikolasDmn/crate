@@ -40,6 +40,7 @@ sealed interface Page {
     data object Downloads : Page
     data object Options : Page
     data object Crate : Page
+    data object Diary : Page
     data object AddServer : Page
 }
 
