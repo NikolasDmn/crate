@@ -37,6 +37,49 @@ def list_accounts(include_disabled: bool = False) -> list[Account]:
     ]
 
 
+def _open_to_anyone(user: dict) -> bool:
+    """Whether this account has no password, so that its token proves nothing.
+    Jellyfin's HasPassword is true for every account, so the only way to know is
+    to try. Where failed tries lock an account, crate doesn't, and says yes."""
+    if (user.get("Policy") or {}).get("LoginAttemptsBeforeLockout", -1) != -1:
+        return True
+    base = settings.jellyfin_url.rstrip("/")
+    client_id = f'MediaBrowser Client="crate", Device="crate", DeviceId="crate-login", Version="{__version__}"'
+    with httpx.Client(timeout=15.0) as client:
+        resp = client.post(
+            f"{base}/Users/AuthenticateByName",
+            headers={"Authorization": client_id},
+            json={"Username": user["Name"], "Pw": ""},
+        )
+        if resp.status_code in (400, 401, 403):
+            return False
+        resp.raise_for_status()
+        client.post(
+            f"{base}/Sessions/Logout",
+            headers={"Authorization": f'{client_id}, Token="{resp.json()["AccessToken"]}"'},
+        )
+    return True
+
+
+def token_account(name: str, token: str, salt: str) -> Account | None:
+    if not token.isascii() or not token.isalnum():
+        return None  # it goes inside a quoted header
+    try:
+        with httpx.Client(timeout=15.0) as client:
+            resp = client.get(
+                f"{settings.jellyfin_url.rstrip('/')}/Users/Me",
+                headers={"Authorization": f'MediaBrowser Token="{token}"'},
+            )
+        # 400: a server's API key, which is nobody's.
+        if resp.status_code in (400, 401, 403, 404):
+            return None
+        resp.raise_for_status()
+        user = resp.json()
+        return None if _open_to_anyone(user) else _account(user)
+    except (httpx.HTTPError, ValueError, KeyError) as exc:
+        raise LookupFailed(f"Jellyfin sign-in failed: {type(exc).__name__}") from None
+
+
 def sign_in(name: str, password: str, private_ids) -> Account | None:
     """Check a password with Jellyfin. The token it hands back is only used
     here, to hide this person's older crate playlists (the API key can't

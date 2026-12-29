@@ -162,6 +162,7 @@ class CrateServer(val link: CrateLink, private val http: OkHttpClient) {
         private const val API = "app/api/"
         private const val FETCH_PAUSE_MS = 700L
         private const val FETCH_TRIES = 200
+        private const val NOT_HERE = "There’s no crate server at that address, or it needs an update."
         private val JSON = "application/json".toMediaType()
 
         private fun address(base: HttpUrl, path: String) = base.newBuilder().addPathSegments(API + path).build()
@@ -174,20 +175,52 @@ class CrateServer(val link: CrateLink, private val http: OkHttpClient) {
             return answer
         }
 
+        /**
+         * Gets this phone its own key with the sign-in it already has on the music server. No password is
+         * involved: [session] never holds one. The address is asked what it is first, so a mistyped one is
+         * sent nothing.
+         */
+        suspend fun connect(typedAddress: String, session: Session, phone: String, http: OkHttpClient): CrateLink =
+            at(typedAddress) { base ->
+                val hello = http.ask(Request.Builder().url(address(base, "hello")).build()) { response, text ->
+                    // Both an older crate and something else entirely answer like this.
+                    if (response.code == 404 || response.code == 405) throw ServerError.Failed(NOT_HERE)
+                    read(response, text)
+                }
+                if (hello.bool("crate") != true) throw ServerError.Failed(NOT_HERE)
+                val same = when (session.kind) {
+                    ServerKind.JELLYFIN -> hello.str("server") == "jellyfin"
+                    ServerKind.SUBSONIC -> hello.str("server") == "navidrome"
+                }
+                if (!same) throw ServerError.Failed("That crate server doesn’t use the music server you are signed in to. Use a code instead.")
+                keyFrom(base, "sign-in", http) {
+                    put("user", session.userName); put("token", session.token); put("salt", session.salt); put("name", phone)
+                }
+            }
+
         /** Swaps a one-time [code] for this phone's own key. */
-        suspend fun connect(typedAddress: String, code: String, phone: String, http: OkHttpClient): CrateLink {
+        suspend fun connect(typedAddress: String, code: String, phone: String, http: OkHttpClient): CrateLink =
+            at(typedAddress) { base -> keyFrom(base, "pair", http) { put("code", code.trim()); put("name", phone) } }
+
+        private suspend fun keyFrom(
+            base: HttpUrl, path: String, http: OkHttpClient, body: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit,
+        ): CrateLink {
+            val request = Request.Builder().url(address(base, path)).post(buildJsonObject(body).toString().toRequestBody(JSON)).build()
+            val key = http.ask(request) { response, text ->
+                if (response.code == 404 || response.code == 405) throw ServerError.Failed(NOT_HERE)
+                read(response, text).str("key")
+            } ?: throw ServerError.Failed("The crate server gave no key")
+            return CrateLink(base.toString(), key)
+        }
+
+        /** Tries what [typedAddress] can mean, best first. */
+        private suspend fun at(typedAddress: String, connect: suspend (HttpUrl) -> CrateLink): CrateLink {
             val candidates = ServerAddress.candidates(typedAddress)
             if (candidates.isEmpty()) throw ServerError.BadAddress()
             var failure: ServerError? = null
             for (base in candidates) {
-                val body = buildJsonObject { put("code", code.trim()); put("name", phone) }
-                val request = Request.Builder().url(address(base, "pair")).post(body.toString().toRequestBody(JSON)).build()
                 try {
-                    val key = http.ask(request) { response, text ->
-                        if (response.code == 404 || response.code == 405) throw ServerError.Failed("There’s no crate server at that address, or it needs an update.")
-                        read(response, text).str("key")
-                    } ?: throw ServerError.Failed("The crate server gave no key")
-                    return CrateLink(base.toString(), key)
+                    return connect(base)
                 } catch (e: ServerError.Unreachable) {
                     failure = failure ?: e
                 } catch (e: ServerError.NotSecure) {

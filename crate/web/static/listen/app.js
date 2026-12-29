@@ -1154,6 +1154,8 @@ async function connectPhone() {
   };
   openPanel("Connect phone",
     h("p", {}, "Gives the crate app on your phone access to the extras on this server. The app plays from your music server without it."),
+    h("p", {}, "In the app, open Settings, then Crate server, and type this page's address. It knows you by your music server account."),
+    h("p", { class: "hint" }, "If that doesn't work, for example because your account has no password, use a code."),
     box,
     phones.length ? h("h2", {}, "Connected phones") : null,
     ...phones.map((d) => h("div", { class: "job" }, h("div", { class: "job-head" }, h("b", {}, d.name),

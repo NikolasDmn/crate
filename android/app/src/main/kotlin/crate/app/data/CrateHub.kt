@@ -75,9 +75,13 @@ class CrateHub(private val context: Context, private val graph: Graph, private v
     private inline fun <reified T> read(name: String): T? =
         prefs.getString(name, null)?.let { runCatching { Json.decodeFromString<T>(it) }.getOrNull() }
 
+    /** With the account this phone is signed in to, or with a [code] when there is one. */
     suspend fun connect(address: String, code: String) {
         val mine = account
-        val link = CrateServer.connect(address, code, "${Build.MANUFACTURER} ${Build.MODEL}", graph.http)
+        val phone = "${Build.MANUFACTURER} ${Build.MODEL}"
+        val session = graph.session.value ?: return
+        val link = if (code.isBlank()) CrateServer.connect(address, session, phone, graph.http)
+            else CrateServer.connect(address, code, phone, graph.http)
         if (account != mine) return
         secrets.write(field, Json.encodeToString(link))
         _server.value = CrateServer(link, graph.http)

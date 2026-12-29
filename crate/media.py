@@ -103,6 +103,11 @@ class MediaServer(Protocol):
         neither. `private_ids(account)` lists the server playlists to hide
         from other people, for a server where only their user can."""
 
+    def token_account(self, name: str, token: str, salt: str) -> Account | None:
+        """Whose sign-in this is, or None if this server doesn't accept it.
+        It is what the phone app holds instead of a password: a Jellyfin
+        access token, or a salted Subsonic token (with `name` and `salt`)."""
+
     def list_accounts(self, include_disabled: bool = False) -> list[Account]:
         """The server's users."""
 
@@ -177,6 +182,10 @@ def trigger_scan() -> None:
 
 def sign_in(name: str, password: str, private_ids) -> Account | None:
     return backend().sign_in(name, password, private_ids)
+
+
+def token_account(name: str, token: str, salt: str) -> Account | None:
+    return backend().token_account(name, token, salt)
 
 
 def list_accounts(include_disabled: bool = False) -> list[Account]:

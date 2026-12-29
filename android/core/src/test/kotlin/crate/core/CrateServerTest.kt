@@ -62,6 +62,28 @@ class CrateServerTest {
         assertThrows(ServerError.WrongLogin::class.java) { runBlocking { crate.extras() } }
     }
 
+    private fun env(name: String) = System.getenv(name).orEmpty()
+
+    @Test fun `the account on the music server is enough`(): Unit = runBlocking {
+        val navidrome = env("CRATE_TEST_NAVIDROME")
+        assumeTrue(address.isNotEmpty() && navidrome.isNotEmpty())
+        val session = Connector(http, "test").signIn(navidrome, "tester", "tester-password", "device-crate")
+        val crate = CrateServer(CrateServer.connect(address, session, "Test phone", http), http)
+        assertTrue(crate.extras().youtube)
+        crate.leave()
+
+        val wrong = assertThrows(ServerError.Failed::class.java) {
+            runBlocking { CrateServer.connect(address, session.copy(token = "0".repeat(32)), "Test phone", http) }
+        }
+        assertTrue(wrong.message!!.contains("couldn't confirm this account"))
+        val other = assertThrows(ServerError.Failed::class.java) {
+            runBlocking { CrateServer.connect(address, session.copy(kind = ServerKind.JELLYFIN), "Test phone", http) }
+        }
+        assertTrue(other.message!!.contains("doesn’t use the music server"))
+        // Something else at the address is found out before any sign-in is sent.
+        assertThrows(ServerError::class.java) { runBlocking { CrateServer.connect(navidrome, session, "Test phone", http) } }
+    }
+
     @Test fun `an address without crate says so`() {
         assertThrows(ServerError.BadAddress::class.java) { runBlocking { CrateServer.connect("  ", "x", "y", http) } }
         assertThrows(ServerError.Unreachable::class.java) { runBlocking { CrateServer.connect("http://localhost:9", "x", "y", http) } }

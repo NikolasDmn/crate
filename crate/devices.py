@@ -1,8 +1,10 @@
 """Phones that may use crate without the browser's sign-in.
 
-A signed-in person asks for a code and types or scans it on the phone, which
-swaps it for its own key. A code works once, for ten minutes. Only hashes are
-stored, so neither a code nor a key can be read back.
+A phone gets its own key in one of two ways. It shows the sign-in it already has
+on the music server, which crate checks there and doesn't keep. Or a signed-in
+person asks for a code and types or scans it on the phone; a code works once,
+for ten minutes. Only hashes are stored, so neither a code nor a key can be read
+back.
 """
 
 from __future__ import annotations
@@ -49,6 +51,23 @@ def new_code(who: accounts.Viewer) -> str:
     return f"{code[:5]}-{code[5:]}"
 
 
+def _add(conn, key: str, user_id: str, user_name: str, phone: str) -> None:
+    conn.execute(
+        "INSERT INTO devices (key_hash, user_id, user_name, name, created_at) VALUES (?, ?, ?, ?, ?)",
+        (_hash(key), user_id, user_name, phone.strip()[:60] or "Phone", time.time()),
+    )
+
+
+def sign_in(account: media.Account, phone: str) -> str:
+    """A key for a phone whose account the music server just confirmed."""
+    key = secrets.token_urlsafe(32)
+    # Without accounts a phone belongs to nobody, like one paired with a code.
+    user_id, user_name = (account.id, account.name) if accounts.enabled() else ("", "")
+    with db.get_conn() as conn:
+        _add(conn, key, user_id, user_name, phone)
+    return key
+
+
 def pair(code: str, name: str) -> str | None:
     """The new device's key, or None if the code is wrong, used or too old."""
     key = secrets.token_urlsafe(32)
@@ -61,10 +80,7 @@ def pair(code: str, name: str) -> str | None:
         ).fetchone()
         if row is None:
             return None
-        conn.execute(
-            "INSERT INTO devices (key_hash, user_id, user_name, name, created_at) VALUES (?, ?, ?, ?, ?)",
-            (_hash(key), row["user_id"], row["user_name"], name.strip()[:60] or "Phone", now),
-        )
+        _add(conn, key, row["user_id"], row["user_name"], name)
     return key
 
 

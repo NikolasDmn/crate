@@ -8,9 +8,10 @@ All notable changes to this project are documented here. Format follows
 
 ### Added
 
-- Connect phone: a one-time code (typed, or scanned as a QR code) lets the
-  Android app use this server's extras with its own key, without the browser's
-  sign-in. Phones can be disconnected on the same page. See "The phone app" in
+- The Android app connects to crate with the account it already uses on the music
+  server: type crate's address and it is done. A one-time code (typed, or scanned
+  as a QR code, under Connect phone) works too. Either way the phone gets its own
+  key. Phones can be disconnected on the same page. See "The phone app" in
   the README for the path a login proxy has to let through.
 - A switch for YouTube, under Extras on the Playlists tab (admins). Off on a new
   install; a server that is updated keeps it on. While it is off there is no
