@@ -117,10 +117,9 @@ class AheadTest {
         ui.waitUntil("the copy is gone", 30_000) { !graph.downloads.copies.value.has(song) }
         graph.forgetStream(graph.downloads.key(song.id))
         graph.settings.change { it.copy(smallOnMobile = true) }
-        shell("svc wifi disable")
+        val real = graph.metered
+        graph.metered = { true }
         try {
-            val network = ui.activity.getSystemService(android.net.ConnectivityManager::class.java)
-            ui.waitUntil("mobile data", 20_000) { network.activeNetwork != null && network.isActiveNetworkMetered }
             ui.runOnUiThread { ui.model.player.play(listOf(song), 0, "One song") }
             val key = graph.downloads.key(song.id)
             ui.waitUntil("all of it is here", 30_000) { graph.holds(key) }
@@ -133,7 +132,7 @@ class AheadTest {
             var at = 0L
             ui.waitUntil("it can jump", 10_000) { ui.runOnUiThread { at = ui.model.player.positionMs }; at >= 4_000 }
         } finally {
-            shell("svc wifi enable")
+            graph.metered = real
             graph.settings.change { it.copy(smallOnMobile = false) }
         }
     }

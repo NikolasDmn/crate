@@ -146,6 +146,9 @@ class Graph(context: Context) {
     // Which kind each song was opened as. One song must not change kind halfway, when Wi-Fi comes or goes.
     private val opened = LruCache<String, Pair<Boolean, Long>>(50)
 
+    /** Whether data costs money right now. A test can say it does: the emulator's networks can't be relied on for it. */
+    internal var metered: () -> Boolean = { network.isActiveNetworkMetered }
+
     /** Where the stream of a song is kept: the file as it is, or the small one made for mobile data. */
     private fun streamKey(key: String, start: Boolean): String {
         val now = SystemClock.elapsedRealtime()
@@ -155,7 +158,7 @@ class Graph(context: Context) {
     }
 
     private fun isSmall(key: String): Boolean {
-        if (!settings.choices.value.smallOnMobile || !network.isActiveNetworkMetered || cached(key)) return false
+        if (!settings.choices.value.smallOnMobile || !metered() || cached(key)) return false
         val song = account(key.substringBefore('/'))?.store?.catalog?.value?.song(key.substringAfter('/')) ?: return false
         // Not worth it for a file that is small already.
         return song.durationMs > 0 && song.sizeBytes * 8 / song.durationMs > 256
