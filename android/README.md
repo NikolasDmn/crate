@@ -18,6 +18,8 @@ These are still test builds.
 - **Keeps several servers apart**. Each has its own library, queue, kept playlists
   and downloads; the storage limit covers them all. Switch in Settings. The ones
   not on screen still sync, and fetch for kept playlists, a few times a day.
+- **Fits a tablet**: tabs at the side, and on a wide screen the playlists and the
+  player stay in view next to the page.
 - **Works outside the app**: Android Auto (browse, search and voice), a home
   screen widget, headphone buttons, and the phone's own equaliser if it has one.
 - **Adds YouTube**, only if you connect a crate server that has it switched on.

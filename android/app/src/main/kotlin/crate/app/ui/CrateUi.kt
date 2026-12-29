@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -58,10 +59,17 @@ fun CrateUi(model: AppModel) {
             return@Box
         }
         val playerOpen = model.playerOpen && now != null
-        Column(Modifier.fillMaxSize().hiddenIf(playerOpen)) {
-            Box(Modifier.weight(1f)) { Pages(model) }
-            now?.let { if (it.isPlaying || model.tab != Tab.HOME || model.pages.isNotEmpty()) MiniPlayer(model, it) }
-            Tabs(model)
+        val room = room()
+        Row(Modifier.fillMaxSize().hiddenIf(playerOpen)) {
+            if (room != Room.PHONE) SideBar(model, room)
+            Column(Modifier.weight(1f).then(if (room == Room.PHONE) Modifier else Modifier.navigationBarsPadding())) {
+                Box(Modifier.weight(1f)) { Pages(model) }
+                now?.takeIf { room != Room.WIDE }?.let {
+                    if (it.isPlaying || model.tab != Tab.HOME || model.pages.isNotEmpty()) MiniPlayer(model, it)
+                }
+                if (room == Room.PHONE) Tabs(model)
+            }
+            now?.takeIf { room == Room.WIDE }?.let { NowPane(model, it) }
         }
         BackHandler(model.canGoBack) { model.back() }
         AnimatedVisibility(playerOpen, enter = slideInVertically { it }, exit = slideOutVertically { it }) {
@@ -97,13 +105,15 @@ private fun Pages(model: AppModel) {
     }
 }
 
+internal val tabs = listOf(
+    Triple(Tab.HOME, R.drawable.ic_home, "Home"),
+    Triple(Tab.SEARCH, R.drawable.ic_search, "Search"),
+    Triple(Tab.LIBRARY, R.drawable.ic_library, "Library"),
+)
+
 @Composable
 private fun Tabs(model: AppModel) = Row(Modifier.fillMaxWidth().background(Ground).navigationBarsPadding()) {
-    listOf(
-        Triple(Tab.HOME, R.drawable.ic_home, "Home"),
-        Triple(Tab.SEARCH, R.drawable.ic_search, "Search"),
-        Triple(Tab.LIBRARY, R.drawable.ic_library, "Library"),
-    ).forEach { (tab, icon, name) ->
+    tabs.forEach { (tab, icon, name) ->
         val on = model.tab == tab
         Column(
             Modifier.weight(1f).height(60.dp).clickable(role = Role.Tab) { model.go(tab) }
@@ -125,7 +135,7 @@ private fun NoteBar(model: AppModel, modifier: Modifier) = AnimatedVisibility(
 ) {
     val note = remember { mutableNote() }.also { if (model.note != null) it.value = model.note }.value ?: return@AnimatedVisibility
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Paper).padding(start = 16.dp, end = 4.dp)
+        Modifier.widthIn(max = 520.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Paper).padding(start = 16.dp, end = 4.dp)
             .semantics { liveRegion = LiveRegionMode.Polite },
         verticalAlignment = Alignment.CenterVertically,
     ) {

@@ -20,6 +20,15 @@ run OutsideTest
 adb shell am force-stop "$app"
 run ExtrasTest
 run ServersTest
+# A ten inch tablet, on its side and upright.
+adb shell wm density 320
+adb shell wm size 2560x1600
+run TabletTest
+cp "$out/TabletTest.txt" "$out/TabletWide.txt"
+adb shell wm size 1600x2560
+run TabletTest
+adb shell wm size reset
+adb shell wm density reset
 adb pull "/sdcard/Android/data/$app/files/shots" "$out/" || true
 adb logcat -d >"$out/log.txt"
 grep "crate-test:" "$out/log.txt" || true
@@ -29,3 +38,5 @@ grep -q "^OK (" "$out/ResumeTest.txt"
 grep -q "^OK (" "$out/OutsideTest.txt"
 grep -q "^OK (" "$out/ExtrasTest.txt"
 grep -q "^OK (" "$out/ServersTest.txt"
+grep -q "^OK (" "$out/TabletWide.txt"
+grep -q "^OK (" "$out/TabletTest.txt"
