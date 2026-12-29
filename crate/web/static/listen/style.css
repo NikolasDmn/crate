@@ -299,3 +299,9 @@ body.fetching .mini-progress i { width: 100% !important; animation: pulse 1s eas
 .extra { display: flex; gap: 1rem; align-items: center; justify-content: space-between; cursor: pointer; }
 .extra span span { display: block; color: var(--muted); font-size: .8rem; margin-top: .3rem; line-height: 1.45; }
 .extra input { width: 24px; height: 24px; flex: none; accent-color: var(--accent); }
+.swap > span { min-width: 0; overflow-wrap: anywhere; }
+.swap.waiting { cursor: default; }
+.swap .why { color: var(--text); }
+.ghost:disabled { opacity: .45; pointer-events: none; }
+.panel .hint { padding: 0; margin: .8rem 0; text-align: left; }
+.panel .hero-actions { justify-content: flex-start; }

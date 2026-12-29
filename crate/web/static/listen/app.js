@@ -506,15 +506,27 @@ async function newPlaylistFromTab() {
 $("#import-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const input = $("#import-url");
-  const url = input.value.trim();
-  if (!url) return;
-  try {
-    const { id } = await api("/jobs", { method: "POST", body: { url } });
-    state.jobs.set(id, { slug: null, title: "Importing playlist", status: "pending", message: url });
-    input.value = "";
-    toast("Import started. Watch it under Activity.");
-    refreshActivity();
-  } catch (err) { toast(err.message); }
+  const links = input.value.split(/\s+/).filter(Boolean);
+  if (!links.length) return;
+  const left = [];
+  let problem;
+  for (const url of links) {
+    try {
+      const { id } = await api("/jobs", { method: "POST", body: { url } });
+      state.jobs.set(id, { slug: null, title: "Importing playlist", status: "pending", message: url });
+    } catch (err) { left.push(url); problem = err.message; }
+  }
+  // Links that were refused stay in the box, to be fixed or tried again.
+  input.value = left.join(" ");
+  toast(problem || (links.length > 1 ? `${links.length} imports started. Watch them under Activity.` : "Import started. Watch it under Activity."));
+  refreshActivity();
+});
+// A one-line box drops line breaks, which would glue a pasted list together.
+$("#import-url").addEventListener("paste", (e) => {
+  const text = e.clipboardData.getData("text");
+  if (!/\n/.test(text.trim())) return;
+  e.preventDefault();
+  e.target.setRangeText(text.trim().split(/\s+/).join(" ") + " ", e.target.selectionStart, e.target.selectionEnd, "end");
 });
 
 // --- activity tab: downloads and the play queue ----------------------------------------------------
@@ -1094,6 +1106,7 @@ function listenForEvents() {
 async function showAccount() {
   try {
     const me = await api("/auth/me");
+    state.admin = me.admin;
     $("#extras").hidden = !me.admin;
     if (me.mode === "off") return;
     storeKey = `crate:${me.name}:`;
@@ -1162,13 +1175,93 @@ function openExtras() {
       h("span", {}, "Search, play and keep songs from YouTube Music, and import playlists. Switching it off pauses playlist syncs and daily mixes. Songs you already have stay.")), box));
 }
 
+// --- downloads the library already has (admins) ---------------------------------
+//
+// The list and the swap are separate calls, and the swap carries the token of
+// the list it was shown. If the library changed in between, the server refuses.
+
+const mb = (bytes) => `${(bytes / 1048576).toFixed(1)} MB`;
+
+async function openSwaps() {
+  const box = h("div", {}, h("p", { class: "hint" }, "Checking your library…"));
+  openPanel("Library copies",
+    h("p", {}, "Songs crate downloaded that your own library also has. Swapping points the playlists at your copy and moves the download to the trash, where Activity can restore it until it empties."),
+    box);
+  let plan;
+  try { plan = await api("/reconcile/preview", { timeout: 300000 }); }
+  catch (err) { box.replaceChildren(h("p", { class: "hint error" }, err.message)); return; }
+  showSwaps(box, plan);
+}
+
+function showSwaps(box, plan) {
+  const notes = [];
+  if (plan.lookup_failures) notes.push(h("p", { class: "hint error" }, `${plan.lookup_failures} song${plan.lookup_failures === 1 ? "" : "s"} could not be looked up, so this list is incomplete.`));
+  const index = plan.fingerprint_index;
+  if (index?.enabled && index.state === "indexing") notes.push(h("p", { class: "hint" }, `Still listening through your library (${index.indexed} of ${index.total}). More matches may appear later.`));
+  if (!plan.proposals.length) {
+    box.replaceChildren(...notes, h("p", {}, "No download has a copy in your library."));
+    return;
+  }
+
+  const ready = plan.proposals.filter((p) => p.ready);
+  const chosen = new Set();
+  const boxes = new Map();
+  const go = h("button", { class: "ghost on", onclick: () => swap() });
+  const all = h("button", { class: "ghost", onclick: () => {
+    const on = chosen.size < ready.length;
+    for (const p of ready) { boxes.get(p.video_id).checked = on; if (on) chosen.add(p.video_id); else chosen.delete(p.video_id); }
+    count();
+  } });
+  const count = () => {
+    const freed = ready.filter((p) => chosen.has(p.video_id)).reduce((n, p) => n + p.bytes_reclaimed, 0);
+    go.disabled = !chosen.size;
+    go.textContent = chosen.size ? `Swap ${chosen.size} (${mb(freed)})` : "Swap";
+    all.textContent = chosen.size === ready.length ? "Clear" : "Select all";
+  };
+  const swap = async () => {
+    if (!confirm(`Swap ${chosen.size} song${chosen.size === 1 ? "" : "s"} for your library's copy? The downloads go to the trash.`)) return;
+    go.disabled = all.disabled = true;
+    for (const b of boxes.values()) b.disabled = true;
+    go.textContent = "Swapping…";
+    let done;
+    try { done = await api("/reconcile/apply", { method: "POST", timeout: 300000, body: { plan_token: plan.plan_token, video_ids: [...chosen] } }); }
+    catch (err) { toast(err.message); openSwaps(); return; }
+    const failed = done.failed || [];
+    const title = (id) => plan.proposals.find((p) => p.video_id === id)?.title || id;
+    box.replaceChildren(
+      h("p", {}, `${done.applied.length} swapped.`),
+      ...failed.map((f) => h("p", { class: "hint error" }, `${title(f.video_id)} was left as it is: ${f.error}`)),
+      h("button", { class: "ghost", onclick: openSwaps }, "Check again"));
+    loadHealth();
+  };
+
+  const row = (p) => {
+    const tick = h("input", { type: "checkbox", id: `swap-${p.video_id}`, disabled: !p.ready });
+    boxes.set(p.video_id, tick);
+    tick.addEventListener("change", () => { if (tick.checked) chosen.add(p.video_id); else chosen.delete(p.video_id); count(); });
+    const from = [p.pool_container, p.pool_bitrate_kbps && `${p.pool_bitrate_kbps}k`].filter(Boolean).join(" ");
+    return h("label", { class: `job extra swap${p.ready ? "" : " waiting"}`, for: `swap-${p.video_id}` },
+      h("span", {},
+        h("b", {}, [p.title, p.artist].filter(Boolean).join(" · ")),
+        h("span", {}, `${from || "download"} becomes ${p.server_container || "your copy"}. In ${p.playlists.join(", ") || "no playlist"}.`),
+        h("span", {}, `Your copy: ${p.server_path}`),
+        p.match_detail ? h("span", {}, `Matched by: ${p.match_detail}`) : null,
+        p.blocked_reason ? h("span", { class: "why" }, `Can't be swapped: ${p.blocked_reason}`) : null),
+      tick);
+  };
+  box.replaceChildren(...notes, ready.length ? h("div", { class: "hero-actions" }, go, all) : null, ...plan.proposals.map(row));
+  count();
+}
+
 function applyIntegrations(on) {
   state.youtube = on.youtube;
-  $("#import-form").hidden = $("#classic").hidden = !on.youtube;
+  $("#import-form").hidden = !on.youtube;
+  $("#swaps").hidden = !(on.youtube && state.admin);
   if (!$("#q").value) showHome();
 }
 $("#connect-phone").addEventListener("click", connectPhone);
 $("#extras").addEventListener("click", openExtras);
+$("#swaps").addEventListener("click", openSwaps);
 
 // "Share to crate" from the YouTube app (see share_target in the manifest).
 // Only fills in the box: a link alone must never start a download.

@@ -29,23 +29,18 @@ def test_health_reports_a_version(client):
     assert body["version"]
 
 
-def test_index_renders_when_empty(client):
-    resp = client.get("/classic")
-    assert resp.status_code == 200
-    assert "CRATE" in resp.text
+def test_the_old_page_leads_to_the_main_one(client):
+    resp = client.get("/classic", follow_redirects=False)
+    assert resp.status_code == 307
+    assert resp.headers["location"] == "/"
 
 
-def test_index_renders_with_playlists_and_versioned_assets(client, playlist, pool_track):
-    pool_track(video_id="v1")
-    with db.get_conn() as conn:
-        db.replace_playlist_items(conn, playlist, [{"source": "pool", "video_id": "v1"}])
-
-    resp = client.get("/classic")
-    assert resp.status_code == 200
-    assert "Mix" in resp.text
+def test_the_page_offers_what_the_old_one_did(client):
+    page = client.get("/").text
+    assert 'id="import-form"' in page
+    assert 'id="swaps" hidden' in page  # shown to admins, with YouTube on
     # Cache-busted so an upgrade can't serve last version's JS to new markup.
-    assert "/static/app.js?v=" in resp.text
-    assert "/static/style.css?v=" in resp.text
+    assert "/static/listen/app.js?v=" in page
 
 
 @pytest.mark.parametrize("path", ["/playlists", "/health"])

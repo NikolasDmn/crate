@@ -73,6 +73,6 @@ def test_album_ref_cannot_reach_other_server_paths(monkeypatch):
     assert called == []
 
 
-def test_the_classic_page_never_builds_html_from_data():
-    source = (WEB / "static" / "app.js").read_text()
+def test_the_page_never_builds_html_from_data():
+    source = (WEB / "static" / "listen" / "app.js").read_text()
     assert not re.findall(r"innerHTML\s*=\s*`[^`]*\$\{", source)

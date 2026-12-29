@@ -427,30 +427,23 @@ docker compose logs crate | grep entrypoint
 
 ## Web UI
 
-A small, mobile-first, terminal-styled single page (`crate/web/`). No
-frontend framework, no build step, just `style.css` and `app.js` served
-directly.
+A small, mobile-first, terminal-styled page (`crate/web/`). No frontend
+framework, no build step, just one `style.css` and one `app.js` served
+directly. Playing and searching are described under [Listen page](#listen-page).
+For keeping the library:
 
-- Paste one URL or several (one per line) and each gets its own tracked
-  job, with a live boxed progress meter and track counter instead of a
-  generic spinner.
-- The shelf lists every playlist you've pulled, grouped by sync state
-  (`SYNCED` / `ONE-OFF`), with cover art pulled from the actual embedded
-  album art, track count, and last-checked time.
-- A search box and sort dropdown filter the shelf client-side. `/playlists`
-  already returns everything up front, so there's no extra round trip.
-- The page holds an `EventSource` connection to `GET /events` for the
-  whole session. A scheduler-triggered sync on a playlist you're looking at
-  updates in place, relative timestamps like "3m ago" tick forward every
-  30 seconds without a reload, and refreshing mid-download picks the
-  in-flight progress bar right back up.
-- Per-playlist controls: toggle sync on or off, force a check now, or
-  remove the playlist (pool files stay unless you ask to purge them).
-- A `reconcile` button opens a diff of pool files your own library already
-  has, showing exactly which file would be deleted and which of yours
-  would replace it, with per-row checkboxes and an Apply button.
-- Installable as a PWA (`manifest.json` plus a maskable icon), so "Add to
-  Home Screen" gives it a real icon instead of a browser bookmark.
+- Paste one YouTube link or several on the Playlists tab and each gets its own
+  tracked job, with a progress meter on the Activity tab.
+- The page holds an `EventSource` connection to `GET /events`, so a sync started
+  by the scheduler shows up in place, and reopening the page mid-download picks
+  the progress right back up.
+- **More** on a playlist turns its sync on or off, checks it now, or removes the
+  playlist (the songs stay on disk).
+- **Library copies** (admins) lists downloads your own library already has, which
+  of your files would replace each one, and why the others can't be swapped. You
+  choose what to swap, and the downloads go to the trash.
+- Installable as a PWA, so "Add to Home Screen" gives it a real icon instead of a
+  browser bookmark.
 
 ## CLI reference
 
@@ -538,7 +531,7 @@ off on a new install.
 
 The app at `/` is one phone-first page for everything: search, listening,
 adding to playlists, and watching downloads. It is installable (add it to the
-home screen) and looks like the classic page, which is still at `/classic`.
+home screen). It is the only page: `/classic`, where the old one was, leads here.
 
 - **One search box** over your Jellyfin library and YouTube Music
   (`ytmusicapi`, no account). A song you already own shows once, marked
@@ -637,7 +630,7 @@ plain JSON API: everything the UI does, you can script.
 | Method | Path | Description |
 |---|---|---|
 | `GET` | `/` | The listen page (see above). |
-| `GET` | `/classic` | The original single-purpose page (server-side templated with current playlist state). |
+| `GET` | `/classic` | Redirects to `/`, where the old page's features now live. |
 | `GET` | `/events` | Server-Sent Events stream of job/playlist updates. `EventSource`-compatible. |
 | `POST` | `/jobs` | Body `{"url": "..."}`. Kicks off a one-off pull in the background. Returns `{"id": "<job_id>"}`. |
 | `GET` | `/jobs/{job_id}` | Poll a job's status/progress (`pending` / `running` / `done` / `error`, `current`/`total`, `message`). |
@@ -717,7 +710,7 @@ wrong track in a playlist, which you can fix. It never deletes.
 Separately, crate can find pool files your own library already covers, and
 delete crate's redundant copy. **This is the only operation that deletes
 based on a judgement about two recordings being the same, and it is never
-automatic.** Run it from the `reconcile` button in the web UI, or
+automatic.** Run it from **Library copies** on the Playlists tab (admins), or
 `crate reconcile` (report) / `crate reconcile --apply` (with typed
 confirmation). Nothing in the scheduler or sync path can reach it.
 
@@ -749,7 +742,7 @@ Once a day crate looks at every song it downloaded. If your library now has a
 the same recording, crate swaps it in by itself: playlists point at your copy,
 Jellyfin must prove it serves it, and only then is crate's copy deleted. Same
 checks and rollback as `reconcile`. Anything less sure (a lossy copy, a name
-match without the audio agreeing) is left for you on the reconcile page.
+match without the audio agreeing) is left for you under **Library copies** on the Playlists tab.
 Needs the [fingerprint](#fingerprint-matching) setup. Turn it off with
 `AUTO_SWAP_ENABLED=false`.
 

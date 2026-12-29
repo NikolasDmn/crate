@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
@@ -100,23 +100,10 @@ class ReconcileApply(BaseModel):
     video_ids: list[str]
 
 
-@app.get("/classic", response_class=HTMLResponse)
-def index(request: Request):
-    with db.get_conn() as conn:
-        playlists = db.list_playlists(conn, accounts.viewer(request).owner)
-    return templates.TemplateResponse(
-        request,
-        "index.html",
-        {
-            "playlists": [views.playlist_view(p) for p in playlists],
-            # Cache-bust CSS/JS per release, so an upgrade doesn't leave
-            # browsers running the previous version's assets against the
-            # new markup.
-            "version": __version__,
-            "admin": accounts.viewer(request).admin,
-            "youtube": integrations.youtube(),
-        },
-    )
+@app.get("/classic")
+def classic():
+    """The old page is gone; bookmarks to it still work."""
+    return RedirectResponse("/")
 
 
 def _may_see(who: accounts.Viewer, event: dict) -> bool:
