@@ -1,7 +1,12 @@
 package crate.app
 
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeRight
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -170,7 +175,7 @@ class AheadTest {
             try {
                 ui.waitUntil("the two overlap", 10_000) { Crossfader.done == before + 1 }
             } catch (e: Throwable) {
-                throw AssertionError(shell("logcat -d -t 60 -s Crossfade ExoPlayerImplInternal").takeLast(2_500), e)
+                throw AssertionError("now=${ui.model.player.now.value?.let { "${it.song.title} playing=${it.isPlaying}" }}\n" + shell("logcat -d -s Crossfade").takeLast(2_500), e)
             }
             assertTrue("still plays", ui.model.player.now.value!!.isPlaying)
             playFromFourSeconds(sameAlbum)
@@ -196,6 +201,9 @@ class AheadTest {
         ui.tapText("Add to queue")
         val wanted = listOf(first.id) + all.songsOf(tide).map { it.id }
         ui.waitUntil("the album is queued", 10_000) { ui.model.player.queue.value.entries.map { it.song.id } == wanted }
+        val swiped = all.songsOf(tide)[1]
+        ui.onAllNodes(hasText(swiped.title) and hasClickAction()).onFirst().performTouchInput { swipeRight() }
+        ui.waitUntil("the swiped song is queued", 10_000) { ui.model.player.queue.value.entries.map { it.song.id } == wanted + swiped.id }
         ui.runOnUiThread { ui.model.player.toggle() }
     }
 

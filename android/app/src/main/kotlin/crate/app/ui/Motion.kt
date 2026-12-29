@@ -39,17 +39,26 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.launch
+import crate.app.R
 import kotlin.math.abs
+import kotlinx.coroutines.launch
 
 // All movement answers something the person did or a change of song. Android's "Remove animations" switches it off.
 
@@ -134,6 +143,38 @@ internal fun Modifier.skipsSideways(previous: () -> Unit, next: () -> Unit): Mod
     return draggable(state, Orientation.Horizontal, onDragStopped = { speed ->
         val at = offset.value
         if (abs(at) > far || (abs(speed) > far * 8 && speed * at > 0)) if (at < 0) next() else previous()
+        offset.animateTo(0f, spring(stiffness = Spring.StiffnessMediumLow))
+    }).graphicsLayer { translationX = offset.value }
+}
+
+/** Pull a song to the right to put it on the queue. Its menu offers the same without a swipe. */
+@Composable
+internal fun Modifier.swipesToQueue(add: () -> Unit): Modifier {
+    val scope = rememberCoroutineScope()
+    val offset = remember { Animatable(0f) }
+    val act by rememberUpdatedState(add)
+    val far = with(LocalDensity.current) { 72.dp.toPx() }
+    val icon = painterResource(R.drawable.ic_queue)
+    val haptics = LocalHapticFeedback.current
+    val state = rememberDraggableState { by ->
+        scope.launch {
+            val next = (offset.value + by).coerceIn(0f, far * 1.5f)
+            // Felt once, at the point where letting go adds it.
+            if (offset.value < far && next >= far) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+            offset.snapTo(next)
+        }
+    }
+    return drawBehind {
+        val at = offset.value
+        if (at <= 0f) return@drawBehind
+        val side = 24.dp.toPx()
+        translate(20.dp.toPx(), (size.height - side) / 2) {
+            with(icon) {
+                draw(Size(side, side), (at / far).coerceAtMost(1f), ColorFilter.tint(if (at >= far) Accent else Muted))
+            }
+        }
+    }.draggable(state, Orientation.Horizontal, onDragStopped = {
+        if (offset.value >= far) act()
         offset.animateTo(0f, spring(stiffness = Spring.StiffnessMediumLow))
     }).graphicsLayer { translationX = offset.value }
 }

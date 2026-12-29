@@ -213,7 +213,7 @@ fun Line(
 @Composable
 fun SongLine(model: AppModel, song: Song, copy: PhoneCopy?, playing: Boolean, menu: SongMenu = SongMenu(song), play: () -> Unit) =
     Line(
-        song.title, song.artist, play, color = if (playing) Accent else Paper, onLongClick = { model.menu = menu },
+        song.title, song.artist, play, Modifier.swipesToQueue { model.queue(song) }, if (playing) Accent else Paper, onLongClick = { model.menu = menu },
         end = {
             CopyMark(copy)
             IconButton(R.drawable.ic_more, "More for ${song.title}", { model.menu = menu }, color = Muted, icon = 22.dp)

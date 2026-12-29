@@ -40,7 +40,7 @@ run UpdateTest
 kill "$web"
 adb pull "/sdcard/Android/data/$app/files/shots" "$out/" || true
 adb logcat -d >"$out/log.txt"
-grep "crate-test:" "$out/log.txt" || true
+grep -E "crate-test:|D Crossfade" "$out/log.txt" || true
 grep -A 12 "FATAL EXCEPTION" "$out/log.txt" || true
 grep -q "^OK (" "$out/ListeningTest.txt"
 grep -q "^OK (" "$out/ResumeTest.txt"

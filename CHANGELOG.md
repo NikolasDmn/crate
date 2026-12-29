@@ -10,6 +10,7 @@ All notable changes to this project are documented here. Format follows
 
 - The Android app can play a whole album, artist, genre or mix next, or add it to
   the queue. Hold an album's cover for the same.
+- Swipe a song to the right to add it to the queue.
 - Crossfade in the Android app, for songs of different albums. Off until
   switched on.
 - The Android app connects to crate with the account it already uses on the music
