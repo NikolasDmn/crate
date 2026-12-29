@@ -18,6 +18,7 @@ import crate.app.data.Accounts
 import crate.app.data.SecretStore
 import crate.app.data.Settings
 import crate.app.data.Syncer
+import crate.app.data.Updates
 import crate.app.data.digest
 import crate.app.data.key
 import crate.app.play.SavedQueue
@@ -134,6 +135,7 @@ class Graph(context: Context) {
     val store: StateFlow<LibraryStore?> = _store.asStateFlow()
 
     val sync = Syncer(app, this)
+    val updates = Updates(app, this)
 
     /** True while the app is on screen, when Android allows starting a download service. */
     var onScreen = false

@@ -39,6 +39,7 @@ import crate.app.AppModel
 import crate.app.Page
 import crate.app.R
 import crate.app.data.Recent
+import crate.app.data.Updates
 import crate.app.has
 import crate.app.play.NowPlaying
 import crate.core.Album
@@ -52,6 +53,7 @@ fun HomeScreen(model: AppModel) {
     val choices by model.graph.settings.choices.collectAsStateWithLifecycle()
     val copies by model.graph.downloads.copies.collectAsStateWithLifecycle()
     val sync by model.graph.sync.state.collectAsStateWithLifecycle()
+    val update by model.graph.updates.state.collectAsStateWithLifecycle()
     val all = catalog
     val room = room()
     val across = if (room == Room.PHONE) 2 else 3
@@ -63,6 +65,15 @@ fun HomeScreen(model: AppModel) {
                 Label("crate", Modifier.weight(1f).padding(start = 9.dp).semantics { heading() }, 22.sp, FontWeight.ExtraBold)
                 IconButton(R.drawable.ic_download, "Downloads", { model.open(Page.Downloads) })
                 IconButton(R.drawable.ic_settings, "Settings", { model.open(Page.Options) })
+            }
+        }
+        (update as? Updates.State.Ready)?.let { ready ->
+            item {
+                Label(
+                    "Build ${ready.release.build} is ready to install",
+                    Modifier.fillMaxWidth().clickable(role = Role.Button) { model.open(Page.Options) }.padding(horizontal = 16.dp, vertical = 14.dp),
+                    15.sp, FontWeight.SemiBold, Muted,
+                )
             }
         }
         sync.problem?.let { problem ->

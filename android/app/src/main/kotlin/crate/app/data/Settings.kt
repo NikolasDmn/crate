@@ -28,6 +28,8 @@ data class Choices(
     val evenVolume: Boolean = true,
     /** Looks for Chromecast devices. Off until asked for. */
     val cast: Boolean = false,
+    /** Asks GitHub once a day whether there is a newer build of this app. */
+    val updates: Boolean = true,
     /** Playlists whose new songs are downloaded by themselves. */
     val kept: Set<String> = emptySet(),
     val recent: List<Recent> = emptyList(),

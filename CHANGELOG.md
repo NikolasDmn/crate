@@ -18,6 +18,9 @@ All notable changes to this project are documented here. Format follows
   trace of YouTube on the listen page, and playlist syncs and daily mixes pause.
 - `/app/api` for the phone app: search YouTube Music, play a song, and keep one
   in the library. A kept song is never pruned.
+- The Android app notices a new build once a day and installs it when told to. The
+  new `android/new-key.sh` makes the signing key that lets it go over the old one,
+  with downloads and sign-in kept.
 - Several servers in the Android app, each with its own library, queue, kept
   playlists and downloads.
 - A tablet layout for the Android app.

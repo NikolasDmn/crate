@@ -37,6 +37,7 @@ import crate.app.BuildConfig
 import crate.app.Page
 import crate.app.data.Choices
 import crate.app.data.PhoneCopy
+import crate.app.data.Updates
 import crate.app.has
 import crate.app.play.Casting
 import crate.app.play.PlaybackService
@@ -183,6 +184,13 @@ fun OptionsScreen(model: AppModel) {
         }
         item { Choice("Add a server", "Another Jellyfin, Navidrome or Subsonic server, next to this one", model::addServer) }
         item { Choice("Sign out", "${session?.userName.orEmpty()} on ${session?.serverName.orEmpty()}") { leaving = true } }
+        item { Heading("This app") }
+        item { Update(model.graph.updates) }
+        item {
+            Toggle("Notice new builds", "Asks GitHub once a day. Nothing is installed until you say so.", choices.updates) { on ->
+                model.graph.settings.change { it.copy(updates = on) }
+            }
+        }
         item { Label("crate ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", Modifier.padding(16.dp), 14.sp, color = Muted) }
     }
     if (leaving) Confirm(
@@ -193,6 +201,22 @@ fun OptionsScreen(model: AppModel) {
     ) { yes ->
         leaving = false
         if (yes) model.signOut()
+    }
+}
+
+@Composable
+private fun Update(updates: Updates) {
+    val state by updates.state.collectAsStateWithLifecycle()
+    when (val now = state) {
+        Updates.State.Newest -> Choice("Look for a new build", "This is number ${BuildConfig.VERSION_CODE}", updates::look)
+        Updates.State.Looking -> Choice("Look for a new build", "Looking") {}
+        is Updates.State.Ready -> Choice("Install build ${now.release.build}", "Your downloads and sign-in stay") { updates.install(now.release) }
+        is Updates.State.Fetching -> Choice("Fetching build ${now.release.build}", "${(now.fraction * 100).toInt()} %") {}
+        is Updates.State.Foreign -> Choice(
+            "Build ${now.release.build} can’t go over this one",
+            "It is signed with another key. Uninstall crate, then install it from this page. Downloads have to be fetched again.", updates::openPage,
+        )
+        is Updates.State.Failed -> Choice("Look for a new build", now.why, updates::look)
     }
 }
 
