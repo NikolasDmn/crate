@@ -1,7 +1,9 @@
 package crate.app
 
 import android.content.Context
+import android.net.ConnectivityManager
 import android.net.Uri
+import android.os.SystemClock
 import android.util.LruCache
 import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.DataSpec
@@ -57,6 +59,7 @@ class Graph(context: Context) {
     private val app = context.applicationContext
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val secrets = SecretStore(app)
+    val settings = Settings(app)
 
     /** A signed-in account: its server, and its library on this phone. */
     class Account(val session: Session, val server: MusicServer, val store: LibraryStore) {
@@ -138,14 +141,37 @@ class Graph(context: Context) {
         },
     )
 
+    private val network = app.getSystemService(ConnectivityManager::class.java)
+
+    // Which kind each song was opened as. One song must not change kind halfway, when Wi-Fi comes or goes.
+    private val opened = LruCache<String, Pair<Boolean, Long>>(50)
+
+    /** Where the stream of a song is kept: the file as it is, or the small one made for mobile data. */
+    private fun streamKey(key: String, start: Boolean): String {
+        val now = SystemClock.elapsedRealtime()
+        val before = opened[key]
+        val small = if (before != null && (!start || now - before.second < SAME_LISTEN_MS)) before.first else isSmall(key).also { opened.put(key, it to now) }
+        return if (small) key + SMALL else key
+    }
+
+    private fun isSmall(key: String): Boolean {
+        if (!settings.choices.value.smallOnMobile || !network.isActiveNetworkMetered || cached(key)) return false
+        val song = account(key.substringBefore('/'))?.store?.catalog?.value?.song(key.substringAfter('/')) ?: return false
+        // Not worth it for a file that is small already.
+        return song.durationMs > 0 && song.sizeBytes * 8 / song.durationMs > 256
+    }
+
     /** Reads a song from the server and keeps it for a while. */
     val streamSource: CacheDataSource.Factory = CacheDataSource.Factory()
         .setCache(streams)
         .setUpstreamDataSourceFactory(source)
+        .setCacheKeyFactory { spec -> spec.key?.let { streamKey(it, spec.position == 0L) } ?: spec.uri.toString() }
         .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
 
     /** True when a streamed song is here from start to end. */
-    fun holds(key: String): Boolean {
+    fun holds(key: String): Boolean = cached(streamKey(key, start = true))
+
+    private fun cached(key: String): Boolean {
         val length = ContentMetadata.getContentLength(streams.getContentMetadata(key))
         return length > 0 && streams.isCached(key, 0, length)
     }
@@ -159,7 +185,6 @@ class Graph(context: Context) {
         .setUpstreamDataSourceFactory(streamSource)
         .setCacheWriteDataSinkFactory(null)
 
-    val settings = Settings(app)
     val downloads = Downloads(app, this, database, music, source)
 
     private val waves = File(app.filesDir, "waves")
@@ -269,7 +294,7 @@ class Graph(context: Context) {
             "song" -> if (isVideo(id)) spec.withUri(videoAudio(id)) else {
                 // The key names the account, so a download goes on from the right server when another one is on screen.
                 val server = account(spec.key.orEmpty().substringBefore('/'))?.server ?: throw IOException("Signed out")
-                val found = spec.withUri(Uri.parse(server.streamUrl(id).toString()))
+                val found = spec.withUri(Uri.parse((if (spec.key.orEmpty().endsWith(SMALL)) server.smallUrl(id) else server.streamUrl(id)).toString()))
                 server.authHeader?.let { found.withAdditionalHeaders(mapOf("Authorization" to it)) } ?: found
             }
             "cover" -> spec.withUri(Uri.parse(coverAddress(id)))
@@ -285,5 +310,10 @@ class Graph(context: Context) {
         } catch (e: InterruptedException) {
             throw InterruptedIOException()
         }
+    }
+
+    private companion object {
+        const val SMALL = "~small"
+        const val SAME_LISTEN_MS = 10 * 60_000L
     }
 }

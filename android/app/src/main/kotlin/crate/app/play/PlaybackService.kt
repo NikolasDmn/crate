@@ -21,6 +21,7 @@ import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.ShuffleOrder
+import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.session.CacheBitmapLoader
 import androidx.media3.session.LibraryResult
 import androidx.media3.session.MediaLibraryService
@@ -89,7 +90,7 @@ class PlaybackService : MediaLibraryService() {
     override fun onCreate() {
         super.onCreate()
         phone = ExoPlayer.Builder(this, Renderers(this, shaper))
-            .setMediaSourceFactory(DefaultMediaSourceFactory(graph.playbackSource))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(graph.playbackSource, DefaultExtractorsFactory().setConstantBitrateSeekingAlwaysEnabled(true)))
             .setLoadControl(LookAhead.patientLoading(this))
             .setAudioAttributes(
                 AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),
@@ -303,7 +304,8 @@ class PlaybackService : MediaLibraryService() {
             }
             heardMs += (passed * player.playbackParameters.speed).toLong()
             if (++ticks % 15 == 0) save()
-            val length = player.duration
+            // Not known for a song the server converts on the way.
+            val length = player.duration.takeIf { it > 0 } ?: player.currentMediaItem?.queueEntry()?.song?.durationMs ?: 0
             // Half the song, or four minutes of a long one.
             if (!counted && length > 0 && heardMs >= minOf(length / 2, 240_000)) {
                 counted = true

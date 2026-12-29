@@ -44,6 +44,10 @@ class RealServerTest {
         assertArrayEquals("the stream must be the untouched file", original, get(server.streamUrl(songs[0].id)))
         assertTrue(get(server.coverUrl(album.coverId!!)).size > 500)
 
+        val small = get(server.smallUrl(songs[0].id))
+        val rate = small.size * 8L / songs[0].durationMs
+        assertTrue("192 kbit/s, was $rate", rate in 180..205)
+
         // What a speaker fetches by itself, with nothing but the address.
         fun bare(url: okhttp3.HttpUrl) = http.newCall(Request.Builder().url(url).build()).execute().use { it.code to it.body.bytes() }
         assertArrayEquals(original, bare(server.castUrl(songs[0].id, convert = false)).second)

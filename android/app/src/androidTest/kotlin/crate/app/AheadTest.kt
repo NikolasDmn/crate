@@ -5,6 +5,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.datasource.DataSpec
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -102,6 +103,34 @@ class AheadTest {
         } finally {
             graph.settings.change { it.copy(goOn = false) }
             ui.runOnUiThread { ui.model.player.toggle() }
+        }
+    }
+
+    @Test
+    fun smallerFilesOnMobileData() {
+        ui.waitFor(hasTestTag("tab-Home"), 30_000)
+        ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }
+        val song = ui.model.catalog.value!!.songs.firstOrNull { !graph.downloads.copies.value.has(it) && !graph.holds(graph.downloads.key(it.id)) }
+        assertTrue("a song that was not streamed yet", song != null)
+        graph.settings.change { it.copy(smallOnMobile = true) }
+        shell("svc wifi disable")
+        try {
+            val network = ui.activity.getSystemService(android.net.ConnectivityManager::class.java)
+            ui.waitUntil("mobile data", 20_000) { network.activeNetwork != null && network.isActiveNetworkMetered }
+            ui.runOnUiThread { ui.model.player.play(listOf(song!!), 0, "One song") }
+            val key = graph.downloads.key(song!!.id)
+            ui.waitUntil("all of it is here", 30_000) { graph.holds(key) }
+            val size = graph.streamSource.createDataSource().run {
+                try { open(DataSpec.Builder().setUri(songUri(song.id)).setKey(key).build()) } finally { close() }
+            }
+            android.util.Log.i("crate-test", "SMALL $size instead of ${song.sizeBytes} bytes")
+            assertTrue(size in 1..song.sizeBytes / 2)
+            ui.runOnUiThread { ui.model.player.seek(4_000) }
+            var at = 0L
+            ui.waitUntil("it can jump", 10_000) { ui.runOnUiThread { at = ui.model.player.positionMs }; at >= 4_000 }
+        } finally {
+            shell("svc wifi enable")
+            graph.settings.change { it.copy(smallOnMobile = false) }
         }
     }
 

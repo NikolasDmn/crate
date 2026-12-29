@@ -43,6 +43,8 @@ These are still test builds.
   own. Leave a service off here if your music server already sends plays to it.
 - **Works outside the app**: Android Auto (browse, search and voice), a home
   screen widget, headphone buttons, and the phone's own equaliser if it has one.
+- **Saves mobile data**, if you like: big files come as MP3 while you are not on
+  Wi-Fi. Downloads and Wi-Fi always get the file as it is.
 - **Keeps going**, if you like: similar songs from your own library when the queue
   ends. Your server's suggestions come first, then the tags decide.
 - **Sounds the way you like**: a ten band equaliser that each pair of headphones or

@@ -128,6 +128,8 @@ class SubsonicServer(override val session: Session, private val http: OkHttpClie
 
     override fun streamUrl(songId: String) = url(base, session, "stream", "id" to songId, "format" to "raw")
 
+    override fun smallUrl(songId: String) = url(base, session, "stream", "id" to songId, "format" to "mp3", "maxBitRate" to "192")
+
     override fun castUrl(songId: String, convert: Boolean) =
         if (!convert) streamUrl(songId) else url(base, session, "stream", "id" to songId, "format" to "mp3", "maxBitRate" to "320")
 
