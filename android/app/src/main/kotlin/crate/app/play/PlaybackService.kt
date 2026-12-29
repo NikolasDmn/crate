@@ -32,7 +32,10 @@ import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.SettableFuture
 import crate.app.MainActivity
 import crate.app.graph
+import crate.app.has
 import crate.core.Heard
+import crate.core.ServerError
+import crate.core.Similar
 import crate.core.Tone
 import crate.core.Catalog
 import crate.core.isVideo
@@ -78,6 +81,7 @@ class PlaybackService : MediaLibraryService() {
     private var account = ""
 
     private val shaper = Shaper()
+    private var askedFor: String? = null
     private var fade = 1f
     private var heardMs = 0L
     private var counted = false
@@ -210,6 +214,34 @@ class PlaybackService : MediaLibraryService() {
 
     private var sharesQueue = true
 
+    // --- After the queue ---
+
+    /** Adds similar songs once the last one plays. Whatever was added by hand meanwhile stays in front. */
+    private suspend fun goOn() {
+        val library = graph.store.value?.catalog?.value ?: return
+        val last = player.currentMediaItem?.queueEntry()?.takeIf { !it.song.isVideo } ?: return
+        val owner = account
+        val offline = graph.sync.state.value.noServer
+        val suggested = if (offline) emptyList() else try {
+            withTimeoutOrNull(15_000) { graph.server?.similar(last.song.id, 40) }.orEmpty()
+        } catch (e: ServerError) {
+            emptyList()
+        }
+        val heard = List(player.mediaItemCount) { player.getMediaItemAt(it) }.mapNotNull { it.queueEntry()?.song }
+        val copies = graph.downloads.copies.value
+        val more = withContext(Dispatchers.Default) {
+            Similar.pick(library, heard, suggested, MORE) { !offline || copies.has(it) }
+        }
+        // Everything may have changed while the server was thinking.
+        if (account != owner || !atTheEnd() || player.currentMediaItem?.queueEntry()?.entry != last.entry) return
+        val place = List(player.mediaItemCount) { player.getMediaItemAt(it).queueEntry()?.place ?: 0.0 }.max()
+        player.addMediaItems(more.mapIndexed { i, song -> ready(song.toMediaItem(place + i + 1, "Similar songs")) })
+    }
+
+    private fun atTheEnd() = graph.settings.choices.value.goOn && !casting && player.mediaItemCount > 0 &&
+        player.currentMediaItemIndex == player.mediaItemCount - 1 && player.repeatMode == Player.REPEAT_MODE_OFF &&
+        SleepTimer.sleep.value != Sleep.EndOfSong
+
     // --- Remembering the queue ---
 
     private fun restore(saved: SavedQueue?) {
@@ -263,6 +295,12 @@ class PlaybackService : MediaLibraryService() {
             val passed = now - before
             before = now
             if (!player.isPlaying) continue
+            // Asked once for each song that turns out to be the last.
+            val entry = player.currentMediaItem?.queueEntry()?.entry
+            if (entry != askedFor && atTheEnd()) {
+                askedFor = entry
+                scope.launch { goOn() }
+            }
             heardMs += (passed * player.playbackParameters.speed).toLong()
             if (++ticks % 15 == 0) save()
             val length = player.duration
@@ -527,6 +565,7 @@ class PlaybackService : MediaLibraryService() {
     companion object {
         private const val FADE_MS = 12_000L
         private const val FADE_STEPS = 24
+        private const val MORE = 20
         private const val LONGEST_SHARED = 300
 
         @VisibleForTesting

@@ -80,6 +80,13 @@ class JellyfinServer(
         send("POST", url("UserPlayedItems/$songId", "userId" to session.userId, "datePlayed" to Instant.ofEpochMilli(atMs).toString()))
     }
 
+    override suspend fun similar(songId: String, count: Int): List<String> = try {
+        val answer = send("GET", url("Items/$songId/InstantMix", "userId" to session.userId, "limit" to "$count"))
+        (answer?.jsonObject?.get("Items") as? JsonArray).orEmpty().mapNotNull { it.jsonObject.str("Id") }
+    } catch (e: ServerError.Gone) {
+        emptyList()
+    }
+
     override suspend fun lyrics(songId: String): List<LyricLine> = try {
         val lines = send("GET", url("Audio/$songId/Lyrics"))!!.jsonObject["Lyrics"] as? JsonArray
         lines.orEmpty().map { it.jsonObject }.map { LyricLine(it.str("Text").orEmpty(), it.long("Start")?.div(10_000)) }

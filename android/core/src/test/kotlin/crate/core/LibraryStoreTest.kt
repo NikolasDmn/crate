@@ -189,6 +189,7 @@ class LibraryStoreTest {
         override suspend fun reportPlay(songId: String, atMs: Long) {
             online { if (songs.none { it.id == songId }) throw ServerError.Gone() else plays += songId to atMs }
         }
+        override suspend fun similar(songId: String, count: Int) = emptyList<String>()
         override suspend fun lyrics(songId: String) = emptyList<LyricLine>()
         override fun streamUrl(songId: String) = "https://x/".toHttpUrl()
         override fun castUrl(songId: String, convert: Boolean) = "https://x/".toHttpUrl()

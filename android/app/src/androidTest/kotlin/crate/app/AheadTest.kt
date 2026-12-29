@@ -88,6 +88,24 @@ class AheadTest {
     }
 
     @Test
+    fun musicGoesOnWhenAskedTo() {
+        ui.waitFor(hasTestTag("tab-Home"), 30_000)
+        ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }
+        val song = ui.model.catalog.value!!.songs.first { it.album == "Paper Moons" }
+        graph.settings.change { it.copy(goOn = true) }
+        try {
+            ui.runOnUiThread { ui.model.player.play(listOf(song), 0, "One song") }
+            ui.waitUntil("more songs", 30_000) { ui.model.player.queue.value.entries.size > 1 }
+            val more = ui.model.player.queue.value.entries.drop(1)
+            assertTrue(more.all { it.from == "Similar songs" && it.song.id != song.id })
+            ui.waitUntil("the next one plays", 20_000) { ui.model.player.now.value?.song?.id == more.first().song.id }
+        } finally {
+            graph.settings.change { it.copy(goOn = false) }
+            ui.runOnUiThread { ui.model.player.toggle() }
+        }
+    }
+
+    @Test
     fun theNextSongsPlayWithoutAConnection() {
         ui.waitFor(hasTestTag("tab-Home"), 30_000)
         ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }
