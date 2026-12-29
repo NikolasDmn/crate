@@ -79,6 +79,7 @@ fun SongSheets(model: AppModel) {
     model.menu?.let { SongMenuSheet(model) }
     model.batch?.let { BatchSheet(model, it) }
     model.adding?.let { AddSheet(model) }
+    if (model.ordering) OrderSheet(model)
 }
 
 @Composable
