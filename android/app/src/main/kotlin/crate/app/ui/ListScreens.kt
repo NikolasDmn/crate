@@ -45,6 +45,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -179,7 +180,12 @@ fun AlbumScreen(model: AppModel, album: Album) {
 @Composable
 private fun TrackLine(model: AppModel, song: Song, albumArtist: String, current: Boolean, copy: PhoneCopy?, play: () -> Unit) = Row(
     Modifier.fillMaxWidth().swipesToQueue { model.queue(song) }.heightIn(min = 56.dp)
-        .combinedClickable(role = Role.Button, onClickLabel = "Play", onLongClick = { model.menu = SongMenu(song) }, onClick = play)
+        .then(model.selected.let { all -> if (all.isEmpty()) Modifier else Modifier.semantics { selected = all.any { it.id == song.id } } })
+        .combinedClickable(
+            role = Role.Button, onClickLabel = if (model.selected.isEmpty()) "Play" else "Select",
+            onLongClick = { if (model.selected.isEmpty()) model.menu = SongMenu(song) else model.select(song) },
+            onClick = { if (model.selected.isEmpty()) play() else model.select(song) },
+        )
         .padding(start = 16.dp),
     verticalAlignment = Alignment.CenterVertically,
 ) {
@@ -190,7 +196,8 @@ private fun TrackLine(model: AppModel, song: Song, albumArtist: String, current:
     }
     CopyMark(copy)
     Label(clock(song.durationMs), Modifier.padding(start = 10.dp), 14.sp, color = Muted)
-    IconButton(R.drawable.ic_more, "More for ${song.title}", { model.menu = SongMenu(song) }, color = Muted, icon = 22.dp)
+    if (model.selected.isNotEmpty()) PickMark(model.selected.any { it.id == song.id })
+    else IconButton(R.drawable.ic_more, "More for ${song.title}", { model.menu = SongMenu(song) }, color = Muted, icon = 22.dp)
 }
 
 // --- Playlist ---

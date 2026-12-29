@@ -6,6 +6,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -211,12 +212,16 @@ fun Line(
 
 /** A song in any list, with its state on this phone and its menu. */
 @Composable
-fun SongLine(model: AppModel, song: Song, copy: PhoneCopy?, playing: Boolean, menu: SongMenu = SongMenu(song), play: () -> Unit) =
+fun SongLine(model: AppModel, song: Song, copy: PhoneCopy?, playing: Boolean, menu: SongMenu = SongMenu(song), play: () -> Unit) {
+    val picking = model.selected.isNotEmpty()
+    val picked = picking && model.selected.any { it.id == song.id }
     Line(
-        song.title, song.artist, play, Modifier.swipesToQueue { model.queue(song) }, if (playing) Accent else Paper, onLongClick = { model.menu = menu },
+        song.title, song.artist, if (picking) ({ model.select(song) }) else play,
+        Modifier.swipesToQueue { model.queue(song) }.then(if (picking) Modifier.semantics { selected = picked } else Modifier),
+        if (playing) Accent else Paper, onLongClick = { if (picking) model.select(song) else model.menu = menu },
         end = {
             CopyMark(copy)
-            IconButton(R.drawable.ic_more, "More for ${song.title}", { model.menu = menu }, color = Muted, icon = 22.dp)
+            if (picking) PickMark(picked) else IconButton(R.drawable.ic_more, "More for ${song.title}", { model.menu = menu }, color = Muted, icon = 22.dp)
         },
     ) {
         CoverArt(song.coverId)
@@ -225,6 +230,15 @@ fun SongLine(model: AppModel, song: Song, copy: PhoneCopy?, playing: Boolean, me
             PlayingBars(now?.isPlaying == true)
         }
     }
+}
+
+/** The circle that says whether a song is picked. It takes the place of the song's menu. */
+@Composable
+fun PickMark(picked: Boolean) = Box(Modifier.size(48.dp), Alignment.Center) {
+    val shape = Modifier.size(22.dp).clip(CircleShape)
+    if (picked) Box(shape.background(Accent), Alignment.Center) { Icon(R.drawable.ic_check, null, color = Ground, size = 16.dp) }
+    else Box(shape.border(2.dp, Muted, CircleShape))
+}
 
 @Composable
 fun CopyMark(copy: PhoneCopy?) {

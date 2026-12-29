@@ -92,9 +92,13 @@ private fun BatchSheet(model: AppModel, batch: Batch) {
                 Label(songs(batch.songs.size), size = 14.sp, color = Muted)
             }
         }
-        SheetRow(R.drawable.ic_play_next, "Play next") { close(); model.player.playNext(batch.songs); model.say("Plays next") }
-        SheetRow(R.drawable.ic_queue, "Add to queue") { close(); model.player.addToQueue(batch.songs); model.say("Added to the queue") }
-        SheetRow(R.drawable.ic_add_to_playlist, "Add to playlist") { close(); model.adding = batch.songs }
+        fun done() {
+            if (batch.picked) model.selected = emptyList()
+            close()
+        }
+        SheetRow(R.drawable.ic_play_next, "Play next") { done(); model.player.playNext(batch.songs); model.say("Plays next") }
+        SheetRow(R.drawable.ic_queue, "Add to queue") { done(); model.player.addToQueue(batch.songs); model.say("Added to the queue") }
+        SheetRow(R.drawable.ic_add_to_playlist, "Add to playlist") { done(); model.adding = batch.songs }
     }
 }
 
@@ -122,6 +126,7 @@ private fun SongMenuSheet(model: AppModel) {
             SheetRow(R.drawable.ic_play_next, "Play next") { close(); model.player.playNext(listOf(song)); model.say("Plays next") }
             SheetRow(R.drawable.ic_queue, "Add to queue") { close(); model.player.addToQueue(listOf(song)); model.say("Added to the queue") }
             SheetRow(R.drawable.ic_add_to_playlist, "Add to playlist") { close(); model.adding = listOf(song) }
+            SheetRow(R.drawable.ic_check, "Select several") { close(); model.select(song) }
             if (menu.playlistId != null) {
                 SheetRow(R.drawable.ic_close, "Remove from this playlist") { close(); model.removeFrom(menu.playlistId, menu.index, song.id) }
             }

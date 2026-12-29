@@ -64,7 +64,13 @@ enum class Order(val label: String) { NAME("By name"), ARTIST("By artist"), NEWE
 data class SongMenu(val song: Song, val playlistId: String? = null, val index: Int = -1)
 
 /** Several songs that go by one name, such as an album, with its menu open. */
-data class Batch(val name: String, val songs: List<Song>, val coverId: String? = songs.firstNotNullOfOrNull { it.coverId })
+data class Batch(
+    val name: String,
+    val songs: List<Song>,
+    val coverId: String? = songs.firstNotNullOfOrNull { it.coverId },
+    /** Picked one by one. The picking ends once something was done with them. */
+    val picked: Boolean = false,
+)
 
 /** A short message at the bottom, with a way back when there is one. */
 data class Note(val text: String, val undo: (() -> Unit)? = null)
@@ -87,6 +93,13 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
     var menu by mutableStateOf<SongMenu?>(null)
 
     var batch by mutableStateOf<Batch?>(null)
+
+    /** Songs being picked one by one, in the order they were picked. While there are any, a tap picks or drops a song. */
+    var selected by mutableStateOf(emptyList<Song>())
+
+    fun select(song: Song) {
+        selected = if (selected.any { it.id == song.id }) selected.filterNot { it.id == song.id } else selected + song
+    }
 
     /** Songs waiting for a playlist to be picked. */
     var adding by mutableStateOf<List<Song>?>(null)
