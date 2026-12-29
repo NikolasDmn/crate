@@ -3,6 +3,7 @@ package crate.app.ui
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -232,13 +233,13 @@ private fun tileWidth() = if (room() == Room.PHONE) 138.dp else 172.dp
 fun AlbumRow(model: AppModel, albums: List<Album>) {
     val width = tileWidth()
     LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        items(albums, key = { it.id }) { album -> AlbumTile(album, Modifier.width(width)) { model.open(Page.OfAlbum(album)) } }
+        items(albums, key = { it.id }) { album -> AlbumTile(album, Modifier.width(width), onLongClick = { model.albumMenu(album) }) { model.open(Page.OfAlbum(album)) } }
     }
 }
 
 @Composable
-fun AlbumTile(album: Album, modifier: Modifier = Modifier, about: String = album.artist, onClick: () -> Unit) =
-    Column(modifier.clickable(role = Role.Button, onClick = onClick)) {
+fun AlbumTile(album: Album, modifier: Modifier = Modifier, about: String = album.artist, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) =
+    Column(modifier.combinedClickable(role = Role.Button, onLongClick = onLongClick, onClick = onClick)) {
         CoverArt(album.coverId, Modifier.fillMaxWidth())
         Label(album.name, Modifier.padding(top = 6.dp), 14.sp, FontWeight.SemiBold)
         Label(about, size = 13.sp, color = Muted)

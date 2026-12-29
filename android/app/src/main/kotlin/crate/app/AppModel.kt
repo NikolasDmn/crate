@@ -63,6 +63,9 @@ enum class Order(val label: String) { NAME("By name"), ARTIST("By artist"), NEWE
 /** The song a menu is open for, and the playlist it was opened in. */
 data class SongMenu(val song: Song, val playlistId: String? = null, val index: Int = -1)
 
+/** Several songs that go by one name, such as an album, with its menu open. */
+data class Batch(val name: String, val songs: List<Song>, val coverId: String? = songs.firstNotNullOfOrNull { it.coverId })
+
 /** A short message at the bottom, with a way back when there is one. */
 data class Note(val text: String, val undo: (() -> Unit)? = null)
 
@@ -83,6 +86,8 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
     var lyricsOpen by mutableStateOf(false)
     var menu by mutableStateOf<SongMenu?>(null)
 
+    var batch by mutableStateOf<Batch?>(null)
+
     /** Songs waiting for a playlist to be picked. */
     var adding by mutableStateOf<List<Song>?>(null)
 
@@ -94,6 +99,12 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
     var note by mutableStateOf<Note?>(null)
         private set
     private var noteTimer: Job? = null
+
+    /** The menu for an album that is not open, from a long press on its cover. */
+    fun albumMenu(album: Album) {
+        val songs = catalog.value?.songsOf(album).orEmpty()
+        if (songs.isNotEmpty()) batch = Batch(album.name, songs, album.coverId)
+    }
 
     fun say(text: String, undo: (() -> Unit)? = null) {
         note = Note(text, undo)
