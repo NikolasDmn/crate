@@ -367,7 +367,7 @@ silently skipped if unconfigured.
 | `AUDIO_QUALITY` | `320k` | The bitrate when converting to MP3. |
 | `RSGAIN_MODE` | `track` | `track` or `album` loudness normalization. |
 | `PLAYLIST_ALBUMARTIST` | `crate` | Albumartist stamped on every pool file, walling the pool off from your own library in Jellyfin's views. |
-| `MUSICBRAINZ_LOOKUP` | `true` | Best-effort metadata enrichment. Rate-limited, never blocks a download. |
+| `MUSICBRAINZ_LOOKUP` | `true` | Take MusicBrainz's spelling of an artist's name. It never changes who the artist is, and never blocks a download. |
 | `MUSICBRAINZ_CONTACT` | `crate-app (no-contact-configured)` | Contact string MusicBrainz asks automated clients for. |
 | `MUSICBRAINZ_TIMEOUT_SECONDS` | `5.0` | Per-lookup timeout. |
 | `PRUNE_REMOVED` | `false` | If `true`, a pool file that no playlist references any more is deleted on the next sync. A file that is on any playlist on your music server that crate doesn't manage is kept, and if the server can't be asked nothing is deleted. |

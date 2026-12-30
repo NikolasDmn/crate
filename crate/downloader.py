@@ -62,6 +62,9 @@ class DownloadedTrack:
     # "is this the same song?" -- title+artist alone matches four unrelated
     # tracks called "So What" in a real 6k-track library.
     duration_ms: int | None = None
+    # The artist when YouTube itself names one (see credited_artist). `artist`
+    # may only be whoever uploaded the video.
+    credited: str | None = None
 
 
 @dataclass
@@ -133,16 +136,21 @@ def remove_from_archive(video_id: str) -> None:
     archive_path.write_text("\n".join(kept) + ("\n" if kept else ""))
 
 
+def credited_artist(e: dict) -> str | None:
+    """The artist according to YouTube: its music metadata, or a channel that
+    is the artist's own ("Artist - Topic", "ArtistVEVO")."""
+    artists = e.get("artists")
+    named = e.get("artist") or (artists[0] if isinstance(artists, list) and artists else None)
+    if named:
+        return strip_channel_suffix(named)
+    channel = e.get("channel") or e.get("uploader")
+    stripped = strip_channel_suffix(channel)
+    return stripped if stripped != channel else None
+
+
 def channel_artist(e: dict) -> str | None:
     """Best guess at an entry's artist from yt-dlp's metadata."""
-    artists = e.get("artists")
-    raw = (
-        e.get("artist")
-        or (artists[0] if isinstance(artists, list) and artists else None)
-        or e.get("channel")
-        or e.get("uploader")
-    )
-    return strip_channel_suffix(raw)
+    return credited_artist(e) or strip_channel_suffix(e.get("channel") or e.get("uploader"))
 
 
 def list_playlist_entries(url: str) -> list[PlaylistEntry]:
@@ -278,6 +286,7 @@ def _batch_from_entries(entries: list, previously_archived: set[str]) -> BatchRe
                 path=path,
                 title=entry.get("track") or entry.get("title") or path.stem,
                 artist=channel_artist(entry),
+                credited=credited_artist(entry),
                 track_number=entry.get("playlist_index") or idx,
                 video_id=entry.get("id") or "",
             )
