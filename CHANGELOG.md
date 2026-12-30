@@ -8,6 +8,8 @@ All notable changes to this project are documented here. Format follows
 
 ### Added
 
+- `crate artists list`, `apply` and `undo` correct wrong artist names on songs
+  already downloaded. Only the rows you approve change.
 - The Android app can play a whole album, artist, genre or mix next, or add it to
   the queue. Hold an album's cover for the same.
 - Swipe a song to the right to add it to the queue.

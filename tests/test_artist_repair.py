@@ -1,0 +1,91 @@
+import io
+import shutil
+import subprocess
+
+import pytest
+from typer.testing import CliRunner
+
+from crate import artist_repair, audiofile, db, tagging
+from crate.cli import app
+from crate.config import settings
+
+pytestmark = pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs ffmpeg")
+
+
+def _song(video_id, title, tag, recorded, managed=True):
+    settings.pool_dir.mkdir(parents=True, exist_ok=True)
+    path = settings.pool_dir / f"{video_id} [{video_id}].mp3"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=duration=1", str(path)], check=True)
+    if managed:
+        tagging.mark_pool_track(path, video_id)
+    audiofile.write_tags(path, title=title, artist=tag)
+    with db.get_conn() as conn:
+        db.record_pool_track(conn, video_id, str(path), title=title, artist=recorded)
+    return path
+
+
+def _state(video_id, path):
+    with db.get_conn() as conn:
+        return audiofile.read_tags(path)[1], db.get_pool_track(conn, video_id)["artist"]
+
+
+def _listing(rows):
+    out = io.StringIO()
+    artist_repair.write_list(rows, out)
+    out.seek(0)
+    return out
+
+
+@pytest.fixture
+def songs(music_root):
+    return {
+        "mb": _song("mb", "Thesis", "Mathematicus", "Yoko Takahashi"),
+        "up": _song("up", "Beck - Loser", "Some Uploader", "Some Uploader"),
+        "ok": _song("ok", "Song", "Beyoncé", "beyonce"),
+        "mine": _song("mine", "Song", "Someone", "Else", managed=False),
+    }
+
+
+def test_list_names_suspects_and_changes_nothing(songs):
+    before = {k: p.read_bytes() for k, p in songs.items()}
+    rows = artist_repair.suspects()
+    assert {(r["video_id"], r["new_artist"], r["apply"]) for r in rows} == {
+        ("mb", "Yoko Takahashi", ""),
+        ("up", "Beck", ""),
+    }
+    assert {k: p.read_bytes() for k, p in songs.items()} == before
+
+
+def test_only_approved_rows_change_and_undo_restores_them(songs):
+    rows = artist_repair.suspects()
+    for row in rows:
+        row["apply"] = "yes" if row["video_id"] == "mb" else ""
+    assert artist_repair.apply(_listing(rows)) == (1, [])
+    assert _state("mb", songs["mb"]) == ("Yoko Takahashi", "Yoko Takahashi")
+    assert _state("up", songs["up"]) == ("Some Uploader", "Some Uploader")
+
+    assert artist_repair.undo() == (1, [])
+    assert _state("mb", songs["mb"]) == ("Mathematicus", "Yoko Takahashi")
+    assert artist_repair.undo() == (0, [])
+
+
+def test_a_later_hand_edit_is_never_overwritten(songs):
+    rows = [r | {"apply": "yes"} for r in artist_repair.suspects()]
+    audiofile.write_tags(songs["up"], artist="Hand Edit")
+    changed, skipped = artist_repair.apply(_listing(rows))
+    assert changed == 1 and len(skipped) == 1
+
+    audiofile.write_tags(songs["mb"], artist="Hand Edit")
+    restored, skipped = artist_repair.undo()
+    assert restored == 0 and len(skipped) == 1
+    assert audiofile.read_tags(songs["mb"])[1] == "Hand Edit"
+
+
+def test_command_line_round_trip(songs, tmp_path):
+    runner = CliRunner()
+    listed = runner.invoke(app, ["artists", "list"])
+    assert listed.exit_code == 0 and "Mathematicus" in listed.stdout
+    file = tmp_path / "list.tsv"
+    file.write_text(listed.stdout.replace("\n\tmb\t", "\nyes\tmb\t"), encoding="utf-8")
+    assert "1 song(s) retagged" in runner.invoke(app, ["artists", "apply", str(file)]).stdout
+    assert "1 song(s) restored" in runner.invoke(app, ["artists", "undo"]).stdout
