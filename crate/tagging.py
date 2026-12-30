@@ -3,19 +3,18 @@ from __future__ import annotations
 import contextlib
 import logging
 import socket
+import unicodedata
 from pathlib import Path
 
 import musicbrainzngs
 
-from . import audiofile
+from . import audiofile, matching
 from .config import settings
 from .downloader import DownloadedTrack
 
 log = logging.getLogger(__name__)
 
 musicbrainzngs.set_useragent("crate", "0.1", settings.musicbrainz_contact)
-
-_MB_MATCH_THRESHOLD = 85
 
 
 def split_title(raw: str) -> tuple[str | None, str]:
@@ -29,18 +28,36 @@ def split_title(raw: str) -> tuple[str | None, str]:
     return None, raw
 
 
-def apply_basic_tags(track: DownloadedTrack) -> None:
-    """Quick-and-dirty tag pass: title, artist (parsed if needed), track number.
+def _spelling_key(name: str) -> str:
+    """A name without case, punctuation, spacing or Latin accents. Keeps every
+    script, unlike matching.normalize."""
+    decomposed = unicodedata.normalize("NFKD", name)
+    return "".join(c for c in decomposed.casefold() if c.isalnum() and not "\u0300" <= c <= "\u036f")
 
-    Intentionally not a full library-grade tagging pass -- yt-dlp's own
-    FFmpegMetadata postprocessor already wrote most of this; this just fills
-    gaps and normalizes artist when yt-dlp only had a channel/uploader name.
+
+def apply_basic_tags(track: DownloadedTrack) -> None:
+    """Quick-and-dirty tag pass: title, artist, track number.
+
+    The artist is the one YouTube credits, else the one the title names
+    ("Artist - Title"), else the uploading channel. The choice is left on
+    `track.artist`, so the database records what the file says.
     """
     parsed_artist, parsed_title = split_title(track.title)
-    artist = track.artist or parsed_artist or "Unknown Artist"
-    title = parsed_title if parsed_artist else track.title
+    if track.credited:
+        artist = track.credited
+        # A dash is only an "Artist - " prefix if it names this artist;
+        # otherwise it belongs to the title ("Song - Remastered").
+        prefixed = parsed_artist and (
+            _spelling_key(parsed_artist) == _spelling_key(artist)
+            or matching.artists_overlap(parsed_artist, artist)
+        )
+    else:
+        artist = parsed_artist or track.artist
+        prefixed = bool(parsed_artist)
+    title = parsed_title if prefixed else track.title
+    track.artist = artist
 
-    tags = {audiofile.TITLE: title, audiofile.ARTIST: artist}
+    tags = {audiofile.TITLE: title, audiofile.ARTIST: artist or "Unknown Artist"}
     if track.track_number:
         tags[audiofile.TRACK] = str(track.track_number)
     audiofile.write_tags(track.path, **tags)
@@ -57,47 +74,41 @@ def _timeout(seconds: float):
 
 
 def enrich_with_musicbrainz(track: DownloadedTrack) -> None:
-    """Best-effort MusicBrainz lookup to fill in artist/album/cover art.
+    """Take MusicBrainz's spelling of the artist, if it is the same artist.
 
-    Silently no-ops on any failure or low-confidence match -- a lot of this
-    content (rips, live sets, mix-only uploads) simply won't have a clean
-    MusicBrainz entry, and that's fine; basic tags from apply_basic_tags
-    already cover the baseline.
+    Never a different one: the search matches any of its words, and the top
+    hit always scores 100 however poor it is, so it may be another song or a
+    cover. Silently does nothing on any failure.
     """
-    if not settings.musicbrainz_lookup:
+    if not settings.musicbrainz_lookup or not track.artist:
         return
 
     parsed_artist, parsed_title = split_title(track.title)
-    artist = track.artist or parsed_artist
     query_title = parsed_title if parsed_artist else track.title
 
     try:
         with _timeout(settings.musicbrainz_timeout_seconds):
             result = musicbrainzngs.search_recordings(
-                recording=query_title, artist=artist or "", limit=1
+                recording=query_title, artist=track.artist, limit=1
             )
     except Exception as exc:  # noqa: BLE001 -- best-effort, never blocks the batch
         log.debug("musicbrainz lookup failed for %r: %s", track.title, exc)
         return
 
     recordings = result.get("recording-list") or []
-    if not recordings:
+    credits = recordings[0].get("artist-credit") if recordings else None
+    if not credits:
         return
-    best = recordings[0]
-    score = int(best.get("ext:score", 0))
-    if score < _MB_MATCH_THRESHOLD:
-        return
-
-    mb_artist = None
-    if best.get("artist-credit"):
-        mb_artist = best["artist-credit"][0].get("artist", {}).get("name")
-    if not mb_artist:
+    mb_artist = credits[0].get("artist", {}).get("name")
+    if not mb_artist or _spelling_key(mb_artist) != _spelling_key(track.artist):
         return
 
     try:
         audiofile.write_tags(track.path, artist=mb_artist)
     except Exception as exc:  # noqa: BLE001
         log.debug("failed writing MB-enriched tags for %r: %s", track.path, exc)
+        return
+    track.artist = mb_artist
 
 
 def mark_pool_track(path: Path, video_id: str) -> None:
@@ -115,8 +126,8 @@ def mark_pool_track(path: Path, video_id: str) -> None:
     playlist in turn and flip-flop on every sync. Album stays whatever the
     source claimed; playlists are expressed as .m3u files, not fake albums.
 
-    No MusicBrainz UFID either: enrichment picks recording-list[0] on a >=85
-    score, which is demonstrably wrong at recording granularity, and a bogus
+    No MusicBrainz UFID either: enrichment takes the top search hit, which is
+    often the wrong recording, and a bogus
     id surfaced by Jellyfin as authoritative ProviderIds would manufacture
     false match confirmations later.
     """
