@@ -5,7 +5,7 @@ import sys
 
 import typer
 
-from . import __version__, core, daily, db, m3u, media, migration
+from . import __version__, artist_repair, core, daily, db, m3u, media, migration
 from .config import settings
 
 logging.basicConfig(level=settings.log_level)
@@ -15,6 +15,8 @@ sync_app = typer.Typer(help="Manage per-playlist sync state")
 app.add_typer(sync_app, name="sync")
 daily_app = typer.Typer(help="Daily mixes from ListenBrainz")
 app.add_typer(daily_app, name="daily")
+artists_app = typer.Typer(help="Correct wrong artist names on downloaded songs")
+app.add_typer(artists_app, name="artists")
 
 
 def _print_version(value: bool) -> None:
@@ -343,6 +345,32 @@ def history(playlist_name: str, limit: int = 20) -> None:
             typer.echo(
                 f"{when} -- added {run['added']}, skipped {run['skipped']}, failed {run['failed']}"
             )
+
+
+@artists_app.command("list")
+def artists_list() -> None:
+    """Print songs whose artist looks wrong, as a tab-separated list. Changes no song."""
+    rows = artist_repair.suspects()
+    artist_repair.write_list(rows, sys.stdout)
+    typer.echo(f"{len(rows)} song(s) listed", err=True)
+
+
+@artists_app.command("apply")
+def artists_apply(listing: typer.FileText = typer.Argument(..., help="The list, or - for stdin")) -> None:
+    """Retag the rows you marked "yes" in the apply column."""
+    changed, skipped = artist_repair.apply(listing)
+    for line in skipped:
+        typer.echo(line, err=True)
+    typer.echo(f"{changed} song(s) retagged, {len(skipped)} skipped. 'crate artists undo' puts them back.")
+
+
+@artists_app.command("undo")
+def artists_undo() -> None:
+    """Put back every artist name that 'apply' replaced."""
+    restored, skipped = artist_repair.undo()
+    for line in skipped:
+        typer.echo(line, err=True)
+    typer.echo(f"{restored} song(s) restored, {len(skipped)} skipped")
 
 
 @daily_app.command("preview")

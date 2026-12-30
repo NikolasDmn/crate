@@ -78,6 +78,15 @@ CREATE TABLE IF NOT EXISTS runs (
 -- A song appears here exactly once regardless of how many playlists use
 -- it, which is what makes cross-playlist duplicates structurally
 -- impossible rather than something to detect and clean up afterwards.
+-- What an artist repair replaced, so it can be undone.
+CREATE TABLE IF NOT EXISTS artist_fixes (
+    video_id     TEXT PRIMARY KEY,
+    old_tag      TEXT NOT NULL,
+    old_recorded TEXT,
+    new_artist   TEXT NOT NULL,
+    fixed_at     TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS pool_tracks (
     video_id    TEXT PRIMARY KEY,
     path        TEXT NOT NULL,
@@ -555,6 +564,30 @@ def record_pool_track(
         "  artist = excluded.artist, duration_ms = excluded.duration_ms",
         (video_id, path, title, artist, duration_ms, _now()),
     )
+
+
+def set_pool_artist(conn: sqlite3.Connection, video_id: str, artist: Optional[str]) -> None:
+    conn.execute("UPDATE pool_tracks SET artist = ? WHERE video_id = ?", (artist, video_id))
+
+
+def record_artist_fix(
+    conn: sqlite3.Connection, video_id: str, old_tag: str, old_recorded: Optional[str], new: str
+) -> None:
+    # Fixing a song twice keeps the values from before the first fix.
+    conn.execute(
+        "INSERT INTO artist_fixes (video_id, old_tag, old_recorded, new_artist, fixed_at) "
+        "VALUES (?, ?, ?, ?, ?) "
+        "ON CONFLICT(video_id) DO UPDATE SET new_artist = excluded.new_artist",
+        (video_id, old_tag, old_recorded, new, _now()),
+    )
+
+
+def list_artist_fixes(conn: sqlite3.Connection) -> list[dict]:
+    return [dict(r) for r in conn.execute("SELECT * FROM artist_fixes ORDER BY fixed_at")]
+
+
+def delete_artist_fix(conn: sqlite3.Connection, video_id: str) -> None:
+    conn.execute("DELETE FROM artist_fixes WHERE video_id = ?", (video_id,))
 
 
 def pool_tracks_missing_metadata(conn: sqlite3.Connection) -> list[dict]:

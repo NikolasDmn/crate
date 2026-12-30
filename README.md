@@ -496,6 +496,12 @@ crate fingerprint-index [--delay SECONDS]
     Fingerprint library songs that aren't indexed yet, in the foreground.
     The running app already does this daily. See Fingerprint matching.
 
+crate artists list | apply FILE | undo
+    Correct wrong artist names. list prints suspects as a tab-separated
+    file and changes no song. Write yes in the apply column of the rows
+    you agree with (new_artist can be edited), then apply that file. Only
+    those artist tags change, no file moves, and undo puts them back.
+
 crate migrate [--dry-run] [--rollback]
     Inspect or recover the 0.2.x -> 0.3.0 storage migration. The
     migration itself runs automatically at startup.
