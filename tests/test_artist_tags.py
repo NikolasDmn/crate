@@ -8,7 +8,7 @@ import musicbrainzngs
 import pytest
 
 from crate import audiofile, tagging
-from crate.downloader import DownloadedTrack, _batch_from_entries
+from crate.downloader import _batch_from_entries
 
 pytestmark = pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs ffmpeg")
 

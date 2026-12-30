@@ -79,7 +79,6 @@ All notable changes to this project are documented here. Format follows
   listed first replaced the real one. It may now only change the spelling.
 - A video titled "Artist - Title" from someone else's channel now gets the
   artist from the title, not the uploader's name.
-
 - The play, pause and skip buttons that launchers such as Niagara show for the
   playing app now work with the Android app.
 - In the Android app, forms use all the room above the keyboard, and a Jellyfin
