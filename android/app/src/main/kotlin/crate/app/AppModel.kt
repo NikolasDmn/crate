@@ -14,6 +14,7 @@ import crate.app.data.PhoneCopy
 import crate.app.data.Recent
 import crate.app.data.digest
 import crate.app.play.PlayerLink
+import crate.app.play.QueueEntry
 import crate.core.Album
 import crate.core.Catalog
 import crate.core.Home
@@ -127,6 +128,14 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
     fun albumMenu(album: Album) {
         val songs = catalog.value?.songsOf(album).orEmpty()
         if (songs.isNotEmpty()) batch = Batch(album.name, songs, album.coverId)
+    }
+
+    /** Takes a song off the queue, with a way back: the button sits right under a thumb. */
+    fun unqueue(entry: QueueEntry) {
+        val at = player.queue.value.upcoming.indexOfFirst { it.entry == entry.entry }
+        if (at < 0) return
+        player.remove(entry)
+        say("Removed ${entry.song.title}") { player.putBack(entry, at) }
     }
 
     fun queue(song: Song) {
