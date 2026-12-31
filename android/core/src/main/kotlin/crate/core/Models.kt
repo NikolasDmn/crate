@@ -38,7 +38,14 @@ data class Song(
     /** By this person, on any device the server counts. */
     val plays: Int = 0,
     val playedAt: Long = 0,
-)
+) {
+    /** False for a loose song, which has no album to go to. */
+    val hasAlbum get() = !albumId.startsWith(LOOSE_ALBUM)
+
+    companion object {
+        const val LOOSE_ALBUM = "loose:"
+    }
+}
 
 @Serializable
 data class Playlist(

@@ -151,7 +151,7 @@ private fun SongMenuSheet(model: AppModel) {
                 }
             }
             val album = catalog?.album(song.albumId) ?: Album(song.albumId, song.album, song.albumArtist, coverId = song.coverId)
-            SheetRow(R.drawable.ic_album, "Go to album", song.album.take(24)) { model.open(Page.OfAlbum(album)) }
+            if (song.hasAlbum) SheetRow(R.drawable.ic_album, "Go to album", song.album.take(24)) { model.open(Page.OfAlbum(album)) }
             SheetRow(R.drawable.ic_artist, "Go to artist", song.albumArtist.take(24)) { model.open(Page.OfArtist(song.albumArtist)) }
             SheetRow(R.drawable.ic_info, "Details", song.format?.uppercase().orEmpty()) { close(); model.details = song }
         }
