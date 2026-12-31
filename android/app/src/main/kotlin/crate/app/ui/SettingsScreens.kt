@@ -1,5 +1,7 @@
 package crate.app.ui
 
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -181,6 +183,18 @@ fun OptionsScreen(model: AppModel) {
         item {
             Toggle("Notice new builds", "Asks GitHub once a day. Nothing is installed until you say so.", choices.updates) { on ->
                 model.graph.settings.change { it.copy(updates = on) }
+            }
+        }
+        item {
+            val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { it?.let(model::backUp) }
+            Choice("Back up", "Favourite and self-filling playlists and your settings, into a file. No passwords.") {
+                save.launch("crate-backup.json")
+            }
+        }
+        item {
+            val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let(model::restore) }
+            Choice("Restore a backup", "Takes the settings from the file and adds its playlists. None are removed.") {
+                open.launch(arrayOf("*/*"))
             }
         }
         item { Label("crate ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", Modifier.padding(16.dp), 14.sp, color = Muted) }

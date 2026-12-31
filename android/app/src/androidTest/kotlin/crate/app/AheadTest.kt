@@ -28,6 +28,7 @@ import crate.app.play.Crossfader
 import crate.app.play.LookAhead
 import crate.app.play.songUri
 import crate.app.play.toMediaItem
+import crate.core.Smart
 import crate.core.Song
 import crate.core.Tone
 import crate.core.Waveform
@@ -111,6 +112,23 @@ class AheadTest {
         ui.tapText("Clear recent searches")
         ui.waitUntil("forgotten", 10_000) { graph.settings.choices.value.searches.isEmpty() }
         ui.runOnUiThread { ui.model.typed = "" }
+    }
+
+    @Test
+    fun aBackupBringsThingsBack() {
+        ui.waitFor(hasTestTag("tab-Home"), 30_000)
+        val mine = Smart("kept-in-a-file", "From a file")
+        ui.runOnUiThread { graph.settings.change { it.copy(smart = it.smart + mine, loved = it.loved + "loved-one") } }
+        val file = graph.settings.backup()
+        assertTrue("no token in the file", graph.session.value!!.token !in file)
+        ui.runOnUiThread { graph.settings.change { it.copy(smart = emptyList(), loved = emptySet()) } }
+        ui.runOnUiThread { ui.model.restoreText("{}") }
+        assertTrue("not a backup changes nothing", graph.settings.choices.value.smart.isEmpty())
+        ui.runOnUiThread { ui.model.restoreText(file) }
+        ui.waitUntil("back again", 10_000) {
+            graph.settings.choices.value.let { mine in it.smart && "loved-one" in it.loved }
+        }
+        ui.runOnUiThread { graph.settings.change { it.copy(smart = emptyList(), loved = it.loved - "loved-one") } }
     }
 
     @Test
