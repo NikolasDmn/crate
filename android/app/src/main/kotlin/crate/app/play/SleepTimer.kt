@@ -19,6 +19,10 @@ object SleepTimer {
         _sleep.value = Sleep.At(System.currentTimeMillis() + minutes * 60_000L)
     }
 
+    fun addMinutes(to: Sleep.At, minutes: Int) {
+        _sleep.value = Sleep.At(to.time + minutes * 60_000L)
+    }
+
     fun atEndOfSong() {
         _sleep.value = Sleep.EndOfSong
     }

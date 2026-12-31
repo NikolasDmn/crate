@@ -181,7 +181,7 @@ fun AlbumScreen(model: AppModel, album: Album) {
 
 @Composable
 private fun TrackLine(model: AppModel, song: Song, albumArtist: String, current: Boolean, copy: PhoneCopy?, play: () -> Unit) = Row(
-    Modifier.fillMaxWidth().swipesToQueue { model.queue(song) }.heightIn(min = 56.dp)
+    Modifier.fillMaxWidth().swipesToQueue({ model.queue(song) }, { model.playNext(song) }).heightIn(min = 56.dp)
         .then(model.selected.let { all -> if (all.isEmpty()) Modifier else Modifier.semantics { selected = all.any { it.id == song.id } } })
         .combinedClickable(
             role = Role.Button, onClickLabel = if (model.selected.isEmpty()) "Play" else "Select",

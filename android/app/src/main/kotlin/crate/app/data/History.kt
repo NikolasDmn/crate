@@ -28,6 +28,6 @@ class History(private val folder: File) {
     }
 
     private companion object {
-        const val LONGEST = 500
+        const val LONGEST = 5_000
     }
 }

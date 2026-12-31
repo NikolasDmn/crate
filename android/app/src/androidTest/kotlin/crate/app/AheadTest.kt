@@ -1,5 +1,8 @@
 package crate.app
 
+import crate.app.play.SleepTimer
+import crate.app.play.Sleep
+import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.performTextClearance
 import crate.app.play.PlaybackService
 import androidx.compose.ui.test.onNodeWithTag
@@ -309,6 +312,9 @@ class AheadTest {
         ui.runOnUiThread { ui.model.open(Page.History) }
         ui.waitFor(hasText("Today"), 10_000)
         ui.waitFor(hasText("Part 2"), 10_000)
+        ui.tapText("7 days")
+        // The first heading. "Top songs" is further down than a small screen draws.
+        ui.waitFor(hasText("Top artists"), 10_000)
     }
 
     @Test
@@ -336,6 +342,36 @@ class AheadTest {
         ui.onNodeWithContentDescription("Search your music").performTextInput("little noise")
         ui.waitFor(hasText("with a little noise", substring = true), 10_000)
         ui.onNodeWithContentDescription("Search your music").performTextClearance()
+    }
+
+    @Test
+    fun aSongSwipedLeftPlaysNext() {
+        ui.waitFor(hasTestTag("tab-Home"), 30_000)
+        ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }
+        val songs = ui.model.catalog.value!!.songs
+        val part = songs.first { it.album == "Continuous" && it.title == "Part 3" }
+        ui.runOnUiThread { ui.model.player.play(songs.filter { it.album == "Paper Moons" }, 0, "test") }
+        ui.waitUntil("it plays", 20_000) { ui.model.player.now.value?.song?.album == "Paper Moons" }
+        ui.runOnUiThread { ui.model.player.toggle() }
+        ui.tapTab("Search")
+        ui.onNodeWithContentDescription("Search your music").performTextInput("part 3")
+        ui.waitFor(hasText("Part 3") and hasClickAction(), 10_000)
+        ui.onAllNodes(hasText("Part 3") and hasClickAction()).onFirst().performTouchInput { swipeLeft() }
+        ui.waitUntil("it is next", 10_000) { ui.model.player.queue.value.upcoming.firstOrNull()?.song?.id == part.id }
+        ui.onNodeWithContentDescription("Search your music").performTextClearance()
+    }
+
+    @Test
+    fun aSleepTimerCanBeGivenMoreTime() {
+        ui.waitFor(hasTestTag("tab-Home"), 30_000)
+        SleepTimer.inMinutes(5)
+        try {
+            val first = SleepTimer.sleep.value as Sleep.At
+            SleepTimer.addMinutes(first, 10)
+            assertEquals(first.time + 600_000, (SleepTimer.sleep.value as Sleep.At).time)
+        } finally {
+            SleepTimer.off()
+        }
     }
 
     @Test

@@ -56,6 +56,11 @@ All notable changes to this project are documented here. Format follows
 - Search finds Greek and Japanese names typed in Latin letters, forgives one
   wrong letter, and finds songs by a line of their lyrics, for lyrics the phone
   already has.
+- The listening history also shows what you played most over 7 days, 30 days
+  or all time, with the time listened.
+- Swipe a song to the left to play it next.
+- Your top songs can be saved as a playlist.
+- A running sleep timer can be given ten more minutes.
 - The Sound page can skip long silences. It is off unless turned on.
 - A long press on the app's icon offers "Shuffle all" and "Favourites".
 - Recordings of 15 minutes or more, such as mixes and live sets, go on from

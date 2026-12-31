@@ -217,7 +217,7 @@ fun SongLine(model: AppModel, song: Song, copy: PhoneCopy?, playing: Boolean, me
     val picked = picking && model.selected.any { it.id == song.id }
     Line(
         song.title, song.artist, if (picking) ({ model.select(song) }) else play,
-        Modifier.swipesToQueue { model.queue(song) }.then(if (picking) Modifier.semantics { selected = picked } else Modifier),
+        Modifier.swipesToQueue({ model.queue(song) }, { model.playNext(song) }).then(if (picking) Modifier.semantics { selected = picked } else Modifier),
         if (playing) Accent else Paper, onLongClick = { if (picking) model.select(song) else model.menu = menu },
         end = {
             CopyMark(copy)
