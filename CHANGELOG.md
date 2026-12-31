@@ -51,6 +51,8 @@ All notable changes to this project are documented here. Format follows
 - A listening history, by day, of what was played on this phone. Open it from
   "History" beside "Recently played" on the home page.
 - A paused song comes back softly instead of at full volume at once.
+- Crossfade has a "Smart" setting, which fits each join to its two songs: it
+  follows a fade-out, keeps a hard ending short and passes over silence.
 - The Sound page can skip long silences. It is off unless turned on.
 - A long press on the app's icon offers "Shuffle all" and "Favourites".
 - Recordings of 15 minutes or more, such as mixes and live sets, go on from

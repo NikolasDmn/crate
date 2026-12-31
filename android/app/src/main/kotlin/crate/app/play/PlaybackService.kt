@@ -130,7 +130,7 @@ class PlaybackService : MediaLibraryService() {
         // The heart follows changes made in the app or brought in by a sync.
         scope.launch { graph.store.collectLatest { store -> store?.catalog?.collect { heart() } } }
         crossfader = Crossfader(
-            phone, ::tailPlayer, { graph.settings.choices.value.crossfade },
+            phone, ::tailPlayer, { graph.settings.choices.value.crossfade }, { graph.waveforms.of(it) },
             { !casting && !stopsHere() }, ::setVolume,
         )
         scope.launch { crossfader.run() }

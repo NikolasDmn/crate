@@ -37,6 +37,7 @@ import crate.app.play.Crossfader
 import crate.app.play.LookAhead
 import crate.app.play.songUri
 import crate.app.play.toMediaItem
+import crate.core.Crossfade
 import crate.core.Smart
 import crate.core.Song
 import crate.core.Tone
@@ -556,6 +557,10 @@ class AheadTest {
             playWithTimeToGetReady(sameAlbum)
             Thread.sleep(1_000)
             assertEquals("an album is left alone", before + 1, Crossfader.done)
+            // A join fitted to the two songs.
+            graph.settings.change { it.copy(crossfade = Crossfade.SMART) }
+            playWithTimeToGetReady(other)
+            ui.waitUntil("fitted, they overlap", 10_000) { Crossfader.done == before + 2 }
         } finally {
             graph.settings.change { it.copy(crossfade = 0) }
             ui.runOnUiThread { ui.model.player.toggle() }

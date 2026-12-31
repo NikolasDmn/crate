@@ -1,5 +1,8 @@
 package crate.app.play
 
+import kotlinx.coroutines.withTimeoutOrNull
+import crate.core.Waveform
+import crate.core.Song
 import android.util.Log
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
@@ -17,6 +20,8 @@ class Crossfader(
     private val player: ExoPlayer,
     private val another: () -> ExoPlayer,
     private val seconds: () -> Int,
+    /** How loud a song is along its length, when the phone has all of it. */
+    private val shape: suspend (Song) -> Waveform?,
     private val allowed: () -> Boolean,
     private val volume: () -> Unit,
 ) : Player.Listener {
@@ -25,6 +30,9 @@ class Crossfader(
         private set
 
     private var tail: ExoPlayer? = null
+
+    /** The join fitted to the two queue entries that are next to meet. */
+    private var fitted: Pair<Pair<String, String>, Crossfade.Join?>? = null
 
     /** What [tail] holds: the queue entry, and where in it the overlap begins. */
     private var ready: Pair<String, Long>? = null
@@ -60,10 +68,22 @@ class Crossfader(
         val following = player.nextMediaItemIndex.takeIf { it >= 0 && it < player.mediaItemCount }
             ?.let { player.getMediaItemAt(it).queueEntry() } ?: return drop()
         val duration = player.duration.takeIf { it > 0 } ?: return drop()
-        val overlap = Crossfade.overlapMs(entry.song, following.song, wanted)
-        if (overlap == 0L) return drop()
         val speed = player.playbackParameters.speed
-        val from = duration - (overlap * speed).toLong()
+        val join = if (wanted == Crossfade.SMART) {
+            val pair = entry.entry to following.entry
+            if (fitted?.first != pair) {
+                val early = ((duration - player.currentPosition) / speed).toLong() - LOOK_MS
+                if (early > 0) return drop().coerceAtMost(early)
+                val (out, into) = withTimeoutOrNull(MEASURE_MS) { shape(entry.song) to shape(following.song) } ?: (null to null)
+                fitted = pair to Crossfade.smart(entry.song, following.song, out, into)
+                return SOON_MS // measuring takes a while, so look again at where the player is
+            }
+            fitted?.second
+        } else {
+            Crossfade.overlapMs(entry.song, following.song, wanted).takeIf { it > 0 }?.let { Crossfade.Join(it) }
+        } ?: return drop()
+        val overlap = join.overlapMs
+        val from = duration - join.skipEndMs - (overlap * speed).toLong()
         val left = ((from - player.currentPosition) / speed).toLong()
         if (left > AHEAD_MS) return drop().coerceAtMost(left - AHEAD_MS)
         // Too late for this one, as after a jump close to the end.
@@ -81,14 +101,14 @@ class Crossfader(
         if (left > 0) return left.coerceIn(1, SOON_MS)
         val tail = tail
         if (tail != null && tail.playbackState == Player.STATE_READY) {
-            fade(tail, (overlap - (-left)).coerceAtLeast(1))
+            fade(tail, (overlap - (-left)).coerceAtLeast(1), join.skipStartMs)
         } else {
             Log.d(TAG, "left out: the end of the song was not ready (${tail?.playbackState}, ${tail?.playerError?.errorCodeName})")
         }
         return drop()
     }
 
-    private suspend fun fade(tail: ExoPlayer, length: Long) {
+    private suspend fun fade(tail: ExoPlayer, length: Long, startAt: Long) {
         val loud = player.volume
         fading = true
         interrupted = false
@@ -97,7 +117,7 @@ class Crossfader(
             tail.volume = loud
             tail.play()
             moving = true
-            player.seekToNextMediaItem()
+            if (startAt > 0) player.seekTo(player.nextMediaItemIndex, startAt) else player.seekToNextMediaItem()
             moving = false
             var passed = 0L
             while (passed < length && !interrupted && player.playWhenReady &&
@@ -145,6 +165,9 @@ class Crossfader(
 
         private const val TAG = "Crossfade"
         private const val AHEAD_MS = 6_000L
+        /** How long before the end the two songs of a fitted join are measured. */
+        private const val LOOK_MS = 45_000L
+        private const val MEASURE_MS = 20_000L
         private const val LATE_MS = 500L
         private const val SOON_MS = 200L
         private const val LATER_MS = 1_000L

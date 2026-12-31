@@ -1,5 +1,6 @@
 package crate.app.ui
 
+import crate.core.Crossfade
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.media.audiofx.AudioEffect
@@ -47,7 +48,7 @@ import kotlin.math.roundToInt
 
 private val speeds = listOf(0.5f, 0.75f, 0.9f, 1f, 1.1f, 1.25f, 1.5f, 2f)
 
-private val overlaps = listOf(0, 3, 6, 10)
+private val overlaps = listOf(0, Crossfade.SMART, 3, 6, 10)
 
 private val levels = listOf(-4 to "Quieter", 0 to "Standard", 4 to "Louder")
 
@@ -121,13 +122,14 @@ fun SoundScreen(model: AppModel) {
         item {
             LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(overlaps) { seconds ->
-                    Chip(if (seconds == 0) "Off" else "$seconds s", choices.crossfade == seconds) {
+                    val label = when (seconds) { 0 -> "Off"; Crossfade.SMART -> "Smart"; else -> "$seconds s" }
+                    Chip(label, choices.crossfade == seconds) {
                         model.graph.settings.change { it.copy(crossfade = seconds) }
                     }
                 }
             }
         }
-        item { Label("Albums stay gapless", Modifier.padding(horizontal = 16.dp, vertical = 10.dp), 14.sp, color = Muted) }
+        item { Label(if (choices.crossfade == Crossfade.SMART) "Fits each pair of songs. Albums stay gapless" else "Albums stay gapless", Modifier.padding(horizontal = 16.dp, vertical = 10.dp), 14.sp, color = Muted) }
     }
 }
 
