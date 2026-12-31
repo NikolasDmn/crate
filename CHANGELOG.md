@@ -53,6 +53,9 @@ All notable changes to this project are documented here. Format follows
 - A paused song comes back softly instead of at full volume at once.
 - Crossfade has a "Smart" setting, which fits each join to its two songs: it
   follows a fade-out, keeps a hard ending short and passes over silence.
+- Search finds Greek and Japanese names typed in Latin letters, forgives one
+  wrong letter, and finds songs by a line of their lyrics, for lyrics the phone
+  already has.
 - The Sound page can skip long silences. It is off unless turned on.
 - A long press on the app's icon offers "Shuffle all" and "Favourites".
 - Recordings of 15 minutes or more, such as mixes and live sets, go on from

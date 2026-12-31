@@ -1,5 +1,6 @@
 package crate.app
 
+import androidx.compose.ui.test.performTextClearance
 import crate.app.play.PlaybackService
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.doubleClick
@@ -323,6 +324,18 @@ class AheadTest {
         val before = PlaybackService.softStarts
         ui.runOnUiThread { ui.model.player.toggle() }
         ui.waitUntil("brought up", 10_000) { PlaybackService.softStarts > before }
+    }
+
+    @Test
+    fun aSongIsFoundByALineOfItsLyrics() {
+        ui.waitFor(hasTestTag("tab-Home"), 30_000)
+        ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }
+        val song = ui.model.catalog.value!!.songs.first { it.album == "Continuous" && it.title == "Part 1" }
+        runBlocking { graph.lyricsOf(song.id) }
+        ui.tapTab("Search")
+        ui.onNodeWithContentDescription("Search your music").performTextInput("little noise")
+        ui.waitFor(hasText("with a little noise", substring = true), 10_000)
+        ui.onNodeWithContentDescription("Search your music").performTextClearance()
     }
 
     @Test
