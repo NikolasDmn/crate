@@ -26,6 +26,10 @@ import androidx.media3.session.CacheBitmapLoader
 import androidx.media3.session.LibraryResult
 import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
+import androidx.media3.session.SessionResult
+import androidx.media3.session.SessionCommand
+import androidx.media3.session.CommandButton
+import android.os.Bundle
 import androidx.media3.session.SessionError
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
@@ -115,6 +119,8 @@ class PlaybackService : MediaLibraryService() {
             .setBitmapLoader(CacheBitmapLoader(DataSourceBitmapLoader.Builder(this).setDataSourceFactory(graph.source).build()))
             .build()
         audioSession = phone.audioSessionId
+        // The heart follows changes made in the app or brought in by a sync.
+        scope.launch { graph.store.collectLatest { store -> store?.catalog?.collect { heart() } } }
         crossfader = Crossfader(
             phone, ::tailPlayer, { graph.settings.choices.value.crossfade },
             { !casting && SleepTimer.sleep.value != Sleep.EndOfSong }, ::setVolume,
@@ -231,12 +237,37 @@ class PlaybackService : MediaLibraryService() {
         sharesQueue = whole
         val commands = MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS
         session.setAvailableCommands(
-            outside, MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS,
+            outside, SESSION_COMMANDS,
             if (whole) commands else commands.buildUpon().remove(Player.COMMAND_GET_TIMELINE).build(),
         )
     }
 
     private var sharesQueue = true
+
+    // --- The heart beside the controls ---
+
+    /** What the button shows now: the song and whether it is a favourite. */
+    private var hearted: Pair<String, Boolean>? = null
+
+    private fun favouriteNow(): Pair<String, Boolean>? {
+        val song = player.currentMediaItem?.queueEntry()?.song?.takeIf { !it.isVideo } ?: return null
+        return song.id to (graph.store.value?.catalog?.value?.song(song.id)?.favourite ?: song.favourite)
+    }
+
+    /** Puts a heart on the notification and the lock screen, next to the usual buttons. */
+    private fun heart() {
+        val session = session ?: return
+        val now = favouriteNow()
+        if (now == hearted) return
+        hearted = now
+        val button = now?.let { (_, on) ->
+            CommandButton.Builder(if (on) CommandButton.ICON_HEART_FILLED else CommandButton.ICON_HEART_UNFILLED)
+                .setSessionCommand(FAVOURITE)
+                .setDisplayName(if (on) "Remove from favourites" else "Add to favourites")
+                .build()
+        }
+        session.setMediaButtonPreferences(listOfNotNull(button))
+    }
 
     // --- After the queue ---
 
@@ -343,8 +374,10 @@ class PlaybackService : MediaLibraryService() {
     }
 
     private inner class Listener : Player.Listener {
-        override fun onEvents(player: Player, events: Player.Events) =
+        override fun onEvents(player: Player, events: Player.Events) {
             PlayerWidget.show(this@PlaybackService, player.currentMediaItem?.queueEntry()?.song, player.isPlaying)
+            heart()
+        }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             heardMs = 0
@@ -460,6 +493,17 @@ class PlaybackService : MediaLibraryService() {
     private inner class Requests : MediaLibrarySession.Callback {
         override fun onConnectAsync(session: MediaSession, controller: MediaSession.ControllerInfo): ListenableFuture<MediaSession.ConnectionResult> =
             Futures.immediateFuture(allow(session, controller))
+
+        override fun onCustomCommand(
+            session: MediaSession, controller: MediaSession.ControllerInfo, customCommand: SessionCommand, args: Bundle,
+        ): ListenableFuture<SessionResult> {
+            if (customCommand != FAVOURITE) return Futures.immediateFuture(SessionResult(SessionError.ERROR_NOT_SUPPORTED))
+            favouriteNow()?.let { (id, on) ->
+                graph.store.value?.setFavourite(id, !on)
+                graph.sync.soon()
+            }
+            return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+        }
 
         override fun onPostConnect(session: MediaSession, controller: MediaSession.ControllerInfo) {
             if (!session.isMediaNotificationController(controller)) return
@@ -605,6 +649,8 @@ class PlaybackService : MediaLibraryService() {
         @VisibleForTesting
         fun allow(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
             val answer = MediaSession.ConnectionResult.AcceptedResultBuilder(session, controller)
+            // Changing favourites stays with this app, the system, and whatever else is known.
+            if (controller.isTrusted) answer.setAvailableSessionCommands(SESSION_COMMANDS)
             if (!controller.isTrusted) answer.setAvailablePlayerCommands(
                 MediaSession.ConnectionResult.DEFAULT_UNTRUSTED_PLAYER_COMMANDS.buildUpon().addAll(
                     Player.COMMAND_PLAY_PAUSE, Player.COMMAND_PREPARE, Player.COMMAND_STOP,
@@ -616,6 +662,10 @@ class PlaybackService : MediaLibraryService() {
             )
             return answer.build()
         }
+
+        private val FAVOURITE = SessionCommand("crate.favourite", Bundle.EMPTY)
+        private val SESSION_COMMANDS
+            get() = MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS.buildUpon().add(FAVOURITE).build()
 
         /** For the phone's equaliser. 0 while there is no player. */
         @Volatile

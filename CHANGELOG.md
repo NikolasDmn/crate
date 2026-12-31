@@ -24,6 +24,7 @@ All notable changes to this project are documented here. Format follows
 - Search keeps your recent searches.
 - Back up what lives only on the phone, favourite and self-filling playlists and
   settings, to a file, and restore it. It holds no passwords.
+- A heart on the notification and lock screen marks the playing song as a favourite.
 - Albums can be shown as a list, and downloaded playlists say how much room they take.
 - Crossfade in the Android app, for songs of different albums. Off until
   switched on.
