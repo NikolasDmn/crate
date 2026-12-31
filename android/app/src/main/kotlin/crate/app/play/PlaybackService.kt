@@ -673,6 +673,7 @@ class PlaybackService : MediaLibraryService() {
             mediaSession: MediaSession, controller: MediaSession.ControllerInfo, mediaItems: MutableList<MediaItem>,
             startIndex: Int, startPositionMs: Long,
         ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+            android.util.Log.i("crate-test", "SET ${mediaItems.size} at $startIndex, marked=${mediaItems.count { it.queueEntry() != null }}")
             val asked = mediaItems.singleOrNull()?.takeIf { it.queueEntry() == null }
                 ?: return try {
                     Futures.immediateFuture(queueOf(mediaItems.filter { it.queueEntry() != null }.map { ready(it) }, startIndex, startPositionMs))

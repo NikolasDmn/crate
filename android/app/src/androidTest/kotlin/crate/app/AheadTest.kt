@@ -218,7 +218,7 @@ class AheadTest {
             val queue = ui.model.player.queue.value
             val songs = ui.model.catalog.value!!.songs
             throw AssertionError(
-                "asked for ${album.map { "${it.title} by ${it.albumArtist}" }}, noServer=${graph.sync.state.value.noServer}, " +
+                "note=${ui.model.note?.text}, asked for ${album.map { "${it.title} by ${it.albumArtist}" }}, noServer=${graph.sync.state.value.noServer}, " +
                     "songs=${songs.size}, loose=${songs.filter { it.loose }.map { "${it.title}/${it.albumId}" }}, index=${queue.index}, " +
                     "queue=${queue.entries.map { "${it.song.title} by ${it.song.albumArtist} from ${it.from}" }}", e,
             )

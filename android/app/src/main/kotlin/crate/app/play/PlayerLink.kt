@@ -125,6 +125,7 @@ class PlayerLink(private val context: Context) {
 
     private fun act(block: (MediaController) -> Unit) {
         val ready = controller
+        if (ready == null) android.util.Log.i("crate-test", "ACT waits, pending=${pending != null}")
         if (ready != null) {
             block(ready)
         } else {
@@ -134,12 +135,14 @@ class PlayerLink(private val context: Context) {
     }
 
     fun play(songs: List<Song>, startAt: Int, from: String) = act {
+        android.util.Log.i("crate-test", "PLAY $from ${songs.size}, connected=${it.isConnected}, set=${it.isCommandAvailable(Player.COMMAND_CHANGE_MEDIA_ITEMS)}, had=${it.mediaItemCount}")
         if (songs.isEmpty()) return@act
         // Choosing a song in a list plays that list in its order.
         setShuffle(it, false)
         it.setMediaItems(songs.mapIndexed { i, song -> song.toMediaItem(i.toDouble(), from) }, startAt, 0)
         it.prepare()
         it.play()
+        android.util.Log.i("crate-test", "PLAY sent, now has=${it.mediaItemCount}")
     }
 
     /** Plays what best fits these words, or a shuffle of everything when there are none. */
