@@ -268,6 +268,22 @@ class AheadTest {
     }
 
     @Test
+    fun theEndTimeCanCountDown() {
+        ui.waitFor(hasTestTag("tab-Home"), 30_000)
+        ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }
+        val long = ui.model.catalog.value!!.songs.first { it.album == "Continuous" && it.durationMs >= 7_000 }
+        ui.runOnUiThread { ui.model.player.play(listOf(long), 0, "test") }
+        ui.waitUntil("it plays", 20_000) { ui.model.player.now.value?.song?.id == long.id }
+        ui.runOnUiThread { ui.model.player.toggle() }
+        ui.runOnUiThread { ui.model.playerOpen = true }
+        ui.waitFor(hasTestTag("song-end"), 10_000)
+        ui.onNodeWithTag("song-end").performClick()
+        ui.waitFor(hasText("-0:0", substring = true), 10_000)
+        ui.onNodeWithTag("song-end").performClick()
+        ui.waitUntil("back to the length", 10_000) { ui.onAllNodes(hasText("-0:0", substring = true)).fetchSemanticsNodes().isEmpty() }
+    }
+
+    @Test
     fun aClearedQueueComesBack() {
         ui.waitFor(hasTestTag("tab-Home"), 30_000)
         ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }

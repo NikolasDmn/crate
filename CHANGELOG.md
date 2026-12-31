@@ -46,6 +46,7 @@ All notable changes to this project are documented here. Format follows
 - Tap the cover twice on its left or right side to jump ten seconds back or
   forward.
 - The queue says how many songs are still to come and how long they last.
+- Tap the length of a song in the player to see how much of it is left.
 - The Sound page can skip long silences. It is off unless turned on.
 - A long press on the app's icon offers "Shuffle all" and "Favourites".
 - Recordings of 15 minutes or more, such as mixes and live sets, go on from

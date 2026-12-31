@@ -247,9 +247,19 @@ internal fun Progress(model: AppModel, now: NowPlaying) {
             },
             wave = wave,
         )
+        val choices by model.graph.settings.choices.collectAsStateWithLifecycle()
+        val left = choices.timeLeft
         Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
             Label(clock(shown.toLong()), size = 14.sp, color = soft)
-            Label(clock(now.durationMs), size = 14.sp, color = soft)
+            Box(
+                Modifier.testTag("song-end")
+                    .clickable(onClickLabel = if (left) "Show the length of the song" else "Show the time left") {
+                        model.graph.settings.change { it.copy(timeLeft = !left) }
+                    }.padding(start = 16.dp, bottom = 6.dp),
+            ) {
+                val end = if (left) "-" + clock((now.durationMs - shown.toLong()).coerceAtLeast(0)) else clock(now.durationMs)
+                Label(end, size = 14.sp, color = soft)
+            }
         }
     }
 }

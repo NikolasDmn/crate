@@ -47,6 +47,8 @@ data class Choices(
     val songOrder: String = "TITLE",
     /** Albums one under another, in place of a wall of covers. */
     val albumsAsList: Boolean = false,
+    /** The player counts down to the end of a song, in place of showing how long it is. */
+    val timeLeft: Boolean = false,
     /** Where long recordings were left, by account and song. */
     val places: Map<String, Long> = emptyMap(),
     val speed: Float = 1f,
