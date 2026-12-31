@@ -63,7 +63,7 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/crate"
           "$RUNNER_TEMP/crate/bin/pip" install -q ..
           nohup "$RUNNER_TEMP/crate/bin/python" testservers/crate_server.py "$RUNNER_TEMP/servers" >"$RUNNER_TEMP/crate.log" 2>&1 &
-          nohup python3 -m http.server 8000 --directory "$RUNNER_TEMP/servers" >/dev/null 2>&1 &
+          nohup python3 -m http.server 8000 --directory "$RUNNER_TEMP/servers" >"$RUNNER_TEMP/files.log" 2>&1 &
       - name: Build, and test against the servers
         env:
           CRATE_TEST_NAVIDROME: http://localhost:4533
