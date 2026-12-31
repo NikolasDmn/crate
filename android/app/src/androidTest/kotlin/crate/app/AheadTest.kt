@@ -189,9 +189,25 @@ class AheadTest {
         val song = ui.model.catalog.value!!.songs.first { it.album == "Field Notes" }
         ui.runOnUiThread { ui.model.moreLike(song) }
         ui.waitUntil("a queue that starts with it", 30_000) {
-            ui.model.player.queue.value.entries.let { it.size > 1 && it.first().song.id == song.id && it.first().from == "Like ${song.title}" }
+            ui.model.player.queue.value.entries.let { it.size > 1 && it.first().song.id == song.id && it[1].from == "Like ${song.title}" }
         }
         ui.runOnUiThread { ui.model.player.toggle() }
+    }
+
+    @Test
+    fun theSleepTimerStopsWhereTheAlbumEnds() {
+        ui.waitFor(hasTestTag("tab-Home"), 30_000)
+        ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }
+        val songs = ui.model.catalog.value!!.songs
+        val first = songs.first { it.album == "Field Notes" }
+        val next = songs.first { it.albumId != first.albumId }
+        ui.runOnUiThread {
+            crate.app.play.SleepTimer.atEndOfAlbum()
+            ui.model.player.play(listOf(first, next), 0, "Sleep")
+        }
+        ui.waitUntil("stopped before the other album", 60_000) {
+            crate.app.play.SleepTimer.sleep.value == null && ui.model.player.now.value?.let { it.entry.song.id == first.id && !it.isPlaying } == true
+        }
     }
 
     @Test

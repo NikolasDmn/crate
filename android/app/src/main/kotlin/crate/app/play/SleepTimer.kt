@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.asStateFlow
 sealed interface Sleep {
     data class At(val time: Long) : Sleep
     data object EndOfSong : Sleep
+    data object EndOfAlbum : Sleep
 }
 
 /** Set by the interface, obeyed by [PlaybackService]. */
@@ -20,6 +21,10 @@ object SleepTimer {
 
     fun atEndOfSong() {
         _sleep.value = Sleep.EndOfSong
+    }
+
+    fun atEndOfAlbum() {
+        _sleep.value = Sleep.EndOfAlbum
     }
 
     fun off() {

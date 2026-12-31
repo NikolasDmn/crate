@@ -401,12 +401,14 @@ private fun SleepSheet(close: () -> Unit) {
                 Label("Stops in about $minutes min, fading out", Modifier.padding(horizontal = 20.dp), 15.sp, color = Muted)
             }
             Sleep.EndOfSong -> Label("Stops when this song ends", Modifier.padding(horizontal = 20.dp), 15.sp, color = Muted)
+            Sleep.EndOfAlbum -> Label("Stops when this album ends", Modifier.padding(horizontal = 20.dp), 15.sp, color = Muted)
             null -> Unit
         }
         listOf(15, 30, 45, 60).forEach { minutes ->
             SheetRow(R.drawable.ic_moon, "In $minutes minutes") { SleepTimer.inMinutes(minutes); close() }
         }
         SheetRow(R.drawable.ic_moon, "At the end of this song") { SleepTimer.atEndOfSong(); close() }
+        SheetRow(R.drawable.ic_moon, "At the end of this album") { SleepTimer.atEndOfAlbum(); close() }
         if (timer != null) SheetRow(R.drawable.ic_close, "Turn off") { SleepTimer.off(); close() }
     }
 }
