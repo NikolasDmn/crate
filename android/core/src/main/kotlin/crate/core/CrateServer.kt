@@ -128,8 +128,8 @@ class CrateServer(val link: CrateLink, private val http: OkHttpClient) {
     suspend fun keep(song: Song): Keeping {
         val state = post("youtube/${song.id.removePrefix(VIDEO)}/keep") { put("title", song.title); put("artist", song.artist) }
         return when (state.str("status")) {
-            "ready" -> Keeping.Ready(state.str("item_id") ?: throw ServerError.Failed("The crate server gave no song"))
-            "error" -> Keeping.Failed(state.str("error") ?: "That didn't work")
+            "ready" -> Keeping.Ready(state.str("item_id") ?: throw ServerError.Failed("Couldn’t add the song"))
+            "error" -> Keeping.Failed(state.str("error") ?: "Failed")
             else -> Keeping.Working
         }
     }
@@ -162,15 +162,15 @@ class CrateServer(val link: CrateLink, private val http: OkHttpClient) {
         private const val API = "app/api/"
         private const val FETCH_PAUSE_MS = 700L
         private const val FETCH_TRIES = 200
-        private const val NOT_HERE = "There’s no crate server at that address, or it needs an update."
+        private const val NOT_HERE = "No crate server there, or it needs an update"
         private val JSON = "application/json".toMediaType()
 
         private fun address(base: HttpUrl, path: String) = base.newBuilder().addPathSegments(API + path).build()
 
         private fun read(response: okhttp3.Response, body: String): JsonObject {
-            val answer = parse(response, body) as? JsonObject ?: throw ServerError.Failed("Not a crate server's answer")
+            val answer = parse(response, body) as? JsonObject ?: throw ServerError.Failed("Unexpected reply")
             if (!response.isSuccessful) {
-                throw ServerError.Failed((answer["detail"] as? JsonPrimitive)?.content ?: "The crate server answered ${response.code}")
+                throw ServerError.Failed((answer["detail"] as? JsonPrimitive)?.content ?: "Server error ${response.code}")
             }
             return answer
         }
@@ -192,7 +192,7 @@ class CrateServer(val link: CrateLink, private val http: OkHttpClient) {
                     ServerKind.JELLYFIN -> hello.str("server") == "jellyfin"
                     ServerKind.SUBSONIC -> hello.str("server") == "navidrome"
                 }
-                if (!same) throw ServerError.Failed("That crate server doesn’t use the music server you are signed in to. Use a code instead.")
+                if (!same) throw ServerError.Failed("That server uses another music library. Use a code instead.")
                 keyFrom(base, "sign-in", http) {
                     put("user", session.userName); put("token", session.token); put("salt", session.salt); put("name", phone)
                 }
@@ -209,7 +209,7 @@ class CrateServer(val link: CrateLink, private val http: OkHttpClient) {
             val key = http.ask(request) { response, text ->
                 if (response.code == 404 || response.code == 405) throw ServerError.Failed(NOT_HERE)
                 read(response, text).str("key")
-            } ?: throw ServerError.Failed("The crate server gave no key")
+            } ?: throw ServerError.Failed("Couldn’t connect")
             return CrateLink(base.toString(), key)
         }
 

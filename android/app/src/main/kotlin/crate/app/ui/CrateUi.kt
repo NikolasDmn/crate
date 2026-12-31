@@ -146,6 +146,7 @@ private fun Shown(model: AppModel, place: Place) {
             is Page.OfSmart -> SmartScreen(model, page.id)
             is Page.Rules -> RulesScreen(model, page.id)
             Page.Downloads -> DownloadsScreen(model)
+            Page.History -> HistoryScreen(model)
             Page.Options -> OptionsScreen(model)
             Page.Sound -> SoundScreen(model)
             Page.Crate -> CrateScreen(model)

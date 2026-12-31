@@ -61,7 +61,7 @@ class Updates(private val app: Context, private val graph: Graph) {
             if (newest.build > BuildConfig.VERSION_CODE) State.Ready(newest) else State.Newest
         } catch (e: ServerError) {
             if (quiet) State.Newest
-            else State.Failed(if (e is ServerError.Unreachable) "Can’t reach GitHub. Check your connection." else e.message ?: "GitHub gave no answer")
+            else State.Failed(if (e is ServerError.Unreachable) "Can’t reach GitHub" else e.message ?: "GitHub gave no answer")
         }
     }
 
@@ -77,9 +77,9 @@ class Updates(private val app: Context, private val graph: Graph) {
                     State.Ready(release)
                 } else State.Foreign(release)
             } catch (e: IOException) {
-                State.Failed("The download stopped. Check your connection.")
+                State.Failed("Download stopped")
             } catch (e: ActivityNotFoundException) {
-                State.Failed("Android wouldn’t open the new build")
+                State.Failed("Couldn’t open the update")
             }
         }
     }
@@ -131,7 +131,7 @@ class Updates(private val app: Context, private val graph: Graph) {
         try {
             app.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(AppRelease.PAGE)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         } catch (e: ActivityNotFoundException) {
-            _state.value = State.Failed("There’s no browser on this phone")
+            _state.value = State.Failed("No browser found")
         }
     }
 

@@ -98,7 +98,7 @@ class CrateHub(private val context: Context, private val graph: Graph, private v
         } catch (e: ServerError.WrongLogin) {
             if (_server.value !== crate) return
             forget()
-            _news.tryEmit("This phone was disconnected on your crate server")
+            _news.tryEmit("YouTube and FLAC upgrades were disconnected")
         } catch (e: ServerError) {
             return
         }
@@ -171,9 +171,9 @@ class CrateHub(private val context: Context, private val graph: Graph, private v
             } catch (e: ServerError.Unreachable) {
                 return false
             } catch (e: ServerError.Gone) {
-                Keeping.Failed("YouTube is switched off on your crate server")
+                Keeping.Failed("YouTube is off")
             } catch (e: ServerError) {
-                Keeping.Failed(e.message ?: "That didn't work")
+                Keeping.Failed(e.message ?: "Failed")
             }
             if (_server.value !== crate) return true
             when (state) {

@@ -137,7 +137,7 @@ class ListeningTest {
         ui.tapText("New playlist")
         ui.waitFor(hasContentDescription("Name"))
         ui.onNodeWithContentDescription("Name").performTextInput("Night drive")
-        ui.tapText("Make it")
+        ui.tapText("Create")
         ui.waitUntil("the playlist on the server", 30_000) { onServer("Night drive") == listOf("Part 2") }
 
         ui.tapButton("Add album to playlist")
@@ -225,10 +225,10 @@ class ListeningTest {
     private fun offline(original: ByteArray) {
         ui.tapTab("Home")
         ui.tapButton("Downloads")
-        ui.waitFor(hasText("Kept up to date"))
+        ui.waitFor(hasText("Auto-download"))
         ui.shot("12-downloads")
         ui.tapTab("Home")
-        ui.waitFor(hasText("Pick up where you left off"))
+        ui.waitFor(hasText("Continue listening"))
         ui.waitFor(hasText("Favourite playlists"))
         ui.shot("13-home")
         // Down to the end, where all of the mixes are in view. A row that is half hidden can't be tapped in a test.
@@ -245,7 +245,7 @@ class ListeningTest {
         shell("svc data disable")
         Thread.sleep(3_000)
         ui.activityRule.scenario.recreate()
-        ui.waitFor(hasText("Can’t reach your server", substring = true), 40_000)
+        ui.waitFor(hasText("Offline", substring = true), 40_000)
         ui.shot("14-offline")
         ui.tapTab("Library")
         ui.tapText("Albums")

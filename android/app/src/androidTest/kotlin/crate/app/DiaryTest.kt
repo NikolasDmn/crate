@@ -45,14 +45,14 @@ class DiaryTest {
         ui.waitUntil("the library", 30_000) { ui.model.catalog.value?.albums?.isNotEmpty() == true }
         assertTrue(diaries.connected.value.isEmpty())
 
-        ui.findSetting("Share what you play")
-        ui.tapText("Share what you play")
+        ui.findSetting("Scrobbling")
+        ui.tapText("Scrobbling")
         ui.waitFor(hasContentDescription("ListenBrainz token"))
         ui.shot("26-share-plays")
         type("ListenBrainz token", "wrong")
         type("Another address", "http://10.0.2.2:8124/test/listenbrainz")
         ui.onNodeWithTag("Connect ListenBrainz").performScrollTo().performClick()
-        ui.waitFor(hasText("didn’t accept that token", substring = true))
+        ui.waitFor(hasText("Wrong token", substring = true))
         type("ListenBrainz token", "tester-token")
         ui.onNodeWithTag("Connect ListenBrainz").performScrollTo().performClick()
         ui.waitFor(hasText("Connected as tester"))

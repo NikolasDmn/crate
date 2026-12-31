@@ -43,6 +43,19 @@ All notable changes to this project are documented here. Format follows
   music from your library that goes with them.
 - "Play more like this" on the playing song no longer brings songs that already
   played back into the queue when shuffle is on.
+- Tap the cover twice on its left or right side to jump ten seconds back or
+  forward.
+- The queue says how many songs are still to come and how long they last.
+- Tap the length of a song in the player to see how much of it is left.
+- An artist's page starts with the songs of theirs you play most.
+- A listening history, by day, of what was played on this phone. Open it from
+  "History" beside "Recently played" on the home page.
+- A paused song comes back softly instead of at full volume at once.
+- Crossfade has a "Smart" setting, which fits each join to its two songs: it
+  follows a fade-out, keeps a hard ending short and passes over silence.
+- Search finds Greek and Japanese names typed in Latin letters, forgives one
+  wrong letter, and finds songs by a line of their lyrics, for lyrics the phone
+  already has.
 - The Sound page can skip long silences. It is off unless turned on.
 - A long press on the app's icon offers "Shuffle all" and "Favourites".
 - Recordings of 15 minutes or more, such as mixes and live sets, go on from

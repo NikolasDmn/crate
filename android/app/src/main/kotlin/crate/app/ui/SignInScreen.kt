@@ -53,7 +53,7 @@ fun SignInScreen(model: AppModel, another: Boolean = false) {
             TopBar("Add a server", model::back)
             Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
                 Label(
-                    "Each server keeps its own library, playlists, downloads and queue. Switch between them in Settings.",
+                    "Switch servers in Settings",
                     color = Muted, lines = 4,
                 )
                 Form(model)
@@ -70,7 +70,7 @@ fun SignInScreen(model: AppModel, another: Boolean = false) {
         )
         Label("Where’s your music?", Modifier.padding(top = 14.dp, bottom = 6.dp), 31.sp, FontWeight.ExtraBold, lines = 2)
         Label(
-            "Connect Jellyfin, Navidrome or another Subsonic server. That’s all crate needs.",
+            "Jellyfin, Navidrome or Subsonic",
             color = Muted, lines = 4,
         )
         Form(model)

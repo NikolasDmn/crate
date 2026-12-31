@@ -1,5 +1,6 @@
 package crate.app.ui
 
+import crate.core.Crossfade
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.media.audiofx.AudioEffect
@@ -47,7 +48,7 @@ import kotlin.math.roundToInt
 
 private val speeds = listOf(0.5f, 0.75f, 0.9f, 1f, 1.1f, 1.25f, 1.5f, 2f)
 
-private val overlaps = listOf(0, 3, 6, 10)
+private val overlaps = listOf(0, Crossfade.SMART, 3, 6, 10)
 
 private val levels = listOf(-4 to "Quieter", 0 to "Standard", 4 to "Louder")
 
@@ -62,7 +63,7 @@ fun SoundScreen(model: AppModel) {
     LazyColumn(Modifier.fillMaxSize().statusBarsPadding(), contentPadding = PaddingValues(bottom = 24.dp)) {
         item { TopBar("Sound", model::back) }
         item {
-            Toggle("Even volume", "Louder songs are turned down to match. Albums keep their own quiet and loud parts.", choices.evenVolume) { on ->
+            Toggle("Even volume", "Same loudness across songs", choices.evenVolume) { on ->
                 model.graph.settings.change { it.copy(evenVolume = on) }
             }
         }
@@ -74,7 +75,7 @@ fun SoundScreen(model: AppModel) {
             }
         }
         item {
-            Toggle("Equaliser", "For ${output.name}. Other headphones and speakers keep their own.", tone.on) { on -> set(tone.copy(on = on)) }
+            Toggle("Equaliser", "For ${output.name}", tone.on) { on -> set(tone.copy(on = on)) }
         }
         if (tone.on) {
             item {
@@ -98,7 +99,7 @@ fun SoundScreen(model: AppModel) {
                 }
             }
             item {
-                Label("Turning a band up turns the rest down a little, so nothing distorts.", Modifier.padding(horizontal = 16.dp), 14.sp, color = Muted, lines = 2)
+                Label("Boosts lower the other bands to avoid distortion", Modifier.padding(horizontal = 16.dp), 14.sp, color = Muted, lines = 2)
             }
         }
         item { PhoneEqualiser(model) }
@@ -112,9 +113,8 @@ fun SoundScreen(model: AppModel) {
                 }
             }
         }
-        item { Label("Voices and notes keep their pitch.", Modifier.padding(horizontal = 16.dp, vertical = 10.dp), 14.sp, color = Muted) }
         item {
-            Toggle("Skip silence", "Jumps over long quiet stretches, such as the wait before a hidden track.", choices.skipSilence) { on ->
+            Toggle("Skip silence", "", choices.skipSilence) { on ->
                 model.graph.settings.change { it.copy(skipSilence = on) }
             }
         }
@@ -122,13 +122,14 @@ fun SoundScreen(model: AppModel) {
         item {
             LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(overlaps) { seconds ->
-                    Chip(if (seconds == 0) "Off" else "$seconds s", choices.crossfade == seconds) {
+                    val label = when (seconds) { 0 -> "Off"; Crossfade.SMART -> "Smart"; else -> "$seconds s" }
+                    Chip(label, choices.crossfade == seconds) {
                         model.graph.settings.change { it.copy(crossfade = seconds) }
                     }
                 }
             }
         }
-        item { Label("Songs of one album are never mixed.", Modifier.padding(horizontal = 16.dp, vertical = 10.dp), 14.sp, color = Muted) }
+        item { Label(if (choices.crossfade == Crossfade.SMART) "Fits each pair of songs. Albums stay gapless" else "Albums stay gapless", Modifier.padding(horizontal = 16.dp, vertical = 10.dp), 14.sp, color = Muted) }
     }
 }
 
@@ -187,11 +188,11 @@ private fun PhoneEqualiser(model: AppModel) {
             .putExtra(AudioEffect.EXTRA_CONTENT_TYPE, AudioEffect.CONTENT_TYPE_MUSIC)
             .takeIf { it.resolveActivity(context.packageManager) != null }
     }
-    if (equaliser != null) Choice("Your phone’s own sound settings", "Opens the ones that came with it") {
+    if (equaliser != null) Choice("System sound settings", "") {
         try {
             context.startActivity(equaliser)
         } catch (e: ActivityNotFoundException) {
-            model.say("Your phone’s sound settings didn’t open")
+            model.say("Couldn’t open sound settings")
         }
     }
 }

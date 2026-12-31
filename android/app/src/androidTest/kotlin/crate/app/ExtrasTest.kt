@@ -27,7 +27,7 @@ class ExtrasTest {
         ui.waitFor(hasTestTag("tab-Search"), 30_000)
         ui.tapTab("Search")
         ui.onNodeWithContentDescription("Search your music").performTextInput("lantern")
-        ui.waitFor(hasText("Nothing in your library", substring = true))
+        ui.waitFor(hasText("No results for", substring = true))
         Thread.sleep(2_000)
         assertFalse("no trace of YouTube without a crate server", ui.shown(hasText("YouTube", substring = true)))
 

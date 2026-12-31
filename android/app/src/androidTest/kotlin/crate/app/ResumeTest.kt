@@ -19,7 +19,7 @@ class ResumeTest {
 
     @Test
     fun picksUpWhereItStopped() {
-        ui.waitFor(hasText("Pick up where you left off"), 30_000)
+        ui.waitFor(hasText("Continue listening"), 30_000)
         val queue = ui.model.player.queue.value
         assertEquals(listOf("Part 2", "Part 1", "Part 2", "Part 3", "Part 1"), queue.entries.take(10).map { it.song.title })
         assertEquals(1, queue.index)

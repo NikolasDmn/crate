@@ -71,14 +71,14 @@ fun DownloadsScreen(model: AppModel) {
                 if (limit != null) Bar(used / (limit * 1e9f), Modifier.padding(top = 10.dp), 10, Accent)
                 if (used > here) Label("${size(used - here)} of that is from your other servers", Modifier.padding(top = 8.dp), 14.5.sp, color = Muted)
                 Label("${size(free)} free on this phone", Modifier.padding(top = 8.dp), 14.5.sp, color = Muted)
-                if (full) Notice("Some songs were left out because the limit is reached. Raise it below, or remove something.", Modifier.fillMaxWidth().padding(top = 10.dp))
+                if (full) Notice("Limit reached. Some songs were skipped.", Modifier.fillMaxWidth().padding(top = 10.dp))
             }
         }
         if (pending.isNotEmpty()) {
             item { Heading(waiting ?: "Downloading now") }
             items(pending.take(5), key = { "d${it.song.id}" }) { copy ->
                 Line(
-                    copy.song.title, if (copy.state == PhoneCopy.State.FAILED) "Failed. Tap to try again" else copy.song.artist,
+                    copy.song.title, if (copy.state == PhoneCopy.State.FAILED) "Failed. Tap to retry" else copy.song.artist,
                     { if (copy.state == PhoneCopy.State.FAILED) model.graph.downloads.download(listOf(copy.song)) },
                     end = { Column(Modifier.padding(end = 16.dp)) { CopyMark(copy) } },
                 ) { CoverArt(copy.song.coverId) }
@@ -87,7 +87,7 @@ fun DownloadsScreen(model: AppModel) {
         }
         if (all != null) {
             val kept = all.playlists.filter { it.id in choices.kept }
-            if (kept.isNotEmpty()) item { Heading("Kept up to date") }
+            if (kept.isNotEmpty()) item { Heading("Auto-download") }
             items(kept, key = { "p${it.id}" }) { PlaylistLine(model, all, it, copies, withSize = true) }
             val albums = all.albums.filter { album -> all.songsOf(album).let { songs -> songs.isNotEmpty() && songs.all { copies.has(it) } } }
             if (albums.isNotEmpty()) item { Heading("Albums") }
@@ -97,8 +97,8 @@ fun DownloadsScreen(model: AppModel) {
             }
         }
         item { Heading("When to download") }
-        item { Toggle("Only on Wi-Fi", "Waits until you’re connected", choices.wifiOnly) { on -> change { it.copy(wifiOnly = on) } } }
-        item { Toggle("Only while charging", "Good for big playlists overnight", choices.chargingOnly) { on -> change { it.copy(chargingOnly = on) } } }
+        item { Toggle("Only on Wi-Fi", "", choices.wifiOnly) { on -> change { it.copy(wifiOnly = on) } } }
+        item { Toggle("Only while charging", "", choices.chargingOnly) { on -> change { it.copy(chargingOnly = on) } } }
         item {
             val limits = listOf(8, 16, 32, 64, 128, null)
             Choice("Limit", choices.limitGb?.let { "$it GB" } ?: "No limit") {
@@ -128,16 +128,16 @@ fun OptionsScreen(model: AppModel) {
                 "Even volume".takeIf { choices.evenVolume }, "Equaliser".takeIf { choices.tones[output.key]?.on == true },
                 "${choices.speed}× speed".takeIf { choices.speed != 1f },
             )
-            Choice("Sound", if (parts.isEmpty()) "Equaliser, even volume and speed" else parts.joinToString(", ")) { model.open(Page.Sound) }
+            Choice("Sound", if (parts.isEmpty()) "" else parts.joinToString(", ")) { model.open(Page.Sound) }
         }
         item {
-            Toggle("Keep the music going", "Adds similar songs from your library when the queue is about to end.", choices.goOn) { on ->
+            Toggle("Autoplay", "Similar songs when the queue ends", choices.goOn) { on ->
                 model.graph.settings.change { it.copy(goOn = on) }
             }
         }
         item {
             Toggle(
-                "Save mobile data", "Streams big files as MP3 when you’re not on Wi-Fi, about a fifth of the data. Albums that run together get small gaps.",
+                "Save mobile data", "MP3 on mobile data. Breaks gapless albums.",
                 choices.smallOnMobile,
             ) { on -> model.graph.settings.change { it.copy(smallOnMobile = on) } }
         }
@@ -145,7 +145,7 @@ fun OptionsScreen(model: AppModel) {
             // Only on phones that can cast at all.
             val context = LocalContext.current
             if (remember { Casting.isPossible(context) }) Toggle(
-                "Chromecast", "Shows a cast button in the player when one is on your Wi-Fi. It plays straight from your server, so it is given your sign-in there.",
+                "Chromecast", "The device gets your server sign-in",
                 choices.cast,
             ) { on -> model.graph.settings.change { it.copy(cast = on) } }
         }
@@ -154,46 +154,46 @@ fun OptionsScreen(model: AppModel) {
             val about = when {
                 sync.running -> "Syncing now"
                 sync.problem != null -> model.explain(sync.problem!!)
-                unsent?.isEmpty == false -> "Some changes are waiting to be sent"
+                unsent?.isEmpty == false -> "Changes waiting to sync"
                 else -> "${songs(catalog?.songs?.size ?: 0)}, up to date"
             }
             Choice("Sync now", about) { model.sync(everything = true) }
         }
-        item { Choice("Downloads", "Storage, Wi-Fi and limits") { model.open(Page.Downloads) } }
+        item { Choice("Downloads", "") { model.open(Page.Downloads) } }
         item {
             val crate by model.graph.crate.server.collectAsStateWithLifecycle()
-            Choice("Crate server", if (crate == null) "Optional. Not connected" else "Connected") { model.open(Page.Crate) }
+            Choice("Crate server", if (crate == null) "Not connected" else "Connected") { model.open(Page.Crate) }
         }
         item {
             val extras by model.graph.crate.extras.collectAsStateWithLifecycle()
-            if (extras.upgrades) Choice("FLAC upgrades", "Songs you play a lot that came from YouTube") { model.open(Page.Upgrades) }
+            if (extras.upgrades) Choice("FLAC upgrades", "For songs from YouTube") { model.open(Page.Upgrades) }
         }
         item {
             val diaries by model.graph.diaries.connected.collectAsStateWithLifecycle()
-            Choice("Share what you play", if (diaries.isEmpty()) "Optional. ListenBrainz or Last.fm" else diaries.keys.joinToString(" and ") { it.label }) { model.open(Page.Diary) }
+            Choice("Scrobbling", if (diaries.isEmpty()) "ListenBrainz, Last.fm" else diaries.keys.joinToString(" and ") { it.label }) { model.open(Page.Diary) }
         }
         item { Heading(if (accounts.size > 1) "Servers" else "Account") }
         if (accounts.size > 1) items(accounts, key = { "s${it.key}" }) { account ->
             Server(account.session, account.session == session) { model.switchTo(account) }
         }
-        item { Choice("Add a server", "Another Jellyfin, Navidrome or Subsonic server, next to this one", model::addServer) }
+        item { Choice("Add a server", "", model::addServer) }
         item { Choice("Sign out", "${session?.userName.orEmpty()} on ${session?.serverName.orEmpty()}") { leaving = true } }
-        item { Heading("This app") }
+        item { Heading("About") }
         item { Update(model.graph.updates) }
         item {
-            Toggle("Notice new builds", "Asks GitHub once a day. Nothing is installed until you say so.", choices.updates) { on ->
+            Toggle("Check for updates", "Daily, from GitHub", choices.updates) { on ->
                 model.graph.settings.change { it.copy(updates = on) }
             }
         }
         item {
             val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { it?.let(model::backUp) }
-            Choice("Back up", "Favourite and self-filling playlists and your settings, into a file. No passwords.") {
+            Choice("Back up", "Settings and smart playlists. No passwords.") {
                 save.launch("crate-backup.json")
             }
         }
         item {
             val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let(model::restore) }
-            Choice("Restore a backup", "Takes the settings from the file and adds its playlists. None are removed.") {
+            Choice("Restore a backup", "Adds to what’s here. Removes nothing.") {
                 open.launch(arrayOf("*/*"))
             }
         }
@@ -201,8 +201,8 @@ fun OptionsScreen(model: AppModel) {
     }
     if (leaving) Confirm(
         "Sign out?",
-        "Downloads are removed from this phone. Nothing changes on your server." +
-            if (unsent?.isEmpty == false) " Changes that were not sent yet are lost." else "",
+        "Downloads are removed. Your server isn’t changed." +
+            if (unsent?.isEmpty == false) " Unsynced changes are lost." else "",
         "Sign out", "Stay signed in",
     ) { yes ->
         leaving = false
@@ -214,15 +214,15 @@ fun OptionsScreen(model: AppModel) {
 private fun Update(updates: Updates) {
     val state by updates.state.collectAsStateWithLifecycle()
     when (val now = state) {
-        Updates.State.Newest -> Choice("Look for a new build", "This is number ${BuildConfig.VERSION_CODE}", updates::look)
-        Updates.State.Looking -> Choice("Look for a new build", "Looking") {}
-        is Updates.State.Ready -> Choice("Install build ${now.release.build}", "Your downloads and sign-in stay") { updates.install(now.release) }
+        Updates.State.Newest -> Choice("Check for updates", "Build ${BuildConfig.VERSION_CODE}", updates::look)
+        Updates.State.Looking -> Choice("Check for updates", "Checking") {}
+        is Updates.State.Ready -> Choice("Install build ${now.release.build}", "") { updates.install(now.release) }
         is Updates.State.Fetching -> Choice("Fetching build ${now.release.build}", "${(now.fraction * 100).toInt()} %") {}
         is Updates.State.Foreign -> Choice(
-            "Build ${now.release.build} can’t go over this one",
-            "It is signed with another key. Uninstall crate, then install it from this page. Downloads have to be fetched again.", updates::openPage,
+            "Build ${now.release.build} needs a reinstall",
+            "Uninstall crate first. Downloads are lost.", updates::openPage,
         )
-        is Updates.State.Failed -> Choice("Look for a new build", now.why, updates::look)
+        is Updates.State.Failed -> Choice("Check for updates", now.why, updates::look)
     }
 }
 
@@ -245,7 +245,7 @@ internal fun Toggle(title: String, about: String, on: Boolean, change: (Boolean)
 ) {
     Column(Modifier.weight(1f).padding(end = 12.dp)) {
         Label(title, weight = FontWeight.SemiBold)
-        Label(about, size = 14.sp, color = Muted, lines = 3)
+        if (about.isNotEmpty()) Label(about, size = 14.sp, color = Muted, lines = 3)
     }
     Switch(
         on, null,
@@ -261,5 +261,5 @@ internal fun Choice(title: String, about: String, onClick: () -> Unit) = Column(
     Modifier.fillMaxWidth().heightIn(min = 60.dp).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp),
 ) {
     Label(title, weight = FontWeight.SemiBold)
-    Label(about, size = 14.sp, color = Muted, lines = 3)
+    if (about.isNotEmpty()) Label(about, size = 14.sp, color = Muted, lines = 3)
 }

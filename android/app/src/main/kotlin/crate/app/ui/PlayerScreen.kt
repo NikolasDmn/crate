@@ -52,6 +52,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.Player
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.platform.testTag
 import crate.app.AppModel
 import crate.app.Page
 import crate.app.R
@@ -113,6 +115,8 @@ private fun BesideOrBelow(modifier: Modifier, wide: Boolean, cover: @Composable 
     }
 }
 
+private const val SKIP_MS = 10_000L
+
 private data class Picture(val entry: String, val index: Int, val coverId: String?)
 
 @Composable
@@ -144,7 +148,12 @@ private fun NowPage(model: AppModel, now: NowPlaying, pull: PullDown, sleep: () 
             val scale by animateFloatAsState(if (playing) 1f else 0.9f, spring(0.7f, Spring.StiffnessLow), label = "cover")
             AnimatedContent(
                 Picture(now.entry.entry, queue.index, song.coverId),
-                modifier.pullsDown(pull) { model.playerOpen = false }.skipsSideways(player::previous, player::next),
+                modifier.testTag("player-cover").pullsDown(pull) { model.playerOpen = false }
+                    .skipsSideways(player::previous, player::next)
+                    // Twice on a side of the cover, as in video players. It puts no button on the screen.
+                    .pointerInput(Unit) {
+                        detectTapGestures(onDoubleTap = { player.skip(if (it.x < size.width / 2) -SKIP_MS else SKIP_MS) })
+                    },
                 transitionSpec = { deeper(targetState.index >= initialState.index) }, contentAlignment = Alignment.Center,
                 contentKey = { it.entry }, label = "cover",
             ) { shown ->
@@ -168,7 +177,7 @@ private fun NowPage(model: AppModel, now: NowPlaying, pull: PullDown, sleep: () 
             }
             Progress(model, now)
             if (problem != null) {
-                Notice("This song couldn’t be played. Check your connection, then press play.", Modifier.fillMaxWidth().padding(top = 8.dp))
+                Notice("Couldn’t play this song", Modifier.fillMaxWidth().padding(top = 8.dp))
             }
             Transport(model, now)
             Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), Arrangement.SpaceBetween) {
@@ -238,9 +247,19 @@ internal fun Progress(model: AppModel, now: NowPlaying) {
             },
             wave = wave,
         )
+        val choices by model.graph.settings.choices.collectAsStateWithLifecycle()
+        val left = choices.timeLeft
         Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
             Label(clock(shown.toLong()), size = 14.sp, color = soft)
-            Label(clock(now.durationMs), size = 14.sp, color = soft)
+            Box(
+                Modifier.testTag("song-end")
+                    .clickable(onClickLabel = if (left) "Show the length of the song" else "Show the time left") {
+                        model.graph.settings.change { it.copy(timeLeft = !left) }
+                    }.padding(start = 16.dp, bottom = 6.dp),
+            ) {
+                val end = if (left) "-" + clock((now.durationMs - shown.toLong()).coerceAtLeast(0)) else clock(now.durationMs)
+                Label(end, size = 14.sp, color = soft)
+            }
         }
     }
 }
@@ -317,13 +336,17 @@ private fun QueuePage(model: AppModel, now: NowPlaying, tone: Color) {
                 Label("${now.song.artist}, ${clock(now.durationMs - position(model, now))} left", size = 14.sp, color = Paper.copy(alpha = 0.82f))
             }
         }
-        if (upcoming.isEmpty()) Message("Nothing comes after this song.")
+        if (upcoming.isEmpty()) Message("Queue is empty")
+        else Label(
+            "${songs(upcoming.size)} left, ${length(upcoming.map { it.song })}",
+            Modifier.padding(start = 16.dp, end = 16.dp, bottom = 6.dp), 14.sp, color = Paper.copy(alpha = 0.82f),
+        )
         LazyColumn(Modifier.fillMaxSize(), state, contentPadding = PaddingValues(bottom = 24.dp)) {
             itemsIndexed(upcoming, key = { _, entry -> entry.entry }) { index, entry ->
                 val before = upcoming.getOrNull(index - 1)
                 Column(Modifier.zIndex(if (drag.dragging == entry.entry) 1f else 0f)) {
                     if (held == null && (before == null || before.added != entry.added)) {
-                        Heading(if (entry.added) "Added by you" else "Then from ${entry.from}")
+                        Heading(if (entry.added) "Added by you" else "Next from ${entry.from}")
                     }
                     Row(
                         Modifier.fillMaxWidth().graphicsLayer { translationY = drag.shift(entry.entry) }
@@ -388,9 +411,9 @@ private fun LyricsPage(model: AppModel, now: NowPlaying) {
             IconButton(if (playing) R.drawable.ic_pause else R.drawable.ic_play, if (playing) "Pause" else "Play", model.player::toggle)
         }
         when {
-            problem -> Message("Lyrics need your server, and it can’t be reached right now.")
-            found == null -> Message("Looking for lyrics")
-            found.isEmpty() -> Message("Your server has no lyrics for this song.")
+            problem -> Message("Lyrics unavailable offline")
+            found == null -> Message("Loading")
+            found.isEmpty() -> Message("No lyrics")
             else -> LazyColumn(Modifier.fillMaxSize(), state, contentPadding = PaddingValues(horizontal = 22.dp, vertical = 16.dp)) {
                 itemsIndexed(found) { index, line ->
                     val dim = timed && index != current
@@ -414,7 +437,7 @@ private fun SleepSheet(close: () -> Unit) {
         when (val set = timer) {
             is Sleep.At -> {
                 val minutes = ((set.time - System.currentTimeMillis()) / 60_000 + 1).coerceAtLeast(1)
-                Label("Stops in about $minutes min, fading out", Modifier.padding(horizontal = 20.dp), 15.sp, color = Muted)
+                Label("Stops in $minutes min", Modifier.padding(horizontal = 20.dp), 15.sp, color = Muted)
             }
             Sleep.EndOfSong -> Label("Stops when this song ends", Modifier.padding(horizontal = 20.dp), 15.sp, color = Muted)
             Sleep.EndOfAlbum -> Label("Stops when this album ends", Modifier.padding(horizontal = 20.dp), 15.sp, color = Muted)

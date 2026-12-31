@@ -1,5 +1,6 @@
 package crate.app
 
+import crate.app.data.History
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Uri
@@ -122,6 +123,7 @@ class Graph(context: Context) {
     private val music = SimpleCache(File(app.filesDir, "music"), NoOpCacheEvictor(), database)
     private val covers = File(app.filesDir, "covers")
     private val lyrics = File(app.filesDir, "lyrics")
+    val history = History(File(app.filesDir, "history"))
 
     /** Songs that were streamed, or fetched ahead. The ones not heard for longest make room for new ones. */
     private val streams = File(app.cacheDir, "streams").let { folder ->
@@ -260,7 +262,7 @@ class Graph(context: Context) {
         save()
         settings.forget(gone.key)
         SavedQueue.save(app, gone.key, null)
-        listOf(File(app.filesDir, "library"), lyrics, covers, waves).forEach { File(it, gone.key).deleteRecursively() }
+        listOf(File(app.filesDir, "library"), File(app.filesDir, "history"), lyrics, covers, waves).forEach { File(it, gone.key).deleteRecursively() }
         File(app.cacheDir, "car-covers").deleteRecursively()
         scope.launch(Dispatchers.IO) { streams.keys.filter { it.startsWith("${gone.key}/") }.forEach(streams::removeResource) }
         if (shown == null) {

@@ -1,6 +1,10 @@
 package crate.app
 
+import androidx.compose.ui.test.performTextClearance
 import crate.app.play.PlaybackService
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.doubleClick
+import androidx.compose.ui.geometry.Offset
 import androidx.media3.session.SessionToken
 import androidx.media3.session.MediaController
 import androidx.media3.session.CommandButton
@@ -34,6 +38,7 @@ import crate.app.play.Crossfader
 import crate.app.play.LookAhead
 import crate.app.play.songUri
 import crate.app.play.toMediaItem
+import crate.core.Crossfade
 import crate.core.Smart
 import crate.core.Song
 import crate.core.Tone
@@ -229,6 +234,111 @@ class AheadTest {
     }
 
     @Test
+    fun tappingTheCoverTwiceJumpsWithinTheSong() {
+        ui.waitFor(hasTestTag("tab-Home"), 30_000)
+        ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }
+        val long = ui.model.catalog.value!!.songs.first { it.album == "Continuous" && it.durationMs >= 7_000 }
+        fun position(): Long {
+            var at = -1L
+            ui.runOnUiThread { at = ui.model.player.positionMs }
+            return at
+        }
+        ui.runOnUiThread { ui.model.player.play(listOf(long), 0, "test") }
+        ui.waitUntil("it plays", 20_000) { ui.model.player.now.value?.let { it.song.id == long.id && it.isPlaying } == true }
+        ui.runOnUiThread { ui.model.player.toggle() }
+        ui.waitUntil("paused", 10_000) { ui.model.player.now.value?.isPlaying == false }
+        ui.runOnUiThread { ui.model.player.seek(5_000) }
+        ui.waitUntil("in the middle", 10_000) { position() >= 4_000 }
+        ui.runOnUiThread { ui.model.playerOpen = true }
+        ui.waitFor(hasTestTag("player-cover"), 10_000)
+        ui.onNodeWithTag("player-cover").performTouchInput { doubleClick(centerLeft + Offset(width / 5f, 0f)) }
+        ui.waitUntil("back to the start", 10_000) { position() == 0L }
+        ui.onNodeWithTag("player-cover").performTouchInput { doubleClick(centerRight - Offset(width / 5f, 0f)) }
+        ui.waitUntil("on to the end", 10_000) { position() > 5_000 }
+    }
+
+    @Test
+    fun theQueueSaysHowMuchIsToCome() {
+        ui.waitFor(hasTestTag("tab-Home"), 30_000)
+        ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }
+        val songs = ui.model.catalog.value!!.songs.take(4)
+        ui.runOnUiThread { ui.model.player.play(songs, 0, "test") }
+        ui.waitUntil("all queued", 20_000) { ui.model.player.queue.value.upcoming.size == 3 }
+        ui.runOnUiThread { ui.model.player.toggle() }
+        ui.runOnUiThread { ui.model.playerOpen = true; ui.model.queueOpen = true }
+        ui.waitFor(hasText("3 songs left, ", substring = true), 10_000)
+    }
+
+    @Test
+    fun theEndTimeCanCountDown() {
+        ui.waitFor(hasTestTag("tab-Home"), 30_000)
+        ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }
+        val long = ui.model.catalog.value!!.songs.first { it.album == "Continuous" && it.durationMs >= 7_000 }
+        ui.runOnUiThread { ui.model.player.play(listOf(long), 0, "test") }
+        ui.waitUntil("it plays", 20_000) { ui.model.player.now.value?.song?.id == long.id }
+        ui.runOnUiThread { ui.model.player.toggle() }
+        ui.runOnUiThread { ui.model.playerOpen = true }
+        ui.waitFor(hasTestTag("song-end"), 10_000)
+        ui.onNodeWithTag("song-end").performClick()
+        ui.waitFor(hasText("-0:0", substring = true), 10_000)
+        ui.onNodeWithTag("song-end").performClick()
+        ui.waitUntil("back to the length", 10_000) { ui.onAllNodes(hasText("-0:0", substring = true)).fetchSemanticsNodes().isEmpty() }
+    }
+
+    @Test
+    fun anArtistsPageStartsWithWhatYouPlayMost() {
+        ui.waitFor(hasTestTag("tab-Home"), 30_000)
+        ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }
+        val artist = ui.model.catalog.value!!.artists.first { it.albums.isNotEmpty() }
+        val song = ui.model.catalog.value!!.songsOf(artist.albums.first()).first()
+        ui.runOnUiThread { ui.model.player.play(listOf(song), 0, "test") }
+        ui.waitUntil("a play counted", 30_000) { (ui.model.catalog.value?.song(song.id)?.plays ?: 0) > 0 }
+        ui.runOnUiThread { ui.model.open(Page.OfArtist(artist.name)) }
+        ui.waitFor(hasText("Played most"), 10_000)
+    }
+
+    @Test
+    fun whatWasHeardIsInTheHistory() {
+        ui.waitFor(hasTestTag("tab-Home"), 30_000)
+        ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }
+        val song = ui.model.catalog.value!!.songs.first { it.album == "Continuous" && it.title == "Part 2" }
+        ui.runOnUiThread { ui.model.player.play(listOf(song), 0, "test") }
+        ui.waitUntil("written down", 30_000) {
+            ui.model.graph.history.read(ui.model.graph.accountKey).firstOrNull()?.songId == song.id
+        }
+        ui.runOnUiThread { ui.model.open(Page.History) }
+        ui.waitFor(hasText("Today"), 10_000)
+        ui.waitFor(hasText("Part 2"), 10_000)
+    }
+
+    @Test
+    fun aPausedSongComesBackSoftly() {
+        ui.waitFor(hasTestTag("tab-Home"), 30_000)
+        ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }
+        val long = ui.model.catalog.value!!.songs.first { it.album == "Continuous" && it.durationMs >= 7_000 }
+        ui.runOnUiThread { ui.model.player.play(listOf(long), 0, "test") }
+        ui.waitUntil("it plays", 20_000) { ui.model.player.now.value?.let { it.song.id == long.id && it.isPlaying } == true }
+        ui.runOnUiThread { ui.model.player.toggle() }
+        ui.waitUntil("paused", 10_000) { ui.model.player.now.value?.isPlaying == false }
+        ui.runOnUiThread { ui.model.player.seek(3_000) }
+        val before = PlaybackService.softStarts
+        ui.runOnUiThread { ui.model.player.toggle() }
+        ui.waitUntil("brought up", 10_000) { PlaybackService.softStarts > before }
+    }
+
+    @Test
+    fun aSongIsFoundByALineOfItsLyrics() {
+        ui.waitFor(hasTestTag("tab-Home"), 30_000)
+        ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }
+        val song = ui.model.catalog.value!!.songs.first { it.album == "Continuous" && it.title == "Part 1" }
+        runBlocking { graph.lyricsOf(song.id) }
+        ui.tapTab("Search")
+        ui.onNodeWithContentDescription("Search your music").performTextInput("little noise")
+        ui.waitFor(hasText("with a little noise", substring = true), 10_000)
+        ui.onNodeWithContentDescription("Search your music").performTextClearance()
+    }
+
+    @Test
     fun aClearedQueueComesBack() {
         ui.waitFor(hasTestTag("tab-Home"), 30_000)
         ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }
@@ -344,13 +454,13 @@ class AheadTest {
         ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }
         ui.tapTab("Library")
         ui.tapText("Playlists")
-        ui.tapText("Make one that fills itself")
+        ui.tapText("New smart playlist")
         ui.onNodeWithContentDescription("Name").performTextInput("Everything lately")
         ui.shot("34-rules")
         ui.tapText("Save")
-        ui.waitFor(hasText("Change the rules"))
+        ui.waitFor(hasText("Edit rules"))
         ui.shot("35-fills-itself")
-        ui.tapText("Change the rules")
+        ui.tapText("Edit rules")
         ui.onNodeWithText("Delete playlist").performScrollTo().performClick()
         ui.waitUntil("it is gone", 10_000) { graph.settings.choices.value.smart.isEmpty() }
     }
@@ -460,6 +570,10 @@ class AheadTest {
             playWithTimeToGetReady(sameAlbum)
             Thread.sleep(1_000)
             assertEquals("an album is left alone", before + 1, Crossfader.done)
+            // A join fitted to the two songs.
+            graph.settings.change { it.copy(crossfade = Crossfade.SMART) }
+            playWithTimeToGetReady(other)
+            ui.waitUntil("fitted, they overlap", 10_000) { Crossfader.done == before + 2 }
         } finally {
             graph.settings.change { it.copy(crossfade = 0) }
             ui.runOnUiThread { ui.model.player.toggle() }

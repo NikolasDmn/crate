@@ -60,6 +60,8 @@ sealed interface Page {
     /** Its rules, being written. Null starts a new one. */
     data class Rules(val id: String?) : Page
     data object Downloads : Page
+    /** What was listened to on this phone. */
+    data object History : Page
     data object Options : Page
     data object Crate : Page
     data object Diary : Page
@@ -288,10 +290,10 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
                 Similar.pick(library, listOf(song), suggested, 40) { !offline || copies.has(it) }
             }
             val from = "Like ${song.title}"
-            if (more.isEmpty()) say("Nothing else in your library is much like it")
+            if (more.isEmpty()) say("No similar songs")
             else if (player.now.value?.song?.id == song.id) {
                 player.follow(more, from)
-                say("More like this comes next")
+                say("Similar songs queued next")
             } else player.play(listOf(song) + more, 0, from)
         }
     }
@@ -305,7 +307,7 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
             val copies = graph.downloads.copies.value
             val offline = graph.sync.state.value.noServer
             val songs = library.songs.filter { (!favourites || it.favourite) && (!offline || copies.has(it)) }
-            if (songs.isEmpty()) say(if (favourites) "No favourite songs to play yet" else "No songs to play yet")
+            if (songs.isEmpty()) say(if (favourites) "No favourites yet" else "No songs yet")
             else player.shuffled(songs, if (favourites) "Favourite songs" else "Everything")
         }
     }
@@ -321,7 +323,7 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
                 }
                 Shuffle.spread(albums, { it.first() }).flatten()
             }
-            if (songs.isEmpty()) say("No albums to shuffle")
+            if (songs.isEmpty()) say("No albums")
             else player.play(songs, 0, "Albums, shuffled")
         }
     }
@@ -354,7 +356,7 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
                 // The last of what was heard counts most, so these are mixed up first.
                 Similar.pick(library, songs.shuffled(), suggested, 40) { !offline || copies.has(it) }
             }
-            if (more.isEmpty()) say("Nothing else in your library is much like it")
+            if (more.isEmpty()) say("No similar songs")
             else player.play(more, 0, "Like $name")
         }
     }
@@ -365,13 +367,13 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
     }
 
     fun play(song: Song) {
-        if (song.isVideo && player.now.value?.casting == true) return say("Songs from YouTube play only on this phone")
+        if (song.isVideo && player.now.value?.casting == true) return say("YouTube songs can’t be cast")
         pickedInSearch()
         player.play(listOf(song), 0, song.album)
     }
 
     fun shuffle() {
-        if (player.now.value?.casting == true) say("The order can’t be shuffled while casting") else player.shuffle()
+        if (player.now.value?.casting == true) say("Can’t shuffle while casting") else player.shuffle()
     }
 
     // --- Changing things. Every change shows at once and is sent when the server can be reached. ---
@@ -428,7 +430,7 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
             val done = withContext(Dispatchers.IO) {
                 runCatching { app.contentResolver.openOutputStream(to, "wt")!!.use { it.write(graph.settings.backup().toByteArray()) } }.isSuccess
             }
-            say(if (done) "Backed up" else "That file couldn’t be written")
+            say(if (done) "Backed up" else "Backup failed")
         }
     }
 
@@ -443,7 +445,7 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
     }
 
     fun restoreText(text: String) {
-        if (!graph.settings.restore(text)) return say("That file isn’t a crate backup")
+        if (!graph.settings.restore(text)) return say("Not a backup file")
         graph.downloads.applySettings()
         graph.sync.soon()
         say("Restored")
@@ -508,12 +510,12 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
                 crateAddress = ""
                 crateCode = ""
                 crateByCode = false
-                say("Connected to crate")
+                say("Connected")
             } catch (e: ServerError) {
                 crateProblem = when (e) {
-                    is ServerError.Unreachable -> "Can’t reach that address. Check it and your connection."
+                    is ServerError.Unreachable -> "Can’t reach that address"
                     is ServerError.LoginPageInFront ->
-                        "A login page answered instead of crate. It has to let addresses that start with /app/api/ through."
+                        "A login page is in the way. It must allow /app/api/."
                     else -> explain(e)
                 }
             } finally {
@@ -567,7 +569,7 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
         val needed = catalog.playlists.filter { it.id in kept }.flatMapTo(mutableSetOf()) { it.songIds }
         val removable = songs.filter { it.id !in needed }
         graph.downloads.remove(removable)
-        if (removable.size < songs.size) say("Kept ${songs.size - removable.size} that a downloaded playlist needs")
+        if (removable.size < songs.size) say("Kept ${songs.size - removable.size} used by downloaded playlists")
     }
 
     fun sync(everything: Boolean = false) {
@@ -575,14 +577,14 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
     }
 
     fun explain(problem: Throwable): String = when (problem) {
-        is ServerError.BadAddress -> "That address doesn’t look right. Try something like music.example.com."
-        is ServerError.Unreachable -> "Can’t reach your server. Check the address and your connection."
+        is ServerError.BadAddress -> "Invalid address"
+        is ServerError.Unreachable -> "Can’t reach your server"
         is ServerError.NotSecure ->
-            "That server has no working https. If you trust the network, type http:// in front of the address."
-        is ServerError.NotAMusicServer -> "There’s no Jellyfin or Subsonic server at that address."
+            "No https. On a trusted network, start the address with http://"
+        is ServerError.NotAMusicServer -> "No music server at that address"
         is ServerError.LoginPageInFront ->
-            "A web page answered instead of your server. If a login page sits in front of it, use an address that skips it."
-        is ServerError.WrongLogin -> "The server didn’t accept that name and password."
+            "A login page is in the way. Use an address that skips it."
+        is ServerError.WrongLogin -> "Wrong name or password"
         else -> problem.message ?: "Something went wrong."
     }
 
@@ -596,7 +598,7 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
     override fun onCleared() = player.release()
 }
 
-private const val ON_THE_WAY = "On its way to your library. It shows up when it’s there."
+private const val ON_THE_WAY = "Adding to your library"
 
 /** The songs of this list that are on the phone. */
 fun Map<String, PhoneCopy>.has(song: Song) = this[song.id]?.state == PhoneCopy.State.DONE

@@ -13,6 +13,15 @@ adb shell settings put global hide_error_dialogs 1
 run() {
   timeout 900 adb shell am instrument -w -e class "crate.app.$1" "$app.test/androidx.test.runner.AndroidJUnitRunner" | tee "$out/$1.txt" || true
 }
+# The first test fetches a file from this machine straight away, and has met "Failed to connect" just after
+# the emulator booted. Wait until the emulator gets there, and say which side is at fault if it never does.
+reach() { adb shell 'echo | nc -w 2 10.0.2.2 8000 >/dev/null'; }
+for _ in $(seq 30); do reach && break; sleep 2; done
+if ! reach; then
+  echo "The emulator cannot reach port 8000 of this machine."
+  curl -sS -o /dev/null -w 'Here it answers %{http_code}\n' http://localhost:8000/ || true
+  cat "$out/../files.log" || true
+fi
 run ListeningTest
 # The second test starts in a new process, as after the phone was restarted.
 adb shell am force-stop "$app"

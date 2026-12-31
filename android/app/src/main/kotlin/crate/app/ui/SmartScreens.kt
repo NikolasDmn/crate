@@ -54,9 +54,9 @@ fun SmartScreen(model: AppModel, id: String) {
         TopBar(rules?.name.orEmpty(), model::back) {
             if (songs.isNotEmpty()) IconButton(R.drawable.ic_more, "More for ${rules?.name}", { model.batch = Batch(rules?.name.orEmpty(), songs) })
         }
-        if (rules == null) return@Column Message("This playlist is gone.")
-        TextButton({ model.open(Page.Rules(id)) }, Modifier.padding(horizontal = 4.dp)) { Label("Change the rules", weight = FontWeight.SemiBold, color = Accent) }
-        if (songs.isEmpty()) return@Column Message("Nothing fits these rules right now.")
+        if (rules == null) return@Column Message("Playlist not found")
+        TextButton({ model.open(Page.Rules(id)) }, Modifier.padding(horizontal = 4.dp)) { Label("Edit rules", weight = FontWeight.SemiBold, color = Accent) }
+        if (songs.isEmpty()) return@Column Message("No matching songs")
         Actions({ model.player.shuffled(songs, rules.name) }, { model.player.play(songs, 0, rules.name) }, "Play ${rules.name}") {
             DownloadButton(model, rules.name, songs, copies)
         }
@@ -86,7 +86,7 @@ fun RulesScreen(model: AppModel, id: String?) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
             Field("Name", rules.name) { change(rules.copy(name = it)) }
             Label(
-                songs(count) + " right now. It fills itself and stays on this phone.",
+                songs(count) + ", on this phone only",
                 Modifier.padding(horizontal = 16.dp, vertical = 6.dp), 14.sp, color = Muted, lines = 3,
             )
             Picks("Genre", listOf<String?>(null) + all?.genres.orEmpty().map { it.name }, rules.genre, { it ?: "Any" }) { change(rules.copy(genre = it)) }
@@ -95,7 +95,7 @@ fun RulesScreen(model: AppModel, id: String?) {
             if (decades.isNotEmpty()) Picks("Released", listOf<Int?>(null) + decades, rules.decade, { if (it == null) "Any time" else "${it}s" }) { change(rules.copy(decade = it)) }
             Picks("Added", listOf(0, 30, 90, 365), rules.addedDays, { if (it == 0) "Any time" else if (it == 365) "Last year" else "Last $it days" }) { change(rules.copy(addedDays = it)) }
             Picks("Played", Listened.entries.map { it.name }, rules.heard, { Listened.valueOf(it).label }) { change(rules.copy(heard = it)) }
-            Toggle("Favourites only", "Songs with a heart.", rules.favourites) { change(rules.copy(favourites = it)) }
+            Toggle("Favourites only", "", rules.favourites) { change(rules.copy(favourites = it)) }
             Picks(
                 "Order", listOf(Smart.SHUFFLED) + SongOrder.entries.map { it.name }, rules.order,
                 { name -> SongOrder.entries.find { it.name == name }?.label ?: "Shuffled daily" },
