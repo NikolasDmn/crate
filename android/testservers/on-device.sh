@@ -7,6 +7,7 @@ mkdir -p "$out"
 app=io.github.nikolasdmn.crate
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+# Room for the whole run, so a failure late on can still be traced.
 adb logcat -G 32M
 adb logcat -c
 # A slow emulator's own launcher can stop answering, and its dialog then covers every screenshot.
@@ -45,7 +46,6 @@ adb shell am force-stop "$app"
 run CastTest
 run DiaryTest
 run AheadTest
-for again in 2 3 4 5 6; do adb shell am force-stop "$app"; run AheadTest; echo "crate-test: AGAIN $again done"; done
 adb shell am force-stop "$app"
 python3 -m http.server 8001 --directory app/build/outputs/apk >/dev/null 2>&1 &
 web=$!

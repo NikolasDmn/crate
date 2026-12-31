@@ -234,10 +234,12 @@ class AheadTest {
         ui.runOnUiThread { ui.model.player.shuffled(songs, "test") }
         ui.waitUntil("all queued", 20_000) { ui.model.player.queue.value.entries.size == songs.size }
         ui.runOnUiThread { ui.model.player.toggle() }
-        ui.runOnUiThread { ui.model.player.jumpTo(ui.model.player.queue.value.entries[5]) }
-        ui.waitUntil("further on", 10_000) { ui.model.player.queue.value.index == 5 }
+        // By an artist with more songs: after a shuffle some places hold a song that nothing is like.
+        val at = ui.model.player.queue.value.entries.withIndex().filter { it.value.song.artist == "Ada Finch" }[1].index
+        ui.runOnUiThread { ui.model.player.jumpTo(ui.model.player.queue.value.entries[at]) }
+        ui.waitUntil("further on", 10_000) { ui.model.player.queue.value.index == at }
         ui.runOnUiThread { ui.model.player.toggle() }
-        val playing = ui.model.player.queue.value.entries[5].song
+        val playing = ui.model.player.queue.value.entries[at].song
         ui.waitUntil("it is the playing one", 10_000) { ui.model.player.now.value?.song?.id == playing.id }
         ui.runOnUiThread { ui.model.moreLike(playing) }
         try {
