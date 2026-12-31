@@ -194,6 +194,19 @@ class AheadTest {
     }
 
     @Test
+    fun somethingLikeAnAlbumIsOtherMusic() {
+        ui.waitFor(hasTestTag("tab-Home"), 30_000)
+        ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }
+        val album = ui.model.catalog.value!!.songs.filter { it.album == "Field Notes" }
+        ui.runOnUiThread { ui.model.moreLikeThese("Field Notes", album) }
+        ui.waitUntil("a queue of other songs", 30_000) {
+            val queue = ui.model.player.queue.value.entries
+            queue.firstOrNull()?.from == "Like Field Notes" && queue.none { entry -> album.any { it.id == entry.song.id } }
+        }
+        ui.runOnUiThread { ui.model.player.toggle() }
+    }
+
+    @Test
     fun aClearedQueueComesBack() {
         ui.waitFor(hasTestTag("tab-Home"), 30_000)
         ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }

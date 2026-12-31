@@ -103,6 +103,7 @@ private fun BatchSheet(model: AppModel, batch: Batch) {
         SheetRow(R.drawable.ic_play_next, "Play next") { done(); model.player.playNext(batch.songs); model.say("Plays next") }
         SheetRow(R.drawable.ic_queue, "Add to queue") { done(); model.player.addToQueue(batch.songs); model.say("Added to the queue") }
         SheetRow(R.drawable.ic_add_to_playlist, "Add to playlist") { done(); model.adding = batch.songs }
+        SheetRow(R.drawable.ic_shuffle, "Play something like this") { done(); model.moreLikeThese(batch.name, batch.songs) }
     }
 }
 

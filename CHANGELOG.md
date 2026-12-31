@@ -39,6 +39,8 @@ All notable changes to this project are documented here. Format follows
 - The queue has "Clear", which drops everything after the playing song and can
   be undone.
 - Downloading a song also keeps its lyrics, so they show without a connection.
+- Albums, artists and mixes have "Play something like this", which plays other
+  music from your library that goes with them.
 - A long press on the app's icon offers "Shuffle all" and "Favourites".
 - Recordings of 15 minutes or more, such as mixes and live sets, go on from
   where they were left.
