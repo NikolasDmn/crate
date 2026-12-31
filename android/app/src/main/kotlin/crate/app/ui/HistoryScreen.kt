@@ -34,7 +34,7 @@ fun HistoryScreen(model: AppModel) {
     val heard = remember(listens, catalog) { listens.orEmpty().mapNotNull { one -> catalog?.song(one.songId)?.let { one to it } } }
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         TopBar("Listening history", model::back)
-        if (listens != null && heard.isEmpty()) Message("Songs you listen to on this phone show up here.")
+        if (listens != null && heard.isEmpty()) Message("Nothing played yet")
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
             val songs = heard.map { it.second }
             var day: LocalDate? = null

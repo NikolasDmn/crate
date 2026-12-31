@@ -77,7 +77,7 @@ fun HomeScreen(model: AppModel) {
         (update as? Updates.State.Ready)?.let { ready ->
             item {
                 Label(
-                    "Build ${ready.release.build} is ready to install",
+                    "Update to build ${ready.release.build}",
                     Modifier.fillMaxWidth().clickable(role = Role.Button) { model.open(Page.Options) }.padding(horizontal = 16.dp, vertical = 14.dp),
                     15.sp, FontWeight.SemiBold, Muted,
                 )
@@ -85,7 +85,7 @@ fun HomeScreen(model: AppModel) {
         }
         sync.problem?.let { problem ->
             item {
-                val text = if (sync.noServer) "Can’t reach your server. Here’s what’s on this phone." else model.explain(problem)
+                val text = if (sync.noServer) "Offline. Showing downloads." else model.explain(problem)
                 Row(
                     Modifier.padding(horizontal = 16.dp, vertical = 6.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Raised)
                         .padding(horizontal = 14.dp, vertical = 12.dp),
@@ -98,7 +98,7 @@ fun HomeScreen(model: AppModel) {
         }
         now?.takeIf { !it.isPlaying && room != Room.WIDE }?.let { item { Resume(model, it) } }
         if (all == null) {
-            item { Message(if (sync.problem == null) "Fetching your music" else "Your library isn’t on this phone yet.") }
+            item { Message(if (sync.problem == null) "Loading" else "Library not loaded") }
             return@LazyColumn
         }
         val here = { album: Album -> !sync.noServer || all.songsOf(album).any { copies.has(it) } }
@@ -121,7 +121,7 @@ fun HomeScreen(model: AppModel) {
             item { Tiles(shown, { it.id }) { PlaylistTile(model, all, it) } }
         }
         val rows = home ?: return@LazyColumn
-        albums(model, if (sync.noServer) "Albums you downloaded" else "Recently added", rows.added)
+        albums(model, if (sync.noServer) "Downloaded albums" else "Recently added", rows.added)
         if (rows.mixes.isNotEmpty()) {
             item { Heading("Mixes") }
             item { Tiles(rows.mixes.entries.toList(), { it.key }) { (mix, songs) -> MixTile(mix, songs) { model.open(Page.OfMix(mix)) } } }
@@ -225,7 +225,7 @@ private fun Resume(model: AppModel, now: NowPlaying) {
         CoverArt(now.song.coverId, Modifier.size(104.dp), 8.dp)
         Column(Modifier.weight(1f).padding(start = 14.dp)) {
             val soft = Paper.copy(alpha = 0.82f)
-            Label("Pick up where you left off", size = 14.sp, color = soft)
+            Label("Continue listening", size = 14.sp, color = soft)
             Label(now.song.title, Modifier.padding(top = 3.dp), 19.sp, FontWeight.Bold, lines = 2)
             Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f).padding(end = 10.dp)) {

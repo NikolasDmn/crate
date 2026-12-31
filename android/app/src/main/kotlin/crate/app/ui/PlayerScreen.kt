@@ -177,7 +177,7 @@ private fun NowPage(model: AppModel, now: NowPlaying, pull: PullDown, sleep: () 
             }
             Progress(model, now)
             if (problem != null) {
-                Notice("This song couldn’t be played. Check your connection, then press play.", Modifier.fillMaxWidth().padding(top = 8.dp))
+                Notice("Couldn’t play this song", Modifier.fillMaxWidth().padding(top = 8.dp))
             }
             Transport(model, now)
             Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), Arrangement.SpaceBetween) {
@@ -336,9 +336,9 @@ private fun QueuePage(model: AppModel, now: NowPlaying, tone: Color) {
                 Label("${now.song.artist}, ${clock(now.durationMs - position(model, now))} left", size = 14.sp, color = Paper.copy(alpha = 0.82f))
             }
         }
-        if (upcoming.isEmpty()) Message("Nothing comes after this song.")
+        if (upcoming.isEmpty()) Message("Queue is empty")
         else Label(
-            "${songs(upcoming.size)} to come, ${length(upcoming.map { it.song })}",
+            "${songs(upcoming.size)} left, ${length(upcoming.map { it.song })}",
             Modifier.padding(start = 16.dp, end = 16.dp, bottom = 6.dp), 14.sp, color = Paper.copy(alpha = 0.82f),
         )
         LazyColumn(Modifier.fillMaxSize(), state, contentPadding = PaddingValues(bottom = 24.dp)) {
@@ -346,7 +346,7 @@ private fun QueuePage(model: AppModel, now: NowPlaying, tone: Color) {
                 val before = upcoming.getOrNull(index - 1)
                 Column(Modifier.zIndex(if (drag.dragging == entry.entry) 1f else 0f)) {
                     if (held == null && (before == null || before.added != entry.added)) {
-                        Heading(if (entry.added) "Added by you" else "Then from ${entry.from}")
+                        Heading(if (entry.added) "Added by you" else "Next from ${entry.from}")
                     }
                     Row(
                         Modifier.fillMaxWidth().graphicsLayer { translationY = drag.shift(entry.entry) }
@@ -411,9 +411,9 @@ private fun LyricsPage(model: AppModel, now: NowPlaying) {
             IconButton(if (playing) R.drawable.ic_pause else R.drawable.ic_play, if (playing) "Pause" else "Play", model.player::toggle)
         }
         when {
-            problem -> Message("Lyrics need your server, and it can’t be reached right now.")
-            found == null -> Message("Looking for lyrics")
-            found.isEmpty() -> Message("Your server has no lyrics for this song.")
+            problem -> Message("Lyrics unavailable offline")
+            found == null -> Message("Loading")
+            found.isEmpty() -> Message("No lyrics")
             else -> LazyColumn(Modifier.fillMaxSize(), state, contentPadding = PaddingValues(horizontal = 22.dp, vertical = 16.dp)) {
                 itemsIndexed(found) { index, line ->
                     val dim = timed && index != current
@@ -437,7 +437,7 @@ private fun SleepSheet(close: () -> Unit) {
         when (val set = timer) {
             is Sleep.At -> {
                 val minutes = ((set.time - System.currentTimeMillis()) / 60_000 + 1).coerceAtLeast(1)
-                Label("Stops in about $minutes min, fading out", Modifier.padding(horizontal = 20.dp), 15.sp, color = Muted)
+                Label("Stops in $minutes min", Modifier.padding(horizontal = 20.dp), 15.sp, color = Muted)
             }
             Sleep.EndOfSong -> Label("Stops when this song ends", Modifier.padding(horizontal = 20.dp), 15.sp, color = Muted)
             Sleep.EndOfAlbum -> Label("Stops when this album ends", Modifier.padding(horizontal = 20.dp), 15.sp, color = Muted)

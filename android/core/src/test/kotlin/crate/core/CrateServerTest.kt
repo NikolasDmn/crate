@@ -81,7 +81,7 @@ class CrateServerTest {
         val other = assertThrows(ServerError.Failed::class.java) {
             runBlocking { CrateServer.connect(address, session.copy(kind = ServerKind.JELLYFIN), "Test phone", http) }
         }
-        assertTrue(other.message!!.contains("doesn’t use the music server"))
+        assertTrue(other.message!!.contains("uses another music library"))
         // Something else at the address is found out before any sign-in is sent.
         assertThrows(ServerError::class.java) { runBlocking { CrateServer.connect(navidrome, session, "Test phone", http) } }
     }

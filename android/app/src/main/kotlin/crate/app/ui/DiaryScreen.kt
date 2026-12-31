@@ -47,9 +47,9 @@ fun DiaryScreen(model: AppModel) {
     var leaving by remember { mutableStateOf<Kind?>(null) }
 
     Column(Modifier.fillMaxSize().statusBarsPadding().imePadding().verticalScroll(rememberScrollState())) {
-        TopBar("Share what you play", model::back)
+        TopBar("Scrobbling", model::back)
         Label(
-            "Keeps a diary of your listening on a service you choose. If your server already passes plays on to one, leave that one off here, or each play counts twice.",
+            "Leave off any service your server already sends plays to.",
             Modifier.padding(horizontal = 16.dp), color = Muted, lines = 8,
         )
         Kind.entries.forEach { kind ->
@@ -75,7 +75,7 @@ fun DiaryScreen(model: AppModel) {
 private fun plays(count: Int) = if (count == 1) "1 play" else "$count plays"
 
 private fun about(one: Connected) = when {
-    one.refused -> "Disconnect and connect again to go on"
+    one.refused -> "Reconnect to continue"
     one.waiting.isNotEmpty() -> "${plays(one.waiting.size)} waiting to be sent"
     else -> "Up to date"
 }
@@ -84,10 +84,10 @@ private fun about(one: Connected) = when {
 private fun ListenBrainzForm(model: AppModel) {
     var token by remember { mutableStateOf("") }
     var address by remember { mutableStateOf("") }
-    Form(model, "Connect ListenBrainz", token.isNotBlank(), "ListenBrainz didn’t accept that token.", { model.graph.diaries.connectListenBrainz(address, token) }) { go ->
-        Label("Your token is on listenbrainz.org, under Settings.", color = Muted, lines = 3)
+    Form(model, "Connect ListenBrainz", token.isNotBlank(), "Wrong token", { model.graph.diaries.connectListenBrainz(address, token) }) { go ->
+        Label("Token: listenbrainz.org, Settings", color = Muted, lines = 3)
         Field("ListenBrainz token", token, { token = it }, KeyboardType.Password)
-        Field("Another address", address, { address = it }, KeyboardType.Uri, hint = "Only for your own server, such as Maloja", last = true, onDone = go)
+        Field("Another address", address, { address = it }, KeyboardType.Uri, hint = "Own server only, e.g. Maloja", last = true, onDone = go)
     }
 }
 
@@ -95,7 +95,7 @@ private fun ListenBrainzForm(model: AppModel) {
 private fun LastFmForm(model: AppModel) {
     val asking by model.graph.diaries.asking.collectAsStateWithLifecycle()
     val context = LocalContext.current
-    val wrong = "Last.fm didn’t accept that key and secret."
+    val wrong = "Wrong key or secret"
 
     fun browse(page: String) = try {
         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(page)))
@@ -105,16 +105,16 @@ private fun LastFmForm(model: AppModel) {
 
     val link = asking
     if (link != null) Form(model, "I allowed it", true, wrong, {
-        if (!model.graph.diaries.finishLastFm()) throw ServerError.Failed("Last.fm says it isn’t allowed yet.")
+        if (!model.graph.diaries.finishLastFm()) throw ServerError.Failed("Not allowed yet")
     }) {
-        Label("Allow crate on the Last.fm page in your browser, then come back here.", color = Muted, lines = 3)
+        Label("Allow access in your browser, then come back.", color = Muted, lines = 3)
         Choice("Open the page again", "last.fm") { browse(link.allowPage) }
         Choice("Start over", "With another key", model.graph.diaries::stopAsking)
     } else {
         var key by remember { mutableStateOf("") }
         var secret by remember { mutableStateOf("") }
         Form(model, "Continue on Last.fm", key.isNotBlank() && secret.isNotBlank(), wrong, { browse(model.graph.diaries.askLastFm(key, secret)) }) { go ->
-            Label("Needs an API key of your own, free at last.fm/api/account/create.", color = Muted, lines = 3)
+            Label("Free API key: last.fm/api/account/create", color = Muted, lines = 3)
             Field("API key", key, { key = it }, KeyboardType.Password)
             Field("Shared secret", secret, { secret = it }, KeyboardType.Password, last = true, onDone = go)
         }
@@ -138,7 +138,7 @@ private fun Form(model: AppModel, button: String, filled: Boolean, wrong: String
                 } catch (e: ServerError.WrongLogin) {
                     problem = wrong
                 } catch (e: ServerError.Unreachable) {
-                    problem = "Can’t reach it. Check your connection."
+                    problem = "Can’t connect"
                 } catch (e: ServerError) {
                     problem = model.explain(e)
                 } finally {

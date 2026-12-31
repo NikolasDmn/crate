@@ -440,13 +440,13 @@ class AheadTest {
         ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }
         ui.tapTab("Library")
         ui.tapText("Playlists")
-        ui.tapText("Make one that fills itself")
+        ui.tapText("New smart playlist")
         ui.onNodeWithContentDescription("Name").performTextInput("Everything lately")
         ui.shot("34-rules")
         ui.tapText("Save")
-        ui.waitFor(hasText("Change the rules"))
+        ui.waitFor(hasText("Edit rules"))
         ui.shot("35-fills-itself")
-        ui.tapText("Change the rules")
+        ui.tapText("Edit rules")
         ui.onNodeWithText("Delete playlist").performScrollTo().performClick()
         ui.waitUntil("it is gone", 10_000) { graph.settings.choices.value.smart.isEmpty() }
     }

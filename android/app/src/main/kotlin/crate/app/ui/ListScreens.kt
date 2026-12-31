@@ -163,7 +163,7 @@ fun AlbumScreen(model: AppModel, album: Album) {
         } else {
             item {
                 val text = problem
-                if (text == null) Message("Fetching songs") else Column(Modifier.padding(16.dp)) {
+                if (text == null) Message("Loading") else Column(Modifier.padding(16.dp)) {
                     Notice(text, Modifier.fillMaxWidth())
                     TextButton({ attempt++ }) { Label("Try again", weight = FontWeight.Bold) }
                 }
@@ -220,7 +220,7 @@ fun PlaylistScreen(model: AppModel, id: String) {
     if (all == null || list == null) {
         Column(Modifier.statusBarsPadding()) {
             TopBar("Playlist", model::back)
-            Message("This playlist is no longer on your server.")
+            Message("Playlist not found")
         }
         return
     }
@@ -263,7 +263,7 @@ fun PlaylistScreen(model: AppModel, id: String) {
                 if (list.editable) IconButton(R.drawable.ic_grip, "Change the order", { editing = true }, Modifier.padding(start = 4.dp))
             }
         } else {
-            item { Message("Nothing here yet. Open the menu next to any song and choose Add to playlist.") }
+            item { Message("Empty playlist") }
         }
         itemsIndexed(rows, key = { _, row -> "${row.first} ${row.second.id}" }) { index, (place, song) ->
             SongLine(
@@ -287,8 +287,8 @@ private fun Versions(model: AppModel, list: Playlist, close: () -> Unit) {
     Sheet(close) {
         Label("Earlier versions", Modifier.padding(horizontal = 20.dp, vertical = 8.dp), 20.sp, FontWeight.Bold)
         Label(
-            if (versions.isEmpty()) "Every change made here keeps the version before it for 30 days. There are none yet."
-            else "Kept for 30 days. Restoring one can be undone too.",
+            if (versions.isEmpty()) "No earlier versions"
+            else "Kept for 30 days",
             Modifier.padding(horizontal = 20.dp), 15.sp, color = Muted, lines = 3,
         )
         versions.forEach { version: PlaylistVersion ->
@@ -441,8 +441,8 @@ fun MixScreen(model: AppModel, mix: Mix) {
             if (songs.isNotEmpty() && mix != Mix.EVERYTHING) IconButton(R.drawable.ic_more, "More for ${mix.label}", { model.batch = Batch(mix.label, songs) })
         }
         if (songs.isEmpty()) {
-            if (mix == Mix.FAVOURITES) Message("Tap the heart on a song to keep it here.")
-            else if (home != null) Message("Nothing fits here right now.")
+            if (mix == Mix.FAVOURITES) Message("No favourites yet")
+            else if (home != null) Message("Nothing here")
             return@Column
         }
         Actions({ model.player.shuffled(songs, mix.label) }, { model.player.play(songs, 0, mix.label) }, if (mix == Mix.FAVOURITES) "Play favourites" else "Play ${mix.label.lowercase()}") {
@@ -490,7 +490,7 @@ fun DownloadButton(
                     if (Build.VERSION.SDK_INT >= 33) ask.launch(Manifest.permission.POST_NOTIFICATIONS)
                     model.graph.downloads.download(unique)
                     if (list != null) model.keep(list, true)
-                    if (model.graph.downloads.full.value) model.say("Not everything fits in your download limit")
+                    if (model.graph.downloads.full.value) model.say("Download limit reached")
                 }
             }.padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -500,8 +500,8 @@ fun DownloadButton(
     }
     if (removing) Confirm(
         if (moving) "Stop and remove?" else "Remove from this phone?",
-        "$name stays on your server. You can download it again any time." +
-            if (kept) " New songs will no longer download by themselves." else "",
+        "$name stays on your server." +
+            if (kept) " New songs won’t download automatically." else "",
         "Remove", "Keep",
     ) { yes ->
         removing = false

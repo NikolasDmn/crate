@@ -128,7 +128,7 @@ fun LibraryScreen(model: AppModel) {
             Catalog(whole.albums.filter { it.id in albums }, songs, whole.playlists.filter { list -> list.songIds.any { it in ids } })
         }
         if (all == null) {
-            Message(sync.problem?.let { model.explain(it) } ?: "Fetching your music")
+            Message(sync.problem?.let { model.explain(it) } ?: "Loading")
             return@Column
         }
         when (model.shelf) {
@@ -139,7 +139,7 @@ fun LibraryScreen(model: AppModel) {
             Shelf.GENRES -> Genres(model, all)
         }
     }
-    if (naming) AskName("New playlist", "", "Make it") { name ->
+    if (naming) AskName("New playlist", "", "Create") { name ->
         naming = false
         if (name != null) model.createPlaylist(name, emptyList())
     }
@@ -147,7 +147,7 @@ fun LibraryScreen(model: AppModel) {
 
 @Composable
 private fun Nothing(model: AppModel, what: String) =
-    Message(if (model.onlyOnPhone) "No $what on this phone yet. Open an album or playlist and tap Download." else "No $what yet.")
+    Message(if (model.onlyOnPhone) "No downloaded $what" else "No $what yet.")
 
 @Composable
 private fun Playlists(model: AppModel, all: Catalog, copies: Map<String, PhoneCopy>) {
@@ -164,12 +164,12 @@ private fun Playlists(model: AppModel, all: Catalog, copies: Map<String, PhoneCo
         // These are worked out from what is shown, so with "On this phone" they hold only that.
         items(choices.smart, key = { "smart-${it.id}" }) { rules ->
             val songs = remember(all, rules) { all.filled(rules, System.currentTimeMillis()) }
-            Line(rules.name, songs(songs.size) + ", fills itself", { model.open(Page.OfSmart(rules.id)) }) { Mosaic(songs) }
+            Line(rules.name, songs(songs.size) + ", automatic", { model.open(Page.OfSmart(rules.id)) }) { Mosaic(songs) }
         }
         items(all.playlists, key = { it.id }) { PlaylistLine(model, all, it, copies) }
         if (all.playlists.isEmpty() && favourites == 0 && choices.smart.isEmpty()) item { Nothing(model, "playlists") }
         item {
-            Line("Make one that fills itself", "By genre, artist, plays and more", { model.open(Page.Rules(null)) }) {
+            Line("New smart playlist", "", { model.open(Page.Rules(null)) }) {
                 Box(Modifier.size(46.dp).clip(RoundedCornerShape(6.dp)).background(Raised), Alignment.Center) {
                     Icon(R.drawable.ic_plus, null)
                 }
@@ -248,7 +248,7 @@ fun ArtistLine(model: AppModel, artist: Artist) {
 
 @Composable
 private fun Songs(model: AppModel, all: Catalog, copies: Map<String, PhoneCopy>, syncing: Boolean, order: SongOrder) {
-    if (all.songs.isEmpty()) return if (syncing) Message("Fetching your songs") else Nothing(model, "songs")
+    if (all.songs.isEmpty()) return if (syncing) Message("Loading") else Nothing(model, "songs")
     val now by model.player.now.collectAsStateWithLifecycle()
     val songs = remember(all.songs, order) { all.songs(order) }
     val state = key(order) { rememberLazyListState() }

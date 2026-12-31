@@ -38,7 +38,6 @@ fun CrateScreen(model: AppModel) {
     val hub = model.graph.crate
     val server by hub.server.collectAsStateWithLifecycle()
     val extras by hub.extras.collectAsStateWithLifecycle()
-    val session by model.graph.session.collectAsStateWithLifecycle()
     val tasks by hub.tasks.collectAsStateWithLifecycle()
     var leaving by remember { mutableStateOf(false) }
 
@@ -47,12 +46,7 @@ fun CrateScreen(model: AppModel) {
         val crate = server
         if (crate == null) {
             Column(Modifier.padding(horizontal = 16.dp)) {
-                Label(
-                    "Only if you run one. It adds extras such as YouTube. Your music plays without it.\n\n" +
-                        if (model.crateByCode) "In crate on the web, open Playlists and press Connect phone to get a code."
-                        else "It knows you by the account you use here" + (session?.let { ", ${it.userName}" } ?: "") + ". There is nothing else to type.",
-                    color = Muted, lines = 10,
-                )
+                if (model.crateByCode) Label("Get a code in crate on the web: Playlists, then Connect phone.", color = Muted, lines = 3)
                 Field("Crate address", model.crateAddress, { model.crateAddress = it }, KeyboardType.Uri, hint = "crate.example.com",
                     last = !model.crateByCode, onDone = model::connectCrate)
                 if (model.crateByCode) Field("Code", model.crateCode, { model.crateCode = it }, KeyboardType.Text, last = true, onDone = model::connectCrate)
@@ -78,21 +72,21 @@ fun CrateScreen(model: AppModel) {
         }
         Choice("Connected", crate.link.baseUrl.removePrefix("https://").removePrefix("http://").trimEnd('/')) { leaving = true }
         if (extras.youtube || !extras.upgrades) Label(
-            if (extras.youtube) "YouTube is on. Search shows songs from there below your own." else "Nothing extra is switched on there right now.",
+            if (extras.youtube) "YouTube is on" else "No extras are on",
             Modifier.padding(horizontal = 16.dp, vertical = 8.dp), 15.sp, color = Muted, lines = 4,
         )
-        if (extras.upgrades) Choice("FLAC upgrades", "Songs you play a lot that came from YouTube") { model.open(Page.Upgrades) }
-        if (tasks.isNotEmpty()) Heading("On the way to your library")
+        if (extras.upgrades) Choice("FLAC upgrades", "For songs from YouTube") { model.open(Page.Upgrades) }
+        if (tasks.isNotEmpty()) Heading("Adding")
         tasks.forEach { task ->
             Line(
-                task.song.title, task.problem ?: "Being added",
+                task.song.title, task.problem ?: "Adding",
                 { if (task.problem != null) hub.keep(task.song) },
                 end = { IconButton(R.drawable.ic_close, "Stop adding ${task.song.title}", { hub.drop(task) }, color = Muted, icon = 20.dp) },
             ) { CoverArt(task.song.coverId) }
         }
     }
     if (leaving) Confirm(
-        "Disconnect?", "The extras go away on this phone. Songs already in your library stay.", "Disconnect", "Stay connected",
+        "Disconnect?", "Songs in your library stay.", "Disconnect", "Stay connected",
     ) { yes ->
         leaving = false
         if (yes) hub.disconnect()

@@ -119,7 +119,7 @@ fun SearchScreen(model: AppModel) {
         val playlists = found.playlists.takeIf { kind == Kind.ALL || kind == Kind.PLAYLISTS }.orEmpty()
         val nothing = songs.isEmpty() && albums.isEmpty() && artists.isEmpty() && playlists.isEmpty()
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 20.dp)) {
-            if (nothing) item { Message("Nothing in your library matches “${model.typed.trim()}”.") }
+            if (nothing) item { Message("No results for “${model.typed.trim()}”") }
             if (playlists.isNotEmpty()) item { Heading("Playlists") }
             items(playlists, key = { "p${it.id}" }) { list -> PlaylistLine(model, all, list, copies) }
             if (artists.isNotEmpty()) item { Heading("Artists") }
@@ -136,8 +136,8 @@ fun SearchScreen(model: AppModel) {
                 item { Heading("On YouTube") }
                 val answer = videos
                 if (answer == null) item { Message("Searching") }
-                else answer.onFailure { item { Message("YouTube can’t be searched right now.") } }
-                    .onSuccess { found -> if (found.isEmpty()) item { Message("Nothing there that you don’t have.") } }
+                else answer.onFailure { item { Message("YouTube search unavailable") } }
+                    .onSuccess { found -> if (found.isEmpty()) item { Message("No results") } }
                 items(answer?.getOrNull().orEmpty(), key = { it.id }) { song ->
                     SongLine(model, song, null, now?.song?.id == song.id) { model.play(song) }
                 }

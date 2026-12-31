@@ -43,14 +43,14 @@ fun UpgradesScreen(model: AppModel) {
     val server = crate
 
     suspend fun run(act: suspend (CrateServer) -> Upgrades): Boolean = try {
-        list = act(server ?: throw ServerError.Failed("This phone isn’t connected to crate."))
+        list = act(server ?: throw ServerError.Failed("Not connected"))
         problem = null
         true
     } catch (e: ServerError.Unreachable) {
-        problem = "Can’t reach your crate server."
+        problem = "Can’t connect"
         false
     } catch (e: ServerError.Gone) {
-        problem = "FLAC upgrades are switched off on your crate server."
+        problem = "FLAC upgrades are off"
         false
     } catch (e: ServerError) {
         problem = model.explain(e)
@@ -60,7 +60,7 @@ fun UpgradesScreen(model: AppModel) {
     fun step(song: Upgrade, step: UpgradeStep) {
         scope.launch {
             val done = run { it.upgrade(song.id, step) }
-            if (done && step == UpgradeStep.NOT_NOW) model.say("Hidden until you’ve played it more") { step(song, UpgradeStep.BRING_BACK) }
+            if (done && step == UpgradeStep.NOT_NOW) model.say("Hidden for now") { step(song, UpgradeStep.BRING_BACK) }
         }
     }
 
@@ -82,7 +82,7 @@ fun UpgradesScreen(model: AppModel) {
         problem?.let { item { Notice(it, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) } }
         val all = list
         if (all == null) {
-            if (problem == null) item { Message("Looking") }
+            if (problem == null) item { Message("Loading") }
             return@LazyColumn
         }
         if (all.asked.isNotEmpty()) item { Heading("Asked for") }
@@ -108,8 +108,8 @@ fun UpgradesScreen(model: AppModel) {
             item { Heading("You play these a lot") }
             item {
                 Label(
-                    if (all.canAsk) "They came from YouTube. A FLAC takes the song’s place in every playlist once it has arrived and matches."
-                    else "They came from YouTube. Add a FLAC to your library and crate can swap it in.",
+                    if (all.canAsk) "A matching FLAC replaces the YouTube copy in every playlist."
+                    else "Add a FLAC to your library to swap it in.",
                     Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp), 15.sp, color = Muted, lines = 4,
                 )
             }
@@ -120,7 +120,7 @@ fun UpgradesScreen(model: AppModel) {
                 IconButton(R.drawable.ic_close, "Not now, ${song.title}", { step(song, UpgradeStep.NOT_NOW) }, color = Muted, icon = 20.dp)
             }
         }
-        if (all.asked.isEmpty() && all.open.isEmpty()) item { Message("Nothing to upgrade. A song shows up here once you’ve played it often.") }
+        if (all.asked.isEmpty() && all.open.isEmpty()) item { Message("Nothing to upgrade") }
     }
 }
 
