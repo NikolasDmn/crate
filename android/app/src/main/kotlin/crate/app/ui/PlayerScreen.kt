@@ -448,6 +448,9 @@ private fun SleepSheet(close: () -> Unit) {
         }
         SheetRow(R.drawable.ic_moon, "At the end of this song") { SleepTimer.atEndOfSong(); close() }
         SheetRow(R.drawable.ic_moon, "At the end of this album") { SleepTimer.atEndOfAlbum(); close() }
+        (timer as? Sleep.At)?.let { at ->
+            SheetRow(R.drawable.ic_plus, "Add 10 minutes") { SleepTimer.addMinutes(at, 10); close() }
+        }
         if (timer != null) SheetRow(R.drawable.ic_close, "Turn off") { SleepTimer.off(); close() }
     }
 }

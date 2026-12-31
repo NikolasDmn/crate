@@ -1,5 +1,9 @@
 package crate.app.ui
 
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.Alignment
+import androidx.compose.material3.TextButton
 import crate.core.Stats
 import crate.app.Page
 import androidx.compose.ui.unit.sp
@@ -81,7 +85,14 @@ fun HistoryScreen(model: AppModel) {
                 items(stats.albums.take(5)) { (album, count) ->
                     Line(album.name, "${album.artist}, ${plays(count)}", { model.open(Page.OfAlbum(album)) }) { CoverArt(album.coverId) }
                 }
-                if (stats.songs.isNotEmpty()) item { Heading("Top songs") }
+                if (stats.songs.isNotEmpty()) item {
+                    Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.Bottom) {
+                        Heading("Top songs")
+                        TextButton({ model.createPlaylist("Top songs, ${span.label}", stats.songs.map { it.first }) }) {
+                            Label("Save as playlist", size = 14.5.sp, weight = FontWeight.SemiBold, color = Muted)
+                        }
+                    }
+                }
                 itemsIndexed(stats.songs) { index, (song, count) ->
                     Line(song.title, "${song.artist}, ${plays(count)}", { model.player.play(stats.songs.map { it.first }, index, "Top songs") }) {
                         CoverArt(song.coverId)

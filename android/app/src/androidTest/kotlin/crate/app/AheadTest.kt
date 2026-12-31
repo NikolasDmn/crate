@@ -1,5 +1,7 @@
 package crate.app
 
+import crate.app.play.SleepTimer
+import crate.app.play.Sleep
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.performTextClearance
 import crate.app.play.PlaybackService
@@ -356,6 +358,19 @@ class AheadTest {
         ui.onAllNodes(hasText("Part 3") and hasClickAction()).onFirst().performTouchInput { swipeLeft() }
         ui.waitUntil("it is next", 10_000) { ui.model.player.queue.value.upcoming.firstOrNull()?.song?.id == part.id }
         ui.onNodeWithContentDescription("Search your music").performTextClearance()
+    }
+
+    @Test
+    fun aSleepTimerCanBeGivenMoreTime() {
+        ui.waitFor(hasTestTag("tab-Home"), 30_000)
+        SleepTimer.inMinutes(5)
+        try {
+            val first = SleepTimer.sleep.value as Sleep.At
+            SleepTimer.addMinutes(first, 10)
+            assertEquals(first.time + 600_000, (SleepTimer.sleep.value as Sleep.At).time)
+        } finally {
+            SleepTimer.off()
+        }
     }
 
     @Test
