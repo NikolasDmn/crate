@@ -1,5 +1,16 @@
 package crate.app.ui
 
+import crate.core.Stats
+import crate.app.Page
+import androidx.compose.ui.unit.sp
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -32,10 +43,15 @@ fun HistoryScreen(model: AppModel) {
     }
     // Songs that are no longer in the library are left out.
     val heard = remember(listens, catalog) { listens.orEmpty().mapNotNull { one -> catalog?.song(one.songId)?.let { one to it } } }
+    var span by rememberSaveable { mutableStateOf(Span.RECENT) }
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         TopBar("Listening history", model::back)
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 6.dp), Arrangement.spacedBy(8.dp)) {
+            Span.entries.forEach { Chip(it.label, span == it) { span = it } }
+        }
         if (listens != null && heard.isEmpty()) Message("Nothing played yet")
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+        val all = catalog
+        if (span == Span.RECENT) LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
             val songs = heard.map { it.second }
             var day: LocalDate? = null
             heard.forEachIndexed { index, (listen, song) ->
@@ -48,9 +64,41 @@ fun HistoryScreen(model: AppModel) {
                     SongLine(model, song, copies[song.id], now?.song?.id == song.id) { model.player.play(songs, index, "History") }
                 }
             }
+        } else if (all != null && listens != null) {
+            val since = span.days?.let { System.currentTimeMillis() - it * DAY_MS } ?: 0
+            val stats = remember(listens, all, span) { Stats.of(listens.orEmpty().filter { it.at >= since }.map { it.songId }, all) }
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+                val minutes = stats.durationMs / 60_000
+                val time = if (minutes >= 60) "${minutes / 60} h ${minutes % 60} min" else "$minutes min"
+                item { Label("${plays(stats.plays)}, $time", Modifier.padding(horizontal = 16.dp, vertical = 8.dp), 15.sp, color = Muted) }
+                if (stats.artists.isNotEmpty()) item { Heading("Top artists") }
+                items(stats.artists.take(5)) { (artist, count) ->
+                    Line(artist.name, plays(count), { model.open(Page.OfArtist(artist.name)) }) {
+                        CoverArt(artist.albums.firstNotNullOfOrNull { it.coverId }, corner = 23.dp)
+                    }
+                }
+                if (stats.albums.isNotEmpty()) item { Heading("Top albums") }
+                items(stats.albums.take(5)) { (album, count) ->
+                    Line(album.name, "${album.artist}, ${plays(count)}", { model.open(Page.OfAlbum(album)) }) { CoverArt(album.coverId) }
+                }
+                if (stats.songs.isNotEmpty()) item { Heading("Top songs") }
+                itemsIndexed(stats.songs) { index, (song, count) ->
+                    Line(song.title, "${song.artist}, ${plays(count)}", { model.player.play(stats.songs.map { it.first }, index, "Top songs") }) {
+                        CoverArt(song.coverId)
+                    }
+                }
+            }
         }
     }
 }
+
+private enum class Span(val label: String, val days: Int?) {
+    RECENT("Recent", null), WEEK("7 days", 7), MONTH("30 days", 30), ALL("All time", null)
+}
+
+private const val DAY_MS = 24L * 60 * 60 * 1000
+
+private fun plays(count: Int) = if (count == 1) "1 play" else "$count plays"
 
 private fun dayName(date: LocalDate): String = when (date) {
     LocalDate.now() -> "Today"

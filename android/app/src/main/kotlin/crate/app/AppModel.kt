@@ -152,6 +152,11 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
         say("Queue cleared") { player.putBack(upcoming) }
     }
 
+    fun playNext(song: Song) {
+        player.playNext(listOf(song))
+        say("Plays next")
+    }
+
     fun queue(song: Song) {
         player.addToQueue(listOf(song))
         say("Added to the queue")

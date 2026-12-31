@@ -147,34 +147,37 @@ internal fun Modifier.skipsSideways(previous: () -> Unit, next: () -> Unit): Mod
     }).graphicsLayer { translationX = offset.value }
 }
 
-/** Pull a song to the right to put it on the queue. Its menu offers the same without a swipe. */
+/** Pull a song to the right to queue it, or to the left to play it next. Its menu offers both without a swipe. */
 @Composable
-internal fun Modifier.swipesToQueue(add: () -> Unit): Modifier {
+internal fun Modifier.swipesToQueue(add: () -> Unit, next: () -> Unit): Modifier {
     val scope = rememberCoroutineScope()
     val offset = remember { Animatable(0f) }
-    val act by rememberUpdatedState(add)
+    val toQueue by rememberUpdatedState(add)
+    val toNext by rememberUpdatedState(next)
     val far = with(LocalDensity.current) { 72.dp.toPx() }
-    val icon = painterResource(R.drawable.ic_queue)
+    val queueIcon = painterResource(R.drawable.ic_queue)
+    val nextIcon = painterResource(R.drawable.ic_play_next)
     val haptics = LocalHapticFeedback.current
     val state = rememberDraggableState { by ->
         scope.launch {
-            val next = (offset.value + by).coerceIn(0f, far * 1.5f)
-            // Felt once, at the point where letting go adds it.
-            if (offset.value < far && next >= far) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-            offset.snapTo(next)
+            val to = (offset.value + by).coerceIn(-far * 1.5f, far * 1.5f)
+            // Felt once, at the point where letting go does it.
+            if (abs(offset.value) < far && abs(to) >= far) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+            offset.snapTo(to)
         }
     }
     return drawBehind {
         val at = offset.value
-        if (at <= 0f) return@drawBehind
+        if (at == 0f) return@drawBehind
         val side = 24.dp.toPx()
-        translate(20.dp.toPx(), (size.height - side) / 2) {
-            with(icon) {
-                draw(Size(side, side), (at / far).coerceAtMost(1f), ColorFilter.tint(if (at >= far) Accent else Muted))
+        val from = if (at > 0) 20.dp.toPx() else size.width - 20.dp.toPx() - side
+        translate(from, (size.height - side) / 2) {
+            with(if (at > 0) queueIcon else nextIcon) {
+                draw(Size(side, side), (abs(at) / far).coerceAtMost(1f), ColorFilter.tint(if (abs(at) >= far) Accent else Muted))
             }
         }
     }.draggable(state, Orientation.Horizontal, onDragStopped = {
-        if (offset.value >= far) act()
+        if (offset.value >= far) toQueue() else if (offset.value <= -far) toNext()
         offset.animateTo(0f, spring(stiffness = Spring.StiffnessMediumLow))
     }).graphicsLayer { translationX = offset.value }
 }
