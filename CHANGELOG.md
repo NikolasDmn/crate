@@ -32,6 +32,7 @@ All notable changes to this project are documented here. Format follows
 - Shuffle no longer plays one artist twice in a row, or one album when the
   artist has several, unless there is nothing else left to put between.
 - The sleep timer can stop when the album ends.
+- "Shuffle albums" on the Albums page plays whole albums in a random order.
 - A heart on the notification and lock screen marks the playing song as a favourite.
 - Albums can be shown as a list, and downloaded playlists say how much room they take.
 - Crossfade in the Android app, for songs of different albums. Off until
