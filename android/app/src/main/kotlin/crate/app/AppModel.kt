@@ -299,6 +299,7 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
                 Similar.pick(library, listOf(song), suggested, 40) { !offline || copies.has(it) }
             }
             val from = "Like ${song.title}"
+            android.util.Log.i("crate-test", "ONE $from: found ${more.size}, playing=${player.now.value?.song?.id == song.id}")
             if (more.isEmpty()) say("No similar songs")
             else if (player.now.value?.song?.id == song.id) {
                 player.follow(more, from)

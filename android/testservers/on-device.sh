@@ -7,6 +7,7 @@ mkdir -p "$out"
 app=io.github.nikolasdmn.crate
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+adb logcat -G 32M
 adb logcat -c
 # A slow emulator's own launcher can stop answering, and its dialog then covers every screenshot.
 adb shell settings put global hide_error_dialogs 1

@@ -164,6 +164,7 @@ class PlayerLink(private val context: Context) {
 
     /** [songs] after the playing one, in place of what was still to come. It is not interrupted. */
     fun follow(songs: List<Song>, from: String) = act {
+        android.util.Log.i("crate-test", "FOLLOW $from ${songs.size}, at=${it.currentMediaItemIndex}, had=${it.mediaItemCount}, seen=${_queue.value.entries.size}, connected=${it.isConnected}")
         val now = _queue.value.entries.getOrNull(it.currentMediaItemIndex) ?: return@act
         // Shuffle is left as it is: turning it off would put the whole queue back in order, bringing songs
         // that already played in among these.

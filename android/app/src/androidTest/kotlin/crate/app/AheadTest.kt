@@ -240,8 +240,16 @@ class AheadTest {
         val playing = ui.model.player.queue.value.entries[5].song
         ui.waitUntil("it is the playing one", 10_000) { ui.model.player.now.value?.song?.id == playing.id }
         ui.runOnUiThread { ui.model.moreLike(playing) }
-        ui.waitUntil("more like it", 30_000) {
-            ui.model.player.queue.value.upcoming.firstOrNull()?.from == "Like ${playing.title}"
+        try {
+            ui.waitUntil("more like it", 30_000) {
+                ui.model.player.queue.value.upcoming.firstOrNull()?.from == "Like ${playing.title}"
+            }
+        } catch (e: Throwable) {
+            val queue = ui.model.player.queue.value
+            throw AssertionError(
+                "asked for ${playing.title}, now=${ui.model.player.now.value?.song?.title}, index=${queue.index}, " +
+                    "queue=${queue.entries.map { "${it.song.title} from ${it.from}" }}", e,
+            )
         }
         Thread.sleep(1_000)
         assertTrue(ui.model.player.queue.value.upcoming.all { it.from == "Like ${playing.title}" })
