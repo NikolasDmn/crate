@@ -38,9 +38,11 @@ def spelling_key(name: str) -> str:
 def apply_basic_tags(track: DownloadedTrack) -> None:
     """Quick-and-dirty tag pass: title, artist, track number.
 
-    The artist is the one YouTube credits, else the one the title names
-    ("Artist - Title"), else the uploading channel. The choice is left on
-    `track.artist`, so the database records what the file says.
+    The artist is the one YouTube credits, else the uploading channel, else
+    the one an "Artist - Title" title names. The title's first part never
+    outranks the channel: it is as often "Nightcore", an album or the song.
+    The choice is left on `track.artist`, so the database records what the
+    file says.
     """
     parsed_artist, parsed_title = split_title(track.title)
     if track.credited:
@@ -52,7 +54,7 @@ def apply_basic_tags(track: DownloadedTrack) -> None:
             or matching.artists_overlap(parsed_artist, artist)
         )
     else:
-        artist = parsed_artist or track.artist
+        artist = track.artist or parsed_artist
         prefixed = bool(parsed_artist)
     title = parsed_title if prefixed else track.title
     track.artist = artist

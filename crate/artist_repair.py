@@ -9,42 +9,73 @@ are.
 from __future__ import annotations
 
 import csv
+import unicodedata
+from collections.abc import Callable
 from pathlib import Path
 from typing import IO
 
-from . import audiofile, db
+from . import audiofile, db, downloader
 from .downloader import pool_lock
-from .tagging import is_crate_managed, spelling_key, split_title
+from .tagging import is_crate_managed, spelling_key
 
-COLUMNS = ("apply", "video_id", "current_artist", "new_artist", "video_title", "why")
+COLUMNS = ("apply", "group", "video_id", "current_artist", "new_artist", "video_title", "why")
 
 
-def suspects() -> list[dict]:
-    """Songs whose artist tag disagrees with what crate recorded at download,
-    or with the "Artist - Title" name of the video. A suspect is not proof."""
+def _scripts(name: str) -> set[str]:
+    return {unicodedata.name(c, "?").split()[0] for c in name if c.isalpha()}
+
+
+def _judge(video_id: str, current: str, recorded: str | None) -> tuple[str, str, str] | None:
+    """(group, new artist, why) for one song, or None if it looks right.
+
+    "sure" needs YouTube itself to credit one artist who is not the one in the
+    file. Everything less certain is "check"."""
+    tidy = downloader.unique_names(current)
+    if not recorded or spelling_key(recorded) == spelling_key(current):
+        return ("sure", tidy, "the same name is repeated") if tidy != current else None
+    recorded = downloader.unique_names(recorded)
+    try:
+        credit = downloader.lookup_credit(video_id)
+    except Exception:  # noqa: BLE001 -- yt-dlp raises many kinds
+        return "check", recorded, "YouTube couldn't be asked; this is what crate recorded at download"
+    if credit is None:
+        return "check", recorded, "only the uploading channel's name was recorded, not a credited artist"
+    if spelling_key(credit) == spelling_key(current):
+        return None
+    if spelling_key(credit) != spelling_key(recorded):
+        return "check", credit, f"YouTube now credits this; crate recorded {recorded!r}"
+    if "," in credit:
+        return "check", credit, "YouTube credits several names, which can include writers or producers"
+    if not _scripts(credit) & _scripts(current):
+        return "check", credit, "may be the same name written in another alphabet"
+    return "sure", credit, "YouTube credits this artist"
+
+
+def suspects(progress: Callable[[int, int], None] | None = None) -> list[dict]:
+    """Songs whose artist tag looks wrong, the sure ones first. Changes nothing.
+
+    A title's "Something - " prefix is not evidence: it is as often
+    "Nightcore", an album or the song itself."""
     with db.get_conn() as conn:
         rows = db.list_pool_tracks(conn)
     found = []
-    for row in rows:
+    for done, row in enumerate(rows, start=1):
+        if progress:
+            progress(done, len(rows))
         path = Path(row["path"])
         if not is_crate_managed(path):
             continue
         current = audiofile.read_tags(path)[1]
         if not current:
             continue
-        recorded = row["artist"]
-        named = split_title(row["title"] or "")[0]
-        if recorded and spelling_key(recorded) != spelling_key(current):
-            new, why = recorded, "crate recorded this at download"
-            if named and spelling_key(named) != spelling_key(recorded):
-                why += f"; the title starts with {named!r}"
-        elif named and spelling_key(named) != spelling_key(current):
-            new, why = named, "the video title starts with this"
-        else:
+        verdict = _judge(row["video_id"], current, row["artist"])
+        if verdict is None:
             continue
+        group, new, why = verdict
         found.append(
             {
                 "apply": "",
+                "group": group,
                 "video_id": row["video_id"],
                 "current_artist": current,
                 "new_artist": new,
@@ -52,7 +83,7 @@ def suspects() -> list[dict]:
                 "why": why,
             }
         )
-    return found
+    return sorted(found, key=lambda r: r["group"] != "sure")
 
 
 def write_list(rows: list[dict], out: IO[str]) -> None:

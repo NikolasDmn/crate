@@ -79,8 +79,7 @@ All notable changes to this project are documented here. Format follows
 
 - New songs could get a stranger's name as their artist: whatever MusicBrainz
   listed first replaced the real one. It may now only change the spelling.
-- A video titled "Artist - Title" from someone else's channel now gets the
-  artist from the title, not the uploader's name.
+- An artist YouTube credits several times over is written once.
 - The play, pause and skip buttons that launchers such as Niagara show for the
   playing app now work with the Android app.
 - In the Android app, forms use all the room above the keyboard, and a Jellyfin

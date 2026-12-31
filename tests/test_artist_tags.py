@@ -50,8 +50,12 @@ def test_musicbrainz_may_respell_the_artist(tmp_path, monkeypatch, known, spelle
 @pytest.mark.parametrize(
     "entry, expected",
     [
-        # A plain video: the title names the artist, the uploader is anyone.
-        ({"title": "Yoko Takahashi - Thesis", "channel": "Some Uploader"}, ("Thesis", "Yoko Takahashi")),
+        # A plain video: what comes before the dash is often not the artist.
+        ({"title": "Nightcore - Thesis", "channel": "Some Uploader"}, ("Thesis", "Some Uploader")),
+        ({"title": "Still Here - Digital Daggers", "channel": "Some Uploader"}, ("Digital Daggers", "Some Uploader")),
+        # YouTube sometimes credits one artist several times over.
+        ({"track": "Thesis", "artist": "Madkid, Madkid, Madkid"}, ("Thesis", "Madkid")),
+        ({"track": "Thesis", "artist": "Tyler, The Creator"}, ("Thesis", "Tyler, The Creator")),
         # Music metadata wins, and its dash is part of the title.
         ({"track": "Thesis - Remastered", "artists": ["Yoko Takahashi"]}, ("Thesis - Remastered", "Yoko Takahashi")),
         ({"title": "Thesis - Remastered", "channel": "Yoko Takahashi - Topic"}, ("Thesis - Remastered", "Yoko Takahashi")),
