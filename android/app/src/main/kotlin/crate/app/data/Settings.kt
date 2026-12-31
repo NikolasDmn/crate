@@ -81,6 +81,16 @@ class Settings(context: Context) {
         prefs.edit { putString("choices", json.encodeToString(_choices.value)) }
     }
 
+    /** The text of a backup file. */
+    fun backup(): String = json.encodeToString(Backup(Backup.APP, choices.value))
+
+    /** False, with nothing changed, when the text is not a backup of this app. */
+    fun restore(text: String): Boolean {
+        val file = runCatching { json.decodeFromString<Backup>(text) }.getOrNull()?.takeIf { it.app == Backup.APP } ?: return false
+        change { it.restored(file.choices) }
+        return true
+    }
+
     fun played(recent: Recent) = change { it.copy(recent = (listOf(recent) + (it.recent - recent)).take(12)) }
 
     fun keptBy(account: String): Set<String> =

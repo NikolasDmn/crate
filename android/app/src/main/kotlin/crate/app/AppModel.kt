@@ -1,5 +1,7 @@
 package crate.app
 
+import kotlinx.coroutines.withContext
+import android.net.Uri
 import android.app.Application
 import android.provider.Settings
 import androidx.compose.runtime.getValue
@@ -317,6 +319,33 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Writes the backup into the file that was picked. */
+    fun backUp(to: Uri) {
+        viewModelScope.launch {
+            val done = withContext(Dispatchers.IO) {
+                runCatching { app.contentResolver.openOutputStream(to, "wt")!!.use { it.write(graph.settings.backup().toByteArray()) } }.isSuccess
+            }
+            say(if (done) "Backed up" else "That file couldn’t be written")
+        }
+    }
+
+    fun restore(from: Uri) {
+        viewModelScope.launch {
+            val text = withContext(Dispatchers.IO) {
+                // A backup is small. Whatever is much larger is something else.
+                runCatching { app.contentResolver.openInputStream(from)!!.use { it.readNBytesUpTo(1_000_000) } }.getOrNull()
+            }
+            restoreText(text.orEmpty())
+        }
+    }
+
+    fun restoreText(text: String) {
+        if (!graph.settings.restore(text)) return say("That file isn’t a crate backup")
+        graph.downloads.applySettings()
+        graph.sync.soon()
+        say("Restored")
+    }
+
     fun createPlaylist(name: String, songs: List<Song>) {
         if (name.isBlank()) return
         val (videos, own) = songs.partition { it.isVideo }
@@ -468,3 +497,15 @@ private const val ON_THE_WAY = "On its way to your library. It shows up when it�
 
 /** The songs of this list that are on the phone. */
 fun Map<String, PhoneCopy>.has(song: Song) = this[song.id]?.state == PhoneCopy.State.DONE
+
+/** Up to [most] bytes as text. The stream's own way of doing this needs Android 13. */
+private fun java.io.InputStream.readNBytesUpTo(most: Int): String {
+    val out = java.io.ByteArrayOutputStream()
+    val some = ByteArray(8_192)
+    while (out.size() < most) {
+        val read = read(some)
+        if (read < 0) break
+        out.write(some, 0, read)
+    }
+    return out.toString("UTF-8")
+}

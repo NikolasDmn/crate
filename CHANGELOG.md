@@ -22,6 +22,8 @@ All notable changes to this project are documented here. Format follows
 - Swipe the small player to change songs.
 - A song's menu has its details: format, bit rate, size, plays and more.
 - Search keeps your recent searches.
+- Back up what lives only on the phone, favourite and self-filling playlists and
+  settings, to a file, and restore it. It holds no passwords.
 - Albums can be shown as a list, and downloaded playlists say how much room they take.
 - Crossfade in the Android app, for songs of different albums. Off until
   switched on.
