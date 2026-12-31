@@ -272,13 +272,17 @@ class Graph(context: Context) {
     }
 
     /** From the phone when they were read before, so they are there offline too. */
-    suspend fun lyricsOf(songId: String): List<LyricLine> = withContext(Dispatchers.IO) {
+    private fun lyricsFile(songId: String, account: String) = File(lyrics, "$account/${digest("$account/$songId")}")
+
+    /** What is already on the phone, or null. */
+    fun savedLyrics(songId: String, account: String = accountKey): List<LyricLine>? =
+        runCatching { Json.decodeFromString<List<LyricLine>>(lyricsFile(songId, account).readText()) }.getOrNull()?.ifEmpty { null }
+
+    suspend fun lyricsOf(songId: String, account: String = accountKey): List<LyricLine> = withContext(Dispatchers.IO) {
         if (isVideo(songId)) return@withContext emptyList()
-        val account = accountKey
-        val file = File(lyrics, "$account/${digest("$account/$songId")}")
-        val saved = runCatching { Json.decodeFromString<List<LyricLine>>(file.readText()) }.getOrNull()
-        if (!saved.isNullOrEmpty()) return@withContext saved
-        val found = server?.lyrics(songId).orEmpty()
+        savedLyrics(songId, account)?.let { return@withContext it }
+        val file = lyricsFile(songId, account)
+        val found = account(account)?.server?.lyrics(songId).orEmpty()
         if (found.isNotEmpty()) {
             file.parentFile?.mkdirs()
             file.writeText(Json.encodeToString(found))

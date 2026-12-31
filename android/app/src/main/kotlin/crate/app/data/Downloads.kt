@@ -1,5 +1,6 @@
 package crate.app.data
 
+import java.io.IOException
 import android.app.Notification
 import android.content.Context
 import androidx.media3.database.DatabaseProvider
@@ -140,6 +141,7 @@ class Downloads(
         }
         if (!graph.onScreen) manager.resumeDownloads()
         fitting.mapNotNull { it.coverId }.distinct().forEach { keepCover(it, account) }
+        keepLyrics(fitting, account)
     }
 
     /** Frees the space on this phone. The music on the server is not touched. */
@@ -163,6 +165,19 @@ class Downloads(
 
     /** The cache key of a song. The player finds the copy by it, and [Graph] the server the song is on. */
     fun key(songId: String, account: String = graph.accountKey) = "$account/$songId"
+
+    /** So the words are there without a connection too. One song at a time, to go easy on the server. */
+    private fun keepLyrics(songs: List<Song>, account: String) {
+        graph.scope.launch(Dispatchers.IO) {
+            for (song in songs) {
+                try {
+                    graph.lyricsOf(song.id, account)
+                } catch (e: IOException) {
+                    return@launch // no server: they are fetched when first looked at
+                }
+            }
+        }
+    }
 
     private fun keepCover(coverId: String, account: String) {
         val file = graph.coverFile(coverId, account)
