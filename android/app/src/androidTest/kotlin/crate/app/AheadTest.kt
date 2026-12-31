@@ -225,6 +225,39 @@ class AheadTest {
     }
 
     @Test
+    fun aLongRecordingGoesOnWhereItWasLeft() {
+        ui.waitFor(hasTestTag("tab-Home"), 30_000)
+        ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }
+        val songs = ui.model.catalog.value!!.songs
+        val long = songs.first { it.album == "Continuous" && it.durationMs >= 7_000 }
+        val other = songs.first { it.album == "Field Notes" }
+        fun playing(id: String) = ui.model.player.now.value?.let { it.entry.song.id == id && it.isPlaying } == true
+        // The player answers only on the main thread.
+        fun position(): Long {
+            var at = 0L
+            ui.runOnUiThread { at = ui.model.player.positionMs }
+            return at
+        }
+        // The test songs are seconds long.
+        val usual = crate.app.play.PlaybackService.longSong
+        crate.app.play.PlaybackService.longSong = 7_000
+        try {
+            ui.runOnUiThread { ui.model.player.play(listOf(long), 0, "Long") }
+            ui.waitUntil("the long one playing", 30_000) { playing(long.id) }
+            ui.runOnUiThread { ui.model.player.seek(5_000) }
+            ui.waitUntil("further on", 10_000) { position() >= 5_000 }
+            ui.runOnUiThread { ui.model.player.play(listOf(other), 0, "Long") }
+            ui.waitUntil("something else", 30_000) { playing(other.id) }
+            ui.runOnUiThread { ui.model.player.play(listOf(long), 0, "Long") }
+            // Sooner than it could have got there by playing from the start.
+            ui.waitUntil("back where it was", 4_000) { playing(long.id) && position() >= 5_000 }
+        } finally {
+            crate.app.play.PlaybackService.longSong = usual
+        }
+        ui.runOnUiThread { ui.model.player.toggle() }
+    }
+
+    @Test
     fun aPlaylistFillsItself() {
         ui.waitFor(hasTestTag("tab-Home"), 30_000)
         ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }

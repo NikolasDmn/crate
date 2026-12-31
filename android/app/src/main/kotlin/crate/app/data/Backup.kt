@@ -25,6 +25,7 @@ fun Choices.restored(from: Choices): Choices {
     val all = (here.keys + there.keys).associateWith { (here[it] ?: Mine()).with(there[it] ?: Mine()) }
     val shown = account?.let { all[it] } ?: mine()
     return from.copy(
+        places = from.places + places,
         kept = shown.kept, recent = shown.recent, loved = shown.loved, smart = shown.smart, searches = shown.searches,
         account = account, others = all.filterKeys { it != account },
     )

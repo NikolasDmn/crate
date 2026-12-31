@@ -36,6 +36,8 @@ All notable changes to this project are documented here. Format follows
 - Even volume can be set quieter or louder. Louder never pushes a song past
   its own level, so nothing clips.
 - The screen stays on while timed lyrics follow a playing song.
+- Recordings of 15 minutes or more, such as mixes and live sets, go on from
+  where they were left.
 - A heart on the notification and lock screen marks the playing song as a favourite.
 - Albums can be shown as a list, and downloaded playlists say how much room they take.
 - Crossfade in the Android app, for songs of different albums. Off until

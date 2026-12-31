@@ -1,5 +1,6 @@
 package crate.app.play
 
+import crate.core.Places
 import crate.core.Song
 import crate.core.Shuffle
 import android.app.PendingIntent
@@ -326,8 +327,26 @@ class PlaybackService : MediaLibraryService() {
         CarLibrary.LISTS.forEach { session?.notifyChildrenChanged(it, Int.MAX_VALUE, null) }
     }
 
+    /** Remembers how far a long recording got. */
+    private fun note(item: MediaItem?, position: Long) {
+        val song = item?.queueEntry()?.song ?: return
+        if (account.isEmpty()) return
+        val places = graph.settings.choices.value.places
+        val next = Places.note(places, "$account/${song.id}", position, song.durationMs, longSong)
+        if (next != places) graph.settings.change { it.copy(places = next) }
+    }
+
+    /** A long recording that was left in the middle goes on from there. */
+    private fun resume(reason: Int) {
+        if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT || casting || player.currentPosition > 2_000) return
+        val song = player.currentMediaItem?.queueEntry()?.song ?: return
+        if (song.durationMs < longSong) return
+        graph.settings.choices.value.places["$account/${song.id}"]?.let(player::seekTo)
+    }
+
     private fun save() {
         val account = account.ifEmpty { return }
+        note(player.currentMediaItem, player.currentPosition)
         val items = List(player.mediaItemCount) { player.getMediaItemAt(it) }
         // A speaker that is still starting has nothing yet, or still has another account's queue.
         if (casting && (items.isEmpty() || account != castAccount)) return
@@ -381,9 +400,17 @@ class PlaybackService : MediaLibraryService() {
             heart()
         }
 
+        // Before anything else hears of the change: this is the last that is known of the song left behind.
+        override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
+            if (oldPosition.mediaItem?.queueEntry()?.entry != newPosition.mediaItem?.queueEntry()?.entry) {
+                note(oldPosition.mediaItem, oldPosition.positionMs)
+            }
+        }
+
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             heardMs = 0
             counted = false
+            resume(reason)
             holdAtEnd()
             setVolume()
             if (casting) onSpeaker(reason)
@@ -668,6 +695,11 @@ class PlaybackService : MediaLibraryService() {
         private const val FADE_STEPS = 24
         private const val MORE = 20
         private const val LONGEST_SHARED = 300
+
+        /** From this length on, a song goes on where it was left. */
+        @VisibleForTesting
+        @Volatile
+        var longSong = 15 * 60_000L
 
         @VisibleForTesting
         @Volatile
