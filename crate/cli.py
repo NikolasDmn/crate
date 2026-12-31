@@ -350,9 +350,14 @@ def history(playlist_name: str, limit: int = 20) -> None:
 @artists_app.command("list")
 def artists_list() -> None:
     """Print songs whose artist looks wrong, as a tab-separated list. Changes no song."""
-    rows = artist_repair.suspects()
+    def progress(done: int, total: int) -> None:
+        if done % 50 == 0 or done == total:
+            typer.echo(f"checked {done} of {total} songs", err=True)
+
+    rows = artist_repair.suspects(progress)
     artist_repair.write_list(rows, sys.stdout)
-    typer.echo(f"{len(rows)} song(s) listed", err=True)
+    sure = sum(r["group"] == "sure" for r in rows)
+    typer.echo(f"{sure} sure mistake(s), {len(rows) - sure} to check", err=True)
 
 
 @artists_app.command("apply")

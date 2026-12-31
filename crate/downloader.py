@@ -136,13 +136,24 @@ def remove_from_archive(video_id: str) -> None:
     archive_path.write_text("\n".join(kept) + ("\n" if kept else ""))
 
 
+def unique_names(artist: str | None) -> str | None:
+    """"A, A, B" becomes "A, B". Anything without a repeat is returned as is."""
+    if not artist:
+        return artist
+    parts = [part.strip() for part in artist.split(",")]
+    kept = {part.casefold(): part for part in reversed(parts)}
+    if len(kept) == len(parts):
+        return artist
+    return ", ".join(dict.fromkeys(kept[part.casefold()] for part in parts))
+
+
 def credited_artist(e: dict) -> str | None:
     """The artist according to YouTube: its music metadata, or a channel that
     is the artist's own ("Artist - Topic", "ArtistVEVO")."""
     artists = e.get("artists")
     named = e.get("artist") or (artists[0] if isinstance(artists, list) and artists else None)
     if named:
-        return strip_channel_suffix(named)
+        return unique_names(strip_channel_suffix(named))
     channel = e.get("channel") or e.get("uploader")
     stripped = strip_channel_suffix(channel)
     return stripped if stripped != channel else None
@@ -186,6 +197,15 @@ def _flat_entry_ids(url: str) -> list[str]:
     counts when the real download call returns None (which happens when
     everything in it was already fully archived)."""
     return [e.video_id for e in list_playlist_entries(url)]
+
+
+def lookup_credit(video_id: str) -> str | None:
+    """Who YouTube credits for one video, asked afresh. None if it only knows
+    the uploader. Raises if the video can't be looked up."""
+    opts = {"quiet": True, "no_warnings": True, "skip_download": True, "noplaylist": True, "socket_timeout": 20}
+    with yt_dlp.YoutubeDL(opts) as ydl:
+        info = ydl.extract_info(f"https://music.youtube.com/watch?v={video_id}", download=False, process=False)
+    return credited_artist(info)
 
 
 def probe_playlist(url: str) -> PlaylistInfo:

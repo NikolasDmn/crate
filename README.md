@@ -497,8 +497,9 @@ crate fingerprint-index [--delay SECONDS]
     The running app already does this daily. See Fingerprint matching.
 
 crate artists list | apply FILE | undo
-    Correct wrong artist names. list prints suspects as a tab-separated
-    file and changes no song. Write yes in the apply column of the rows
+    Correct wrong artist names. list asks YouTube who it credits and
+    prints suspects as a tab-separated file, sure mistakes first and then
+    rows to check. It changes no song. Write yes in the apply column of the rows
     you agree with (new_artist can be edited), then apply that file. Only
     those artist tags change, no file moves, and undo puts them back.
 
