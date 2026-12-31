@@ -479,7 +479,9 @@ class PlaybackService : MediaLibraryService() {
             (if (album) entry.song.albumGain ?: entry.song.trackGain else entry.song.trackGain ?: entry.song.albumGain) ?: 0f
         }
         // Songs are only ever turned down: turning up could clip.
-        phone.volume = 10f.pow(gain / 20f).coerceIn(0.05f, 1f) * fade * crossfader.level
+        val choices = graph.settings.choices.value
+        val level = if (entry != null && choices.evenVolume) choices.level else 0
+        phone.volume = 10f.pow((gain + level) / 20f).coerceIn(0.05f, 1f) * fade * crossfader.level
     }
 
     // --- Sleep timer ---

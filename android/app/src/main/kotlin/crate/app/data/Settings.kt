@@ -34,6 +34,8 @@ data class Choices(
     val limitGb: Int? = 32,
     /** Plays songs at an even loudness, when the server knows how loud they are. */
     val evenVolume: Boolean = true,
+    /** Decibels added to the level that even volume aims for. */
+    val level: Int = 0,
     /** Asks the server for a smaller file on mobile data. Off, as it costs quality and the joins of gapless albums. */
     val smallOnMobile: Boolean = false,
     /** Goes on with similar songs when the queue runs out. Off until asked for: an album is allowed to end. */
