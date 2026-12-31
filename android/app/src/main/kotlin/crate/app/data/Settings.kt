@@ -47,6 +47,8 @@ data class Choices(
     val songOrder: String = "TITLE",
     /** Albums one under another, in place of a wall of covers. */
     val albumsAsList: Boolean = false,
+    /** Where long recordings were left, by account and song. */
+    val places: Map<String, Long> = emptyMap(),
     val speed: Float = 1f,
     /** Seconds by which a song runs into the next. Zero, as installed, leaves the joins alone. */
     val crossfade: Int = 0,
