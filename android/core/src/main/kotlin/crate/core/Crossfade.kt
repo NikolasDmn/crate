@@ -8,10 +8,11 @@ import kotlin.math.sin
 object Crossfade {
     /**
      * How long [song] and [next] overlap, when [seconds] is asked for. Zero leaves the join as it is:
-     * songs of one album are never mixed, as many run on without a gap, and short ones have no room.
+     * songs of one album are never mixed, as many run on without a gap (crate's loose songs are), and short ones
+     * have no room.
      */
     fun overlapMs(song: Song, next: Song, seconds: Int): Long {
-        if (seconds <= 0 || (song.albumId.isNotEmpty() && song.albumId == next.albumId)) return 0
+        if (seconds <= 0 || (!song.loose && song.albumId.isNotEmpty() && song.albumId == next.albumId)) return 0
         val wanted = seconds * 1000L
         // A third of the song at most on the way out, half of the next on the way in.
         val room = minOf(wanted, song.durationMs / 3, next.durationMs / 2)

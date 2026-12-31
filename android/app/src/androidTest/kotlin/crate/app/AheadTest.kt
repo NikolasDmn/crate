@@ -209,9 +209,19 @@ class AheadTest {
         // The test library has no genres and repeats its titles, so only a part of an album leaves something alike.
         val album = ui.model.catalog.value!!.songs.filter { it.album == "Field Notes" }.take(1)
         ui.runOnUiThread { ui.model.moreLikeThese("Field Notes", album) }
-        ui.waitUntil("a queue of other songs", 30_000) {
-            val queue = ui.model.player.queue.value.entries
-            queue.firstOrNull()?.from == "Like Field Notes" && queue.none { entry -> album.any { it.id == entry.song.id } }
+        try {
+            ui.waitUntil("a queue of other songs", 30_000) {
+                val queue = ui.model.player.queue.value.entries
+                queue.firstOrNull()?.from == "Like Field Notes" && queue.none { entry -> album.any { it.id == entry.song.id } }
+            }
+        } catch (e: Throwable) {
+            val queue = ui.model.player.queue.value
+            val songs = ui.model.catalog.value!!.songs
+            throw AssertionError(
+                "asked for ${album.map { "${it.title} by ${it.albumArtist}" }}, noServer=${graph.sync.state.value.noServer}, " +
+                    "songs=${songs.size}, loose=${songs.filter { it.loose }.map { "${it.title}/${it.albumId}" }}, index=${queue.index}, " +
+                    "queue=${queue.entries.map { "${it.song.title} by ${it.song.albumArtist} from ${it.from}" }}", e,
+            )
         }
         ui.runOnUiThread { ui.model.player.toggle() }
     }

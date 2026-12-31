@@ -38,7 +38,13 @@ data class Song(
     /** By this person, on any device the server counts. */
     val plays: Int = 0,
     val playedAt: Long = 0,
-)
+) {
+    /**
+     * One of the songs crate added, by the album artist it tags them with. They lie in one folder, which
+     * the server can show as one album, but they were not made to follow each other.
+     */
+    val loose get() = albumArtist == "crate"
+}
 
 @Serializable
 data class Playlist(
