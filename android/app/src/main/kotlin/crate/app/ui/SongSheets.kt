@@ -1,5 +1,6 @@
 package crate.app.ui
 
+import crate.app.data.PhoneCopy
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -104,6 +105,11 @@ private fun BatchSheet(model: AppModel, batch: Batch) {
         SheetRow(R.drawable.ic_queue, "Add to queue") { done(); model.player.addToQueue(batch.songs); model.say("Added to the queue") }
         SheetRow(R.drawable.ic_add_to_playlist, "Add to playlist") { done(); model.adding = batch.songs }
         SheetRow(R.drawable.ic_shuffle, "Play something like this") { done(); model.moreLikeThese(batch.name, batch.songs) }
+        val copies by model.graph.downloads.copies.collectAsStateWithLifecycle()
+        val missing = batch.songs.filter { !it.isVideo && copies[it.id]?.state != PhoneCopy.State.DONE }
+        if (missing.isNotEmpty()) {
+            SheetRow(R.drawable.ic_download, "Download", size(missing.sumOf { it.sizeBytes })) { done(); model.download(missing) }
+        }
     }
 }
 
@@ -153,6 +159,7 @@ private fun SongMenuSheet(model: AppModel) {
             val album = catalog?.album(song.albumId) ?: Album(song.albumId, song.album, song.albumArtist, coverId = song.coverId)
             SheetRow(R.drawable.ic_album, "Go to album", song.album.take(24)) { model.open(Page.OfAlbum(album)) }
             SheetRow(R.drawable.ic_artist, "Go to artist", song.albumArtist.take(24)) { model.open(Page.OfArtist(song.albumArtist)) }
+            SheetRow(R.drawable.ic_share, "Share") { close(); model.share(song) }
             SheetRow(R.drawable.ic_info, "Details", song.format?.uppercase().orEmpty()) { close(); model.details = song }
         }
     }

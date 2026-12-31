@@ -1,5 +1,7 @@
 package crate.app.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -172,6 +174,14 @@ private fun Playlists(model: AppModel, all: Catalog, copies: Map<String, PhoneCo
             Line("New smart playlist", "", { model.open(Page.Rules(null)) }) {
                 Box(Modifier.size(46.dp).clip(RoundedCornerShape(6.dp)).background(Raised), Alignment.Center) {
                     Icon(R.drawable.ic_plus, null)
+                }
+            }
+        }
+        item {
+            val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let(model::importPlaylist) }
+            Line("Import playlist", "M3U file", { open.launch(arrayOf("*/*")) }) {
+                Box(Modifier.size(46.dp).clip(RoundedCornerShape(6.dp)).background(Raised), Alignment.Center) {
+                    Icon(R.drawable.ic_download, null)
                 }
             }
         }

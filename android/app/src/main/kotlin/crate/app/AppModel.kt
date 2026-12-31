@@ -1,5 +1,8 @@
 package crate.app
 
+import crate.core.M3u
+import android.provider.OpenableColumns
+import android.content.Intent
 import crate.app.data.KEPT_FAVOURITES
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
@@ -442,6 +445,50 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Writes the playlist into the file that was picked. */
+    fun export(songs: List<Song>, to: Uri) {
+        viewModelScope.launch {
+            val done = withContext(Dispatchers.IO) {
+                runCatching { app.contentResolver.openOutputStream(to, "wt")!!.use { it.write(M3u.write(songs).toByteArray()) } }.isSuccess
+            }
+            say(if (done) "Exported" else "Export failed")
+        }
+    }
+
+    /** Makes a playlist of the library's songs that an M3U file lists, named after the file. */
+    fun importPlaylist(from: Uri) {
+        val library = catalog.value?.songs ?: return
+        viewModelScope.launch {
+            val read = withContext(Dispatchers.IO) {
+                runCatching {
+                    val name = app.contentResolver.query(from, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                        ?.use { if (it.moveToFirst()) it.getString(0) else null }
+                    val bytes = app.contentResolver.openInputStream(from)!!.use { it.readNBytesCompat(MOST_M3U) }
+                    (name?.substringBeforeLast('.') ?: "Imported") to M3u.match(M3u.read(String(bytes)), library)
+                }.getOrNull()
+            }
+            val (name, found) = read ?: return@launch say("Import failed")
+            if (found.songs.isEmpty()) return@launch say("No songs from that file are in your library")
+            graph.store.value?.createPlaylist(name, found.songs.map { it.id }) ?: return@launch
+            graph.sync.soon()
+            say("Added $name" + if (found.missing > 0) ", ${found.missing} not found" else "")
+        }
+    }
+
+    /** Only the lines that repeat a song go: each stays where it came first. */
+    fun removeDuplicates(list: Playlist) = edit(list, "Duplicates removed") { it.distinct() }
+
+    /** Sends the song's name to another app. */
+    fun share(song: Song) {
+        val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "${song.artist} - ${song.title}")
+        app.startActivity(Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
+    fun download(songs: List<Song>) {
+        graph.downloads.download(songs)
+        say(if (graph.downloads.full.value) "That doesn’t fit in your download limit" else "Downloading")
+    }
+
     /** Writes the backup into the file that was picked. */
     fun backUp(to: Uri) {
         viewModelScope.launch {
@@ -638,4 +685,18 @@ private fun java.io.InputStream.readNBytesUpTo(most: Int): String {
         out.write(some, 0, read)
     }
     return out.toString("UTF-8")
+}
+
+private const val MOST_M3U = 4_000_000
+
+/** InputStream.readNBytes is newer than Android 8. */
+private fun java.io.InputStream.readNBytesCompat(most: Int): ByteArray {
+    val out = java.io.ByteArrayOutputStream()
+    val buffer = ByteArray(16 * 1024)
+    while (out.size() < most) {
+        val n = read(buffer, 0, minOf(buffer.size, most - out.size()))
+        if (n < 0) break
+        out.write(buffer, 0, n)
+    }
+    return out.toByteArray()
 }
