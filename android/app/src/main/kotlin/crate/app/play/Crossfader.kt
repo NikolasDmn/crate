@@ -144,7 +144,7 @@ class Crossfader(
             private set
 
         private const val TAG = "Crossfade"
-        private const val AHEAD_MS = 3_000L
+        private const val AHEAD_MS = 6_000L
         private const val LATE_MS = 500L
         private const val SOON_MS = 200L
         private const val LATER_MS = 1_000L

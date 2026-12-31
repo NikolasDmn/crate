@@ -329,21 +329,21 @@ class AheadTest {
         val other = songs.first { it.album == "Paper Moons" }
         graph.settings.change { it.copy(crossfade = 3) }
         try {
-            fun playFromFourSeconds(next: Song) {
+            fun playWithTimeToGetReady(next: Song) {
                 ui.runOnUiThread { ui.model.player.play(listOf(long, next), 0, "Two songs") }
                 ui.waitUntil("it plays", 20_000) { ui.model.player.now.value?.let { it.isPlaying && it.song.id == long.id } == true }
-                ui.runOnUiThread { ui.model.player.seek(3_000) }
+                ui.runOnUiThread { ui.model.player.seek(500) }
                 ui.waitUntil("the next one", 20_000) { ui.model.player.now.value?.song?.id == next.id }
             }
             val before = Crossfader.done
-            playFromFourSeconds(other)
+            playWithTimeToGetReady(other)
             try {
                 ui.waitUntil("the two overlap", 10_000) { Crossfader.done == before + 1 }
             } catch (e: Throwable) {
                 throw AssertionError("now=${ui.model.player.now.value?.let { "${it.song.title} playing=${it.isPlaying}" }}\n" + shell("logcat -d -s Crossfade").takeLast(2_500), e)
             }
             assertTrue("still plays", ui.model.player.now.value!!.isPlaying)
-            playFromFourSeconds(sameAlbum)
+            playWithTimeToGetReady(sameAlbum)
             Thread.sleep(1_000)
             assertEquals("an album is left alone", before + 1, Crossfader.done)
         } finally {

@@ -49,6 +49,8 @@ private val speeds = listOf(0.5f, 0.75f, 0.9f, 1f, 1.1f, 1.25f, 1.5f, 2f)
 
 private val overlaps = listOf(0, 3, 6, 10)
 
+private val levels = listOf(-4 to "Quieter", 0 to "Standard", 4 to "Louder")
+
 /** Everything that changes how music sounds. As installed, only the volume of loud songs is touched. */
 @Composable
 fun SoundScreen(model: AppModel) {
@@ -62,6 +64,13 @@ fun SoundScreen(model: AppModel) {
         item {
             Toggle("Even volume", "Louder songs are turned down to match. Albums keep their own quiet and loud parts.", choices.evenVolume) { on ->
                 model.graph.settings.change { it.copy(evenVolume = on) }
+            }
+        }
+        if (choices.evenVolume) item {
+            Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), Arrangement.spacedBy(8.dp)) {
+                levels.forEach { (db, name) ->
+                    Chip(name, choices.level == db) { model.graph.settings.change { it.copy(level = db) } }
+                }
             }
         }
         item {
