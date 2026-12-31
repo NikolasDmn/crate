@@ -185,8 +185,10 @@ class JellyfinServer(
             disc = int("ParentIndexNumber") ?: 1,
             track = int("IndexNumber") ?: 0,
             durationMs = (long("RunTimeTicks") ?: 0) / 10_000,
-            coverId = album?.coverId ?: str("AlbumId").takeIf { str("AlbumPrimaryImageTag") != null }
-                ?: str("Id").takeIf { obj("ImageTags")?.str("Primary") != null },
+            // The song's own picture first. Jellyfin makes one album of a folder of loose songs,
+            // and that album has one song's picture.
+            coverId = str("Id").takeIf { obj("ImageTags")?.str("Primary") != null }
+                ?: album?.coverId ?: str("AlbumId").takeIf { str("AlbumPrimaryImageTag") != null },
             format = source?.str("Container"),
             sizeBytes = source?.long("Size") ?: 0,
             genre = genre(),

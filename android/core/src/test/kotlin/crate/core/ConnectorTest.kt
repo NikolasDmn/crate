@@ -82,4 +82,15 @@ class ConnectorTest {
         val session = Session(ServerKind.SUBSONIC, web.url("/").toString(), "x", "sam", token = "t", salt = "s", deviceId = "d")
         assertEquals(PAGE + 3, runBlocking { musicServer(session, OkHttpClient(), "test").albums() }.size)
     }
+
+    @Test fun `a jellyfin song shows its own cover before the album's`() {
+        val songs = """{"Items":[
+            {"Id":"own","AlbumId":"pool","AlbumPrimaryImageTag":"a","ImageTags":{"Primary":"b"}},
+            {"Id":"bare","AlbumId":"pool","AlbumPrimaryImageTag":"a","ImageTags":{}},
+            {"Id":"none","AlbumId":"plain"}]}"""
+        serve { reply(songs) }
+        val session = Session(ServerKind.JELLYFIN, web.url("/").toString(), "x", "sam", token = "t", userId = "u", deviceId = "d")
+        val server = musicServer(session, OkHttpClient(), "test")
+        assertEquals(listOf("own", "pool", null), runBlocking { server.allSongs() }.map { it.coverId })
+    }
 }
