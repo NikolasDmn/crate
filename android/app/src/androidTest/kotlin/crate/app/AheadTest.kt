@@ -208,6 +208,27 @@ class AheadTest {
     }
 
     @Test
+    fun moreLikeThePlayingSongLeavesWhatWasPlayedBehind() {
+        ui.waitFor(hasTestTag("tab-Home"), 30_000)
+        ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }
+        val songs = ui.model.catalog.value!!.songs
+        ui.runOnUiThread { ui.model.player.shuffled(songs, "test") }
+        ui.waitUntil("all queued", 20_000) { ui.model.player.queue.value.entries.size == songs.size }
+        ui.runOnUiThread { ui.model.player.toggle() }
+        ui.runOnUiThread { ui.model.player.jumpTo(ui.model.player.queue.value.entries[5]) }
+        ui.waitUntil("further on", 10_000) { ui.model.player.queue.value.index == 5 }
+        ui.runOnUiThread { ui.model.player.toggle() }
+        val playing = ui.model.player.queue.value.entries[5].song
+        ui.waitUntil("it is the playing one", 10_000) { ui.model.player.now.value?.song?.id == playing.id }
+        ui.runOnUiThread { ui.model.moreLike(playing) }
+        ui.waitUntil("more like it", 30_000) {
+            ui.model.player.queue.value.upcoming.firstOrNull()?.from == "Like ${playing.title}"
+        }
+        Thread.sleep(1_000)
+        assertTrue(ui.model.player.queue.value.upcoming.all { it.from == "Like ${playing.title}" })
+    }
+
+    @Test
     fun aClearedQueueComesBack() {
         ui.waitFor(hasTestTag("tab-Home"), 30_000)
         ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }
