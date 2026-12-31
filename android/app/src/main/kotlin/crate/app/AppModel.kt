@@ -1,5 +1,7 @@
 package crate.app
 
+import kotlinx.coroutines.withTimeoutOrNull
+import crate.core.Similar
 import kotlinx.coroutines.withContext
 import android.net.Uri
 import android.app.Application
@@ -263,6 +265,29 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
     fun playAlbum(album: Album, songs: List<Song>, at: Int = 0, shuffle: Boolean = false) {
         graph.settings.played(Recent(Recent.Kind.ALBUM, album.id))
         if (shuffle) player.shuffled(songs, album.name) else player.play(songs, at, album.name)
+    }
+
+    /** The song, then others from the library that go with it. */
+    fun moreLike(song: Song) {
+        viewModelScope.launch {
+            val library = catalog.value ?: return@launch
+            val offline = graph.sync.state.value.noServer
+            val suggested = if (offline) emptyList() else try {
+                withTimeoutOrNull(8_000) { graph.server?.similar(song.id, 60) }.orEmpty()
+            } catch (e: ServerError) {
+                emptyList()
+            }
+            val copies = graph.downloads.copies.value
+            val more = withContext(Dispatchers.Default) {
+                Similar.pick(library, listOf(song), suggested, 40) { !offline || copies.has(it) }
+            }
+            val from = "Like ${song.title}"
+            if (more.isEmpty()) say("Nothing else in your library is much like it")
+            else if (player.now.value?.song?.id == song.id) {
+                player.follow(more, from)
+                say("More like this comes next")
+            } else player.play(listOf(song) + more, 0, from)
+        }
     }
 
     fun playPlaylist(list: Playlist, songs: List<Song>, at: Int = 0, shuffle: Boolean = false) {
