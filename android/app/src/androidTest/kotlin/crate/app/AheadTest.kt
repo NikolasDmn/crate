@@ -1,5 +1,11 @@
 package crate.app
 
+import crate.app.play.PlaybackService
+import androidx.media3.session.SessionToken
+import androidx.media3.session.MediaController
+import androidx.media3.session.CommandButton
+import android.os.Bundle
+import android.content.ComponentName
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -129,6 +135,36 @@ class AheadTest {
             graph.settings.choices.value.let { mine in it.smart && "loved-one" in it.loved }
         }
         ui.runOnUiThread { graph.settings.change { it.copy(smart = emptyList(), loved = it.loved - "loved-one") } }
+    }
+
+    @Test
+    fun theHeartOutsideTheAppWorks() {
+        ui.waitFor(hasTestTag("tab-Home"), 30_000)
+        ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }
+        val song = ui.model.catalog.value!!.songs.first { !it.favourite }
+        val context = ui.activity
+        val built = MediaController.Builder(context, SessionToken(context, ComponentName(context, PlaybackService::class.java))).buildAsync()
+        ui.waitUntil("connected", 20_000) { built.isDone }
+        val controller = built.get()
+        ui.runOnUiThread { ui.model.player.play(listOf(song), 0, "test") }
+        fun heart() = controller.mediaButtonPreferences.singleOrNull()
+        ui.waitUntil("an empty heart", 20_000) {
+            var found = false
+            ui.runOnUiThread { found = heart()?.icon == CommandButton.ICON_HEART_UNFILLED }
+            found
+        }
+        ui.runOnUiThread { controller.sendCustomCommand(heart()!!.sessionCommand!!, Bundle.EMPTY) }
+        ui.waitUntil("a full one, and a favourite", 20_000) {
+            var full = false
+            ui.runOnUiThread { full = heart()?.icon == CommandButton.ICON_HEART_FILLED }
+            full && ui.model.catalog.value!!.song(song.id)!!.favourite
+        }
+        ui.runOnUiThread {
+            controller.sendCustomCommand(heart()!!.sessionCommand!!, Bundle.EMPTY)
+            controller.pause()
+        }
+        ui.waitUntil("put back", 20_000) { !ui.model.catalog.value!!.song(song.id)!!.favourite }
+        ui.runOnUiThread { controller.release() }
     }
 
     @Test
