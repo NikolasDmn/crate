@@ -44,6 +44,7 @@ adb shell am force-stop "$app"
 run CastTest
 run DiaryTest
 run AheadTest
+for again in 2 3 4 5 6; do adb shell am force-stop "$app"; run AheadTest; echo "crate-test: AGAIN $again done"; done
 adb shell am force-stop "$app"
 python3 -m http.server 8001 --directory app/build/outputs/apk >/dev/null 2>&1 &
 web=$!
