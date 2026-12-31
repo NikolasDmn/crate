@@ -113,6 +113,11 @@ fun SoundScreen(model: AppModel) {
             }
         }
         item { Label("Voices and notes keep their pitch.", Modifier.padding(horizontal = 16.dp, vertical = 10.dp), 14.sp, color = Muted) }
+        item {
+            Toggle("Skip silence", "Jumps over long quiet stretches, such as the wait before a hidden track.", choices.skipSilence) { on ->
+                model.graph.settings.change { it.copy(skipSilence = on) }
+            }
+        }
         item { Heading("Crossfade") }
         item {
             LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
