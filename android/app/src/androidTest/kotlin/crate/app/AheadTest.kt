@@ -189,7 +189,7 @@ class AheadTest {
         val song = ui.model.catalog.value!!.songs.first { it.album == "Field Notes" }
         ui.runOnUiThread { ui.model.moreLike(song) }
         ui.waitUntil("a queue that starts with it", 30_000) {
-            ui.model.player.queue.value.entries.let { it.size > 1 && it.first().song.id == song.id && it.first().from == "Like ${song.title}" }
+            ui.model.player.queue.value.entries.let { it.size > 1 && it.first().song.id == song.id && it[1].from == "Like ${song.title}" }
         }
         ui.runOnUiThread { ui.model.player.toggle() }
     }
