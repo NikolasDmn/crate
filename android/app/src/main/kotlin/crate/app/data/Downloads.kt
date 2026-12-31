@@ -108,6 +108,8 @@ class Downloads(
         val songs = (catalog.playlists.filter { it.id in kept }.flatMap { catalog.songsOf(it) } + favourites).distinctBy { it.id }
         val missing = songs.filter { it.id !in copies }
         if (missing.isNotEmpty() && ready) download(missing, account)
+        // A song already here can be given another cover by the server.
+        catalog.songs.filter { it.id in copies }.mapNotNull { it.coverId }.distinct().forEach { keepCover(it, account) }
     }
 
     // False until the index has been read once, so nothing already here is asked for again.
