@@ -188,8 +188,16 @@ class AheadTest {
         ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }
         val song = ui.model.catalog.value!!.songs.first { it.album == "Field Notes" }
         ui.runOnUiThread { ui.model.moreLike(song) }
-        ui.waitUntil("a queue that starts with it", 30_000) {
-            ui.model.player.queue.value.entries.let { it.size > 1 && it.first().song.id == song.id && it[1].from == "Like ${song.title}" }
+        try {
+            ui.waitUntil("a queue that starts with it", 30_000) {
+                ui.model.player.queue.value.entries.let { it.size > 1 && it.first().song.id == song.id && it[1].from == "Like ${song.title}" }
+            }
+        } catch (e: Throwable) {
+            val queue = ui.model.player.queue.value
+            throw AssertionError(
+                "wanted ${song.title}, noServer=${graph.sync.state.value.noServer}, index=${queue.index}, size=${queue.entries.size}, " +
+                    "queue=${queue.entries.take(3).map { "${it.song.title} from ${it.from}" }}", e,
+            )
         }
         ui.runOnUiThread { ui.model.player.toggle() }
     }
