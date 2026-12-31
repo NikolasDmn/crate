@@ -142,6 +142,13 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
         say("Removed ${entry.song.title}") { player.putBack(entry, at) }
     }
 
+    fun clearQueue() {
+        val upcoming = player.queue.value.upcoming
+        if (upcoming.isEmpty()) return
+        player.clearUpcoming()
+        say("Queue cleared") { player.putBack(upcoming) }
+    }
+
     fun queue(song: Song) {
         player.addToQueue(listOf(song))
         say("Added to the queue")

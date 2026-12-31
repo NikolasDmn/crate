@@ -202,6 +202,17 @@ class PlayerLink(private val context: Context) {
         it.addMediaItem(at, entry.song.toMediaItem(entry.place, entry.from, entry.added, entry.entry))
     }
 
+    /** Drops everything after the playing song. */
+    fun clearUpcoming() = act { it.removeMediaItems(it.currentMediaItemIndex + 1, it.mediaItemCount) }
+
+    /** Puts cleared entries back, after the playing song. */
+    fun putBack(entries: List<QueueEntry>) = act {
+        if (it.mediaItemCount == 0) return@act
+        val there = _queue.value.entries.mapTo(mutableSetOf()) { other -> other.entry }
+        val missing = entries.filter { entry -> entry.entry !in there }
+        it.addMediaItems(it.currentMediaItemIndex + 1, missing.map { e -> e.song.toMediaItem(e.place, e.from, e.added, e.entry) })
+    }
+
     fun move(entry: QueueEntry, upcomingIndex: Int) = act {
         val at = _queue.value.entries.indexOfFirst { other -> other.entry == entry.entry }
         val to = it.currentMediaItemIndex + 1 + upcomingIndex
