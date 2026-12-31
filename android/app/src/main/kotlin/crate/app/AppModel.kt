@@ -1,5 +1,6 @@
 package crate.app
 
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import crate.core.Shuffle
 import kotlinx.coroutines.withTimeoutOrNull
@@ -281,11 +282,7 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val library = catalog.value ?: return@launch
             val offline = graph.sync.state.value.noServer
-            val suggested = if (offline) emptyList() else try {
-                withTimeoutOrNull(8_000) { graph.server?.similar(song.id, 60) }.orEmpty()
-            } catch (e: ServerError) {
-                emptyList()
-            }
+            val suggested = if (offline) emptyList() else suggestions(song.id)
             val copies = graph.downloads.copies.value
             val more = withContext(Dispatchers.Default) {
                 Similar.pick(library, listOf(song), suggested, 40) { !offline || copies.has(it) }
@@ -327,6 +324,22 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
             if (songs.isEmpty()) say("No albums to shuffle")
             else player.play(songs, 0, "Albums, shuffled")
         }
+    }
+
+    /**
+     * What the server thinks goes with a song, if it says so quickly. The request is waited for, not run, here:
+     * a read from the network can't be stopped, so running it here would wait as long as the server takes.
+     */
+    private suspend fun suggestions(songId: String): List<String> {
+        val server = graph.server ?: return emptyList()
+        val asked = graph.scope.async(Dispatchers.IO) {
+            try {
+                server.similar(songId, 60)
+            } catch (e: ServerError) {
+                emptyList()
+            }
+        }
+        return withTimeoutOrNull(8_000) { asked.await() }.orEmpty()
     }
 
     fun playPlaylist(list: Playlist, songs: List<Song>, at: Int = 0, shuffle: Boolean = false) {
