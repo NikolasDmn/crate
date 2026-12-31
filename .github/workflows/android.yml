@@ -89,7 +89,8 @@ jobs:
 
   # One rolling pre-release, so there is always a single link to the newest test build.
   publish:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    # Running it by hand on master publishes too, such as after the signing key changes.
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/master'
     needs: [build, listen]
     runs-on: ubuntu-latest
     permissions:
