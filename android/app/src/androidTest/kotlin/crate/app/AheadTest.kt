@@ -195,6 +195,22 @@ class AheadTest {
     }
 
     @Test
+    fun theSleepTimerStopsWhereTheAlbumEnds() {
+        ui.waitFor(hasTestTag("tab-Home"), 30_000)
+        ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }
+        val songs = ui.model.catalog.value!!.songs
+        val first = songs.first { it.album == "Field Notes" }
+        val next = songs.first { it.albumId != first.albumId }
+        ui.runOnUiThread {
+            crate.app.play.SleepTimer.atEndOfAlbum()
+            ui.model.player.play(listOf(first, next), 0, "Sleep")
+        }
+        ui.waitUntil("stopped before the other album", 60_000) {
+            crate.app.play.SleepTimer.sleep.value == null && ui.model.player.now.value?.let { it.entry.song.id == first.id && !it.isPlaying } == true
+        }
+    }
+
+    @Test
     fun aPlaylistFillsItself() {
         ui.waitFor(hasTestTag("tab-Home"), 30_000)
         ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }

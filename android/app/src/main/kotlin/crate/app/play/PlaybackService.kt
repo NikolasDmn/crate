@@ -125,7 +125,7 @@ class PlaybackService : MediaLibraryService() {
         scope.launch { graph.store.collectLatest { store -> store?.catalog?.collect { heart() } } }
         crossfader = Crossfader(
             phone, ::tailPlayer, { graph.settings.choices.value.crossfade },
-            { !casting && SleepTimer.sleep.value != Sleep.EndOfSong }, ::setVolume,
+            { !casting && !stopsHere() }, ::setVolume,
         )
         scope.launch { crossfader.run() }
         tellEqualiser(AudioEffect.ACTION_OPEN_AUDIO_EFFECT_CONTROL_SESSION)
@@ -297,7 +297,7 @@ class PlaybackService : MediaLibraryService() {
 
     private fun atTheEnd() = graph.settings.choices.value.goOn && !casting && player.mediaItemCount > 0 &&
         player.currentMediaItemIndex == player.mediaItemCount - 1 && player.repeatMode == Player.REPEAT_MODE_OFF &&
-        SleepTimer.sleep.value != Sleep.EndOfSong
+        !stopsHere()
 
     // --- Remembering the queue ---
 
@@ -384,13 +384,20 @@ class PlaybackService : MediaLibraryService() {
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             heardMs = 0
             counted = false
+            holdAtEnd()
             setVolume()
             if (casting) onSpeaker(reason)
             save()
         }
 
         private fun onSpeaker(reason: Int) {
-            if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO && SleepTimer.sleep.value == Sleep.EndOfSong) {
+            val album = { index: Int -> player.getMediaItemAt(index).queueEntry()?.song?.albumId }
+            val over = when (SleepTimer.sleep.value) {
+                Sleep.EndOfSong -> true
+                Sleep.EndOfAlbum -> player.currentMediaItemIndex.let { it > 0 && album(it - 1) != album(it) }
+                else -> false
+            }
+            if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO && over) {
                 player.pause()
                 SleepTimer.off()
             }
@@ -405,6 +412,7 @@ class PlaybackService : MediaLibraryService() {
                     delay(1_000)
                     announce(player.mediaItemCount)
                 }
+                holdAtEnd()
                 setVolume()
                 save()
             }
@@ -415,7 +423,10 @@ class PlaybackService : MediaLibraryService() {
         }
 
         // It can be changed while paused, and nothing else would save it before the app is stopped.
-        override fun onRepeatModeChanged(repeatMode: Int) = save()
+        override fun onRepeatModeChanged(repeatMode: Int) {
+            holdAtEnd()
+            save()
+        }
 
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
             if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) SleepTimer.off()
@@ -476,7 +487,7 @@ class PlaybackService : MediaLibraryService() {
     private suspend fun sleep(sleep: Sleep?) {
         fade = 1f
         setVolume()
-        phone.pauseAtEndOfMediaItems = sleep == Sleep.EndOfSong
+        holdAtEnd()
         if (sleep !is Sleep.At) return
         delay((sleep.time - System.currentTimeMillis() - FADE_MS).coerceAtLeast(0))
         repeat(FADE_STEPS) { step ->
@@ -486,6 +497,20 @@ class PlaybackService : MediaLibraryService() {
         }
         player.pause()
         SleepTimer.off() // starts this function again, which restores the volume
+    }
+
+    /** The sleep timer is waiting for this song to finish. */
+    private fun stopsHere() = when (SleepTimer.sleep.value) {
+        Sleep.EndOfSong -> true
+        Sleep.EndOfAlbum -> player.nextMediaItemIndex.let { next ->
+            next == C.INDEX_UNSET ||
+                player.getMediaItemAt(next).queueEntry()?.song?.albumId != player.currentMediaItem?.queueEntry()?.song?.albumId
+        }
+        else -> false
+    }
+
+    private fun holdAtEnd() {
+        phone.pauseAtEndOfMediaItems = stopsHere()
     }
 
     private fun ready(item: MediaItem): MediaItem =
