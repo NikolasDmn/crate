@@ -36,7 +36,7 @@ COOKIE = "crate_session"
 # it needs, and the files a phone fetches without cookies to install the app.
 # /fingerprint/status is counts only, so monitoring can read it without signing in.
 _PUBLIC = {"/health", "/fingerprint/status", "/login", "/auth/login", "/listen-sw.js", "/listen/manifest.webmanifest"}
-# /app/api checks the phone's own key on every route (see app_api.py).
+# /app/api checks the phone's own key, or a link it signed, on its routes (see app_api.py).
 _PUBLIC_PREFIXES = ("/static/", "/app/api/")
 SERVICE_HEADER = "x-crate-service-token"
 JWT_HEADER = "x-authentik-jwt"

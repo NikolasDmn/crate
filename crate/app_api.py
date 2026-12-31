@@ -3,14 +3,17 @@
 A reverse proxy that guards crate with its own login page has to let /app/api
 through, so nothing here trusts the proxy: each request carries the phone's
 own key (see devices.py). The open routes are the ones that hand out a key,
-/app/api/sign-in and /app/api/pair, and /app/api/hello.
+/app/api/sign-in and /app/api/pair, and /app/api/hello. A speaker can't send a
+key, so a YouTube song's audio also opens with a link the phone signed, for that
+one song and for a few hours.
 """
 
 from __future__ import annotations
 
 import logging
+import time
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
@@ -92,7 +95,7 @@ def sign_in(body: SignIn, request: Request):
 @router.get("/about")
 def about(who: accounts.Viewer = Depends(phone)):
     """What this crate offers, so the app shows nothing that is switched off."""
-    return {"version": __version__, "name": who.name, "youtube": integrations.youtube(), "upgrades": _sees_upgrades(who)}
+    return {"version": __version__, "name": who.name, "youtube": integrations.youtube(), "cast": True, "upgrades": _sees_upgrades(who)}
 
 
 def _sees_upgrades(who: accounts.Viewer) -> bool:
@@ -133,11 +136,34 @@ def youtube_fetch(video_id: str):
     return {k: v for k, v in state.items() if k != "src"}
 
 
-@router.get("/youtube/{video_id}/audio", dependencies=_YOUTUBE)
-def youtube_audio(video_id: str):
-    cached = downloader.cached_audio(_video(video_id))
+# How long a speaker is kept waiting for a song that is not here yet.
+CAST_WAIT_SECONDS = 45
+
+
+@router.get("/youtube/{video_id}/audio", dependencies=[Depends(integrations.require_youtube)])
+def youtube_audio(video_id: str, request: Request, phone_id: str = Query("", alias="phone"),
+                  until: int = 0, sig: str = ""):
+    """The song, for the phone itself (by its key) or for a speaker (by a link
+    the phone signed, which is good for this one song)."""
+    _video(video_id)
+    if sig:
+        if devices.cast_viewer(phone_id, video_id, until, sig) is None:
+            raise HTTPException(401, "This link has run out.")
+        _fetch_and_wait(video_id)
+    else:
+        phone(request)
+    cached = downloader.cached_audio(video_id)
     path = cached or listen_api._pool_path(video_id)
     return FileResponse(path, media_type=listen_api._AUDIO_TYPES.get(path.suffix, "application/octet-stream"))
+
+
+def _fetch_and_wait(video_id: str) -> None:
+    """A speaker asks once and can't poll, so the answer waits for the song."""
+    end = time.monotonic() + CAST_WAIT_SECONDS
+    state = listen.start_fetch(video_id)
+    while state["status"] == "fetching" and time.monotonic() < end:
+        time.sleep(0.5)
+        state = listen.fetch_status(video_id)
 
 
 class Keep(BaseModel):

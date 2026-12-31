@@ -43,6 +43,14 @@ class CrateServerTest {
             assertTrue(it.body.bytes().size > 10_000)
         }
 
+        // A speaker gets the song from a signed link, with no key.
+        val speaker = okhttp3.Request.Builder().url(crate.speakerUrl(song.id)).build()
+        http.newCall(speaker).execute().use {
+            assertEquals(200, it.code)
+            assertTrue(it.body.bytes().size > 10_000)
+        }
+        assertTrue(crate.extras().speakersPlayVideos)
+
         // The stand-in has one song that is played a lot, once it was kept.
         assertTrue(crate.extras().upgrades)
         while (crate.keep(song) is Keeping.Working) Thread.sleep(500)

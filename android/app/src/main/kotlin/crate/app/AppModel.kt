@@ -373,14 +373,14 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
     }
 
     fun play(song: Song) {
-        if (song.isVideo && player.now.value?.casting == true) return say("YouTube songs can’t be cast")
+        if (song.isVideo && player.now.value?.casting == true && !graph.crate.extras.value.speakersPlayVideos) {
+            return say("Update your server to cast YouTube songs")
+        }
         pickedInSearch()
         player.play(listOf(song), 0, song.album)
     }
 
-    fun shuffle() {
-        if (player.now.value?.casting == true) say("Can’t shuffle while casting") else player.shuffle()
-    }
+    fun shuffle() = player.shuffle()
 
     // --- Changing things. Every change shows at once and is sent when the server can be reached. ---
 
