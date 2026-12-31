@@ -363,8 +363,8 @@ def artists_list() -> None:
 @artists_app.command("apply")
 def artists_apply(listing: typer.FileText = typer.Argument(..., help="The list, or - for stdin")) -> None:
     """Retag the rows you marked "yes" in the apply column."""
-    changed, skipped = artist_repair.apply(listing)
-    for line in skipped:
+    changed, skipped, warning = artist_repair.apply(listing)
+    for line in [*skipped, *filter(None, [warning])]:
         typer.echo(line, err=True)
     typer.echo(f"{changed} song(s) retagged, {len(skipped)} skipped. 'crate artists undo' puts them back.")
 
@@ -372,8 +372,8 @@ def artists_apply(listing: typer.FileText = typer.Argument(..., help="The list, 
 @artists_app.command("undo")
 def artists_undo() -> None:
     """Put back every artist name that 'apply' replaced."""
-    restored, skipped = artist_repair.undo()
-    for line in skipped:
+    restored, skipped, warning = artist_repair.undo()
+    for line in [*skipped, *filter(None, [warning])]:
         typer.echo(line, err=True)
     typer.echo(f"{restored} song(s) restored, {len(skipped)} skipped")
 
