@@ -38,6 +38,7 @@ All notable changes to this project are documented here. Format follows
 - The screen stays on while timed lyrics follow a playing song.
 - The queue has "Clear", which drops everything after the playing song and can
   be undone.
+- Downloading a song also keeps its lyrics, so they show without a connection.
 - A long press on the app's icon offers "Shuffle all" and "Favourites".
 - Recordings of 15 minutes or more, such as mixes and live sets, go on from
   where they were left.

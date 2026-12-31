@@ -183,6 +183,17 @@ class AheadTest {
     }
 
     @Test
+    fun aDownloadBringsItsLyrics() {
+        ui.waitFor(hasTestTag("tab-Home"), 30_000)
+        ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }
+        val song = ui.model.catalog.value!!.songs.first { it.album == "Continuous" && it.title == "Part 1" }
+        ui.runOnUiThread { graph.downloads.remove(listOf(song)) }
+        ui.waitUntil("the copy is gone", 30_000) { !graph.downloads.copies.value.has(song) }
+        ui.runOnUiThread { graph.downloads.download(listOf(song)) }
+        ui.waitUntil("its words are here", 30_000) { graph.savedLyrics(song.id) != null }
+    }
+
+    @Test
     fun aClearedQueueComesBack() {
         ui.waitFor(hasTestTag("tab-Home"), 30_000)
         ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }
