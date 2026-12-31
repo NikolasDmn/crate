@@ -342,6 +342,23 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
         return withTimeoutOrNull(8_000) { asked.await() }.orEmpty()
     }
 
+    /** Songs that go with these, none of them among them. For an artist that is others who sound alike. */
+    fun moreLikeThese(name: String, songs: List<Song>) {
+        viewModelScope.launch {
+            val library = catalog.value ?: return@launch
+            val seed = songs.filter { !it.isVideo }.randomOrNull() ?: return@launch
+            val offline = graph.sync.state.value.noServer
+            val suggested = if (offline) emptyList() else suggestions(seed.id)
+            val copies = graph.downloads.copies.value
+            val more = withContext(Dispatchers.Default) {
+                // The last of what was heard counts most, so these are mixed up first.
+                Similar.pick(library, songs.shuffled(), suggested, 40) { !offline || copies.has(it) }
+            }
+            if (more.isEmpty()) say("Nothing else in your library is much like it")
+            else player.play(more, 0, "Like $name")
+        }
+    }
+
     fun playPlaylist(list: Playlist, songs: List<Song>, at: Int = 0, shuffle: Boolean = false) {
         graph.settings.played(Recent(Recent.Kind.PLAYLIST, list.id))
         if (shuffle) player.shuffled(songs, list.name) else player.play(songs, at, list.name)
