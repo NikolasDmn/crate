@@ -313,7 +313,8 @@ class AheadTest {
         ui.waitFor(hasText("Today"), 10_000)
         ui.waitFor(hasText("Part 2"), 10_000)
         ui.tapText("7 days")
-        ui.waitFor(hasText("Top songs"), 10_000)
+        // The first heading. "Top songs" is further down than a small screen draws.
+        ui.waitFor(hasText("Top artists"), 10_000)
     }
 
     @Test
