@@ -29,6 +29,8 @@ All notable changes to this project are documented here. Format follows
 - Removing a song from the queue can be undone.
 - "Play more like this" in a song's menu fills the queue with songs from your
   library that go with it.
+- Shuffle no longer plays one artist twice in a row, or one album when the
+  artist has several, unless there is nothing else left to put between.
 - A heart on the notification and lock screen marks the playing song as a favourite.
 - Albums can be shown as a list, and downloaded playlists say how much room they take.
 - Crossfade in the Android app, for songs of different albums. Off until
