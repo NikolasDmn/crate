@@ -36,6 +36,8 @@ All notable changes to this project are documented here. Format follows
 - Even volume can be set quieter or louder. Louder never pushes a song past
   its own level, so nothing clips.
 - The screen stays on while timed lyrics follow a playing song.
+- The queue has "Clear", which drops everything after the playing song and can
+  be undone.
 - A long press on the app's icon offers "Shuffle all" and "Favourites".
 - Recordings of 15 minutes or more, such as mixes and live sets, go on from
   where they were left.

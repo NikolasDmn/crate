@@ -297,6 +297,13 @@ private fun QueuePage(model: AppModel, now: NowPlaying, tone: Color) {
 
     Column(Modifier.fillMaxSize().systemBarsPadding()) {
         Top("Close queue", { model.queueOpen = false }, { Label("Queue", it.semantics { heading() }, 20.sp, FontWeight.Bold) }) {
+            if (upcoming.isNotEmpty()) {
+                Box(
+                    Modifier.padding(end = 8.dp).height(40.dp).clip(RoundedCornerShape(20.dp))
+                        .clickable(onClickLabel = "Remove everything after this song") { model.clearQueue() }.padding(horizontal = 12.dp),
+                    Alignment.Center,
+                ) { Label("Clear", size = 14.5.sp, weight = FontWeight.SemiBold) }
+            }
             Box(
                 Modifier.padding(end = 8.dp).height(40.dp).clip(RoundedCornerShape(20.dp)).background(Paper.copy(alpha = 0.14f))
                     .clickable { naming = true }.padding(horizontal = 14.dp),
