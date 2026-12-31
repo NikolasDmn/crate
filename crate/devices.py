@@ -10,6 +10,7 @@ back.
 from __future__ import annotations
 
 import hashlib
+import hmac
 import secrets
 import time
 from dataclasses import dataclass
@@ -20,6 +21,8 @@ CODE_SECONDS = 600
 # No letters or digits that look alike.
 _ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
 _CODE_LENGTH = 10
+# How long a link made for a speaker works.
+CAST_SECONDS = 6 * 3600
 
 
 @dataclass(frozen=True)
@@ -86,10 +89,34 @@ def pair(code: str, name: str) -> str | None:
 
 def viewer(key: str) -> accounts.Viewer | None:
     """Who the phone with this key belongs to, or None if it isn't allowed in."""
+    return _viewer(_hash(key))
+
+
+def cast_viewer(phone: str, video_id: str, until: int, signature: str) -> accounts.Viewer | None:
+    """Who a speaker's link stands for, or None if it isn't good any more.
+
+    A speaker can't send a key, so the phone signs a link to one song. The
+    signing secret is the hash of the phone's key, which both sides hold. The
+    link dies with its time, or when the phone is disconnected.
+    """
+    now = time.time()
+    # A little over CAST_SECONDS, for a phone whose clock runs ahead.
+    if not now < until <= now + CAST_SECONDS + 900:
+        return None
+    with db.get_conn() as conn:
+        hashes = [r["key_hash"] for r in conn.execute("SELECT key_hash FROM devices").fetchall()]
+    for key_hash in hashes:
+        if _hash(key_hash)[:16] == phone:
+            good = hmac.new(key_hash.encode(), f"cast|{video_id}|{until}".encode(), hashlib.sha256).hexdigest()
+            return _viewer(key_hash) if hmac.compare_digest(good.encode(), signature.encode()) else None
+    return None
+
+
+def _viewer(key_hash: str) -> accounts.Viewer | None:
     now = time.time()
     with db.get_conn() as conn:
         row = conn.execute(
-            "SELECT id, user_id, user_name, seen_at FROM devices WHERE key_hash = ?", (_hash(key),)
+            "SELECT id, user_id, user_name, seen_at FROM devices WHERE key_hash = ?", (key_hash,)
         ).fetchone()
         if row is None:
             return None

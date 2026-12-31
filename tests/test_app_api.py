@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import sqlite3
+import time
 
 import pytest
 from test_accounts import _client, _signed_in, server, server_mode  # noqa: F401
@@ -353,3 +356,38 @@ def test_navidrome_checks_a_salted_token(monkeypatch):
     assert navidrome.token_account("Ana", "good", "salt") == media.Account("n1", "ana")
     assert navidrome.token_account("Ana", "bad", "salt") is None
     assert navidrome.token_account("Ana", "good", "") is None
+
+
+def _speaker_link(key, video=VID, until=None, secret=None):
+    """What the app signs for a speaker (CrateServer.speakerUrl)."""
+    hashed = lambda v: hashlib.sha256(v.encode()).hexdigest()  # noqa: E731
+    secret = secret or hashed(key["Authorization"].removeprefix("Bearer "))
+    until = int(until or time.time() + 3600)
+    sig = hmac.new(secret.encode(), f"cast|{video}|{until}".encode(), hashlib.sha256).hexdigest()
+    return f"/app/api/youtube/{video}/audio?phone={hashed(secret)[:16]}&until={until}&sig={sig}"
+
+
+def test_a_speaker_gets_the_one_song_it_was_given(server, pool_track):
+    client = _client()
+    key = _pair(client)
+    pool_track(VID)
+    speaker = _client()
+    assert client.get("/app/api/about", headers=key).json()["cast"] is True
+    assert speaker.get(f"/app/api/youtube/{VID}/audio").status_code == 401
+    link = _speaker_link(key)
+    answer = speaker.get(link)
+    assert answer.status_code == 200 and answer.content
+    assert speaker.get(link.replace(VID, "zyxwvutsrqp")).status_code == 401
+    assert speaker.get(link[:-1] + ("0" if link[-1] != "0" else "1")).status_code == 401
+    assert speaker.get(_speaker_link(key, until=time.time() - 1)).status_code == 401
+    assert speaker.get(_speaker_link(key, until=time.time() + 90000)).status_code == 401
+    client.delete("/app/api/device", headers=key)
+    assert speaker.get(link).status_code == 401
+
+
+def test_a_speaker_waits_while_the_song_is_fetched(server, pool_track, monkeypatch):
+    client = _client()
+    key = _pair(client)
+    monkeypatch.setattr(listen.downloader, "fetch_audio", lambda video_id: pool_track(video_id))
+    listen._fetches.clear()
+    assert _client().get(_speaker_link(key)).status_code == 200

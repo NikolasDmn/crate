@@ -38,15 +38,22 @@ class CastItems(private val graph: Graph) : MediaItemConverter {
         val server = graph.server
         if (entry == null || server == null) return plain.toMediaQueueItem(mediaItem)
         sent.put(entry.entry, mediaItem)
-        val type = PLAYABLE[entry.song.format?.lowercase()]
+        val video = entry.song.isVideo
+        val crate = graph.crate.server.value
+        if (video && crate == null) return plain.toMediaQueueItem(mediaItem)
+        val type = if (video) "audio/mp4" else PLAYABLE[entry.song.format?.lowercase()]
         return plain.toMediaQueueItem(
             mediaItem.buildUpon()
                 .setMediaId(entry.entry)
-                .setUri(server.castUrl(entry.song.id, convert = type == null).toString())
+                .setUri(
+                    if (video) crate!!.speakerUrl(entry.song.id).toString()
+                    else server.castUrl(entry.song.id, convert = type == null).toString(),
+                )
                 .setMimeType(type ?: "audio/mpeg")
                 .setMediaMetadata(
                     mediaItem.mediaMetadata.buildUpon()
-                        .setArtworkUri(entry.song.coverId?.let { Uri.parse(server.coverUrl(it).toString()) }).build(),
+                        // A song from YouTube carries its cover's own address.
+                        .setArtworkUri(entry.song.coverId?.let { Uri.parse(if (video) it else server.coverUrl(it).toString()) }).build(),
                 )
                 .build(),
         )
@@ -72,10 +79,10 @@ object Casting {
 
     fun stop(context: Context) = Cast.getSingletonInstance(context).endCurrentSession(true)
 
-    /** Songs from YouTube come through the crate server, which only answers this phone. */
-    fun canPlay(song: Song) = !song.isVideo
+    /** Songs from YouTube need a crate server that knows how to make a link for a speaker: [videos]. */
+    fun canPlay(song: Song, videos: Boolean) = videos || !song.isVideo
 
-    fun canPlay(item: MediaItem) = item.queueEntry()?.song?.let(::canPlay) == true
+    fun canPlay(item: MediaItem, videos: Boolean) = item.queueEntry()?.song?.let { canPlay(it, videos) } == true
 }
 
 /**
