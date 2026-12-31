@@ -1,5 +1,7 @@
 package crate.app.ui
 
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -360,6 +362,13 @@ private fun LyricsPage(model: AppModel, now: NowPlaying) {
     val current = if (timed) found.orEmpty().indexOfLast { (it.atMs ?: Long.MAX_VALUE) <= position + 200 } else -1
     val state = rememberLazyListState()
     LaunchedEffect(current) { if (current >= 0) state.animateScrollToItem((current - 2).coerceAtLeast(0)) }
+    // Lines that follow the song are there to be read along, so the screen stays on while they move.
+    val view = LocalView.current
+    val following = timed && now.isPlaying
+    DisposableEffect(view, following) {
+        view.keepScreenOn = following
+        onDispose { view.keepScreenOn = false }
+    }
 
     Column(Modifier.fillMaxSize().systemBarsPadding()) {
         Top("Close lyrics", { model.lyricsOpen = false }, {
