@@ -215,17 +215,31 @@ class PlaybackService : MediaLibraryService() {
             if (items.isEmpty() || account != castAccount) return window.clear()
             val whole = window.close(items, at)
             to.repeatMode = from.repeatMode
+            to.shuffleModeEnabled = shuffled
             to.setMediaItems(whole.items, whole.index, from.currentPosition)
         } else {
             castAccount = account
-            val playable = items.filter { Casting.canPlay(it) }
+            tellShuffle()
+            val playable = items.filter { speakerPlays(it) }
             if (playable.isEmpty()) return
-            val next = items.take(at).count { Casting.canPlay(it) }.coerceAtMost(playable.size - 1)
+            val next = items.take(at).count { speakerPlays(it) }.coerceAtMost(playable.size - 1)
             val part = window.open(playable, next)
             to.playWhenReady = from.playWhenReady
             to.repeatMode = from.repeatMode
-            to.setMediaItems(part.items, part.index, if (Casting.canPlay(items[at])) from.currentPosition else 0)
+            to.setMediaItems(part.items, part.index, if (speakerPlays(items[at])) from.currentPosition else 0)
         }
+    }
+
+    private fun speakerPlays(item: MediaItem) = Casting.canPlay(item, graph.crate.extras.value.speakersPlayVideos)
+
+    /**
+     * Whether the queue is in a shuffled order. The phone's player has a switch for it and a speaker has
+     * none, so while casting this is the switch, and the app is told of it through the session.
+     */
+    private var shuffled = false
+
+    private fun tellShuffle() {
+        session?.setSessionExtras(Bundle().apply { putBoolean(SHUFFLED, shuffled) })
     }
 
     /** The account whose queue went to the speaker. */
@@ -311,6 +325,7 @@ class PlaybackService : MediaLibraryService() {
     private fun restore(saved: SavedQueue?) {
         if (saved == null || saved.entries.isEmpty()) return
         phone.repeatMode = saved.repeat
+        shuffled = saved.shuffle
         phone.shuffleModeEnabled = saved.shuffle
         phone.setMediaItems(
             saved.entries.also { announce(it.size) }.map { ready(it.song.toMediaItem(it.place, it.from, it.added)) },
@@ -327,6 +342,8 @@ class PlaybackService : MediaLibraryService() {
         phone.stop()
         phone.clearMediaItems()
         phone.shuffleModeEnabled = false
+        shuffled = false
+        tellShuffle()
         val saved = withContext(saver) { SavedQueue.load(this@PlaybackService, to) }
         if (phone.mediaItemCount == 0) restore(saved)
         account = to
@@ -360,7 +377,7 @@ class PlaybackService : MediaLibraryService() {
         val entries = whole.mapNotNull { it.queueEntry() }
         val queue = if (entries.isEmpty()) null else SavedQueue(
             entries.map { SavedQueue.Entry(it.song, it.place, it.from, it.added) },
-            player.currentMediaItemIndex + if (casting) window.before.size else 0, player.currentPosition, player.shuffleModeEnabled, player.repeatMode,
+            player.currentMediaItemIndex + if (casting) window.before.size else 0, player.currentPosition, shuffled, player.repeatMode,
         )
         val context = applicationContext
         saver.executor.execute { runCatching { SavedQueue.save(context, account, queue) } }
@@ -437,8 +454,17 @@ class PlaybackService : MediaLibraryService() {
                 player.pause()
                 SleepTimer.off()
             }
+            fetchNext()
             val more = window.more(player.mediaItemCount - 1 - player.currentMediaItemIndex)
             if (more.isNotEmpty()) player.addMediaItems(more)
+        }
+
+        /** The speaker asks for a YouTube song only once, so the server starts on it early. */
+        private fun fetchNext() {
+            val crate = graph.crate.server.value ?: return
+            val next = player.nextMediaItemIndex.takeIf { it != C.INDEX_UNSET } ?: return
+            val song = player.getMediaItemAt(next).queueEntry()?.song?.takeIf { it.isVideo } ?: return
+            scope.launch { runCatching { crate.audioOf(song.id) } }
         }
 
         override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
@@ -473,17 +499,24 @@ class PlaybackService : MediaLibraryService() {
         // Not from inside this callback: other listeners would then hear of each step only
         // after the last one, and the session stops the app over a queue that doesn't match.
         override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
-            if (account.isEmpty()) return // A queue that comes back is already in its order.
-            scope.launch(Dispatchers.Main) { if (player.shuffleModeEnabled == shuffleModeEnabled) reorder(shuffleModeEnabled) }
+            // A queue that comes back is already in its order, and a speaker has no switch to speak of.
+            if (account.isEmpty() || casting || shuffleModeEnabled == shuffled) return
+            shuffled = shuffleModeEnabled
+            scope.launch(Dispatchers.Main) { if (shuffled == shuffleModeEnabled) reorder(shuffleModeEnabled) }
         }
     }
 
     /** Shuffles everything around the playing song, or puts it back in order, without touching what is playing. */
     private fun reorder(shuffle: Boolean) {
         val count = player.mediaItemCount
-        if (count < 2) return
-        val at = player.currentMediaItemIndex
-        val items = List(count) { player.getMediaItemAt(it) }
+        if (count < 1) return
+        val current = player.currentMediaItemIndex
+        // On a speaker the queue goes on beyond the part it holds.
+        val earlier = if (casting) window.before else emptyList()
+        val later = if (casting) window.rest else emptyList()
+        val items = earlier + List(count) { player.getMediaItemAt(it) } + later
+        if (items.size < 2) return
+        val at = earlier.size + current
         val others = items.filterIndexed { i, _ -> i != at }
         val (before, after) = if (shuffle) {
             emptyList<MediaItem>() to others.mixed(after = items[at].queueEntry()?.song)
@@ -493,10 +526,18 @@ class PlaybackService : MediaLibraryService() {
             val place = places[at]
             others.sortedBy { it.queueEntry()?.place ?: 0.0 }.partition { (it.queueEntry()?.place ?: 0.0) < place }
         }
-        player.removeMediaItems(at + 1, count)
-        player.removeMediaItems(0, at)
-        player.addMediaItems(0, before)
-        player.addMediaItems(after)
+        var first = before
+        var then = after
+        if (casting) {
+            val part = window.open(before + items[at] + after, before.size)
+            first = part.items.take(part.index)
+            then = part.items.drop(part.index + 1)
+        }
+        player.removeMediaItems(current + 1, count)
+        player.removeMediaItems(0, current)
+        // In front of the playing song, wherever a speaker that is still answering says it is.
+        player.addMediaItems(player.currentMediaItemIndex, first)
+        player.addMediaItems(then)
     }
 
     private fun List<MediaItem>.mixed(after: Song? = null) =
@@ -581,6 +622,15 @@ class PlaybackService : MediaLibraryService() {
         override fun onCustomCommand(
             session: MediaSession, controller: MediaSession.ControllerInfo, customCommand: SessionCommand, args: Bundle,
         ): ListenableFuture<SessionResult> {
+            if (customCommand == SHUFFLE) {
+                val on = args.getBoolean(SHUFFLED, !shuffled)
+                val mix = args.getBoolean(REORDER, true) && on != shuffled
+                shuffled = on
+                if (casting && mix) reorder(on)
+                tellShuffle()
+                save()
+                return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+            }
             if (customCommand != FAVOURITE) return Futures.immediateFuture(SessionResult(SessionError.ERROR_NOT_SUPPORTED))
             favouriteNow()?.let { (id, on) ->
                 graph.store.value?.setFavourite(id, !on)
@@ -603,7 +653,7 @@ class PlaybackService : MediaLibraryService() {
         }
 
         private fun forSpeaker(items: List<MediaItem>) =
-            if (casting) window.fit(items.filter { Casting.canPlay(it) }) else items.also { announce(player.mediaItemCount + it.size) }
+            if (casting) window.fit(items.filter { speakerPlays(it) }) else items.also { announce(player.mediaItemCount + it.size) }
 
         /** A new queue. A speaker gets the part around the first song to play. */
         private fun queueOf(items: List<MediaItem>, at: Int, positionMs: Long): MediaSession.MediaItemsWithStartPosition {
@@ -611,10 +661,10 @@ class PlaybackService : MediaLibraryService() {
                 if (items.size > LONGEST_SHARED) announce(items.size)
                 return MediaSession.MediaItemsWithStartPosition(items, at, positionMs)
             }
-            val playable = items.filter { Casting.canPlay(it) }
+            val playable = items.filter { speakerPlays(it) }
             if (playable.isEmpty()) throw UnsupportedOperationException("Nothing a speaker can play")
             castAccount = account
-            val start = items.take(at.coerceAtLeast(0)).count { Casting.canPlay(it) }.coerceAtMost(playable.size - 1)
+            val start = items.take(at.coerceAtLeast(0)).count { speakerPlays(it) }.coerceAtMost(playable.size - 1)
             val part = window.open(playable, start)
             return MediaSession.MediaItemsWithStartPosition(part.items, part.index, positionMs)
         }
@@ -632,7 +682,12 @@ class PlaybackService : MediaLibraryService() {
             return later { library ->
                 val pick = library?.pickFor(asked) ?: throw UnsupportedOperationException("Nothing to play")
                 pick.recent?.let(graph.settings::played)
-                player.shuffleModeEnabled = pick.shuffle
+                if (casting) {
+                    shuffled = pick.shuffle
+                    tellShuffle()
+                } else {
+                    player.shuffleModeEnabled = pick.shuffle
+                }
                 queueOf(pick.items(), if (pick.shuffle) 0 else pick.start, 0)
             }
         }
@@ -761,8 +816,12 @@ class PlaybackService : MediaLibraryService() {
         }
 
         private val FAVOURITE = SessionCommand("crate.favourite", Bundle.EMPTY)
+        /** The shuffle switch while casting. Arguments: [SHUFFLED], and [REORDER] false for a queue already in its order. */
+        val SHUFFLE = SessionCommand("crate.shuffle", Bundle.EMPTY)
+        const val SHUFFLED = "shuffled"
+        const val REORDER = "reorder"
         private val SESSION_COMMANDS
-            get() = MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS.buildUpon().add(FAVOURITE).build()
+            get() = MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS.buildUpon().add(FAVOURITE).add(SHUFFLE).build()
 
         /** For the phone's equaliser. 0 while there is no player. */
         @Volatile

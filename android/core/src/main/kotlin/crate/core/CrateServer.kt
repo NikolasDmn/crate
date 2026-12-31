@@ -1,5 +1,8 @@
 package crate.core
 
+import java.security.MessageDigest
+import javax.crypto.Mac
+import javax.crypto.spec.SecretKeySpec
 import kotlinx.coroutines.delay
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonArray
@@ -23,7 +26,10 @@ data class CrateLink(val baseUrl: String, val key: String) {
 
 /** What the crate server has switched on. */
 @Serializable
-data class Extras(val youtube: Boolean = false, val upgrades: Boolean = false)
+data class Extras(val youtube: Boolean = false, val upgrades: Boolean = false, val cast: Boolean = false) {
+    /** A speaker can be given a link to a YouTube song. Older servers can't. */
+    val speakersPlayVideos get() = youtube && cast
+}
 
 /** A song played a lot that the library has only from YouTube. */
 data class Upgrade(
@@ -47,6 +53,7 @@ enum class UpgradeStep(internal val path: String) { GET("get"), NOT_NOW("snooze"
 
 /** Songs from YouTube are ordinary [Song]s with an id of their own kind. No music server knows them. */
 private const val VIDEO = "yt:"
+private const val CAST_SECONDS = 6 * 3600L
 val Song.isVideo get() = isVideo(id)
 fun isVideo(songId: String) = songId.startsWith(VIDEO)
 
@@ -68,7 +75,7 @@ class CrateServer(val link: CrateLink, private val http: OkHttpClient) {
     fun owns(url: HttpUrl) = url.scheme == base.scheme && url.host == base.host && url.port == base.port &&
         url.encodedPath.startsWith(base.encodedPath + API)
 
-    suspend fun extras(): Extras = get("about").let { Extras(youtube = it.bool("youtube") == true, upgrades = it.bool("upgrades") == true) }
+    suspend fun extras(): Extras = get("about").let { Extras(youtube = it.bool("youtube") == true, upgrades = it.bool("upgrades") == true, cast = it.bool("cast") == true) }
 
     suspend fun upgrades(): Upgrades = read(get("upgrades"))
 
@@ -123,6 +130,23 @@ class CrateServer(val link: CrateLink, private val http: OkHttpClient) {
         }
         throw ServerError.Failed("YouTube is taking too long")
     }
+
+    /**
+     * The song for a speaker, which can't send this phone's key. The link is signed instead: it opens that
+     * one song, for [CAST_SECONDS], and stops working when the phone is disconnected.
+     */
+    fun speakerUrl(songId: String, now: Long = System.currentTimeMillis() / 1000): HttpUrl {
+        val video = songId.removePrefix(VIDEO)
+        val secret = sha256(link.key)
+        val until = now + CAST_SECONDS
+        val sig = Mac.getInstance("HmacSHA256").apply { init(SecretKeySpec(secret.toByteArray(), "HmacSHA256")) }
+            .doFinal("cast|$video|$until".toByteArray()).hex()
+        return url("youtube/$video/audio", "phone" to sha256(secret).take(16), "until" to "$until", "sig" to sig)
+    }
+
+    private fun sha256(value: String) = MessageDigest.getInstance("SHA-256").digest(value.toByteArray()).hex()
+
+    private fun ByteArray.hex() = joinToString("") { "%02x".format(it) }
 
     /** Starts putting a song in the library, or looks how far it is. */
     suspend fun keep(song: Song): Keeping {

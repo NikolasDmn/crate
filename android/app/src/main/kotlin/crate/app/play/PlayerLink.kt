@@ -2,6 +2,7 @@ package crate.app.play
 
 import crate.core.Shuffle
 import android.content.ComponentName
+import android.os.Bundle
 import android.content.Context
 import androidx.core.content.ContextCompat
 import androidx.media3.common.DeviceInfo
@@ -56,6 +57,7 @@ class PlayerLink(private val context: Context) {
         val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
         val future = MediaController.Builder(context, token).setListener(object : MediaController.Listener {
             override fun onDisconnected(controller: MediaController) = release()
+            override fun onExtrasChanged(controller: MediaController, extras: Bundle) = show(controller)
         }).buildAsync()
         pending = future
         future.addListener({
@@ -99,10 +101,25 @@ class PlayerLink(private val context: Context) {
                 isPlaying = player.isPlaying,
                 isLoading = player.playWhenReady && player.playbackState == Player.STATE_BUFFERING,
                 durationMs = player.duration.takeIf { it > 0 } ?: entry.song.durationMs,
-                shuffle = player.shuffleModeEnabled,
+                shuffle = if (casting(player)) controller?.sessionExtras?.getBoolean(PlaybackService.SHUFFLED) == true else player.shuffleModeEnabled,
                 repeat = player.repeatMode,
-                casting = player.deviceInfo.playbackType == DeviceInfo.PLAYBACK_TYPE_REMOTE,
+                casting = casting(player),
             )
+        }
+    }
+
+    private fun casting(player: Player) = player.deviceInfo.playbackType == DeviceInfo.PLAYBACK_TYPE_REMOTE
+
+    /** A speaker has no shuffle switch of its own; the service keeps one. */
+    private fun setShuffle(player: MediaController, on: Boolean) {
+        if (casting(player)) {
+            val args = Bundle().apply {
+                putBoolean(PlaybackService.SHUFFLED, on)
+                putBoolean(PlaybackService.REORDER, false)
+            }
+            player.sendCustomCommand(PlaybackService.SHUFFLE, args)
+        } else {
+            player.shuffleModeEnabled = on
         }
     }
 
@@ -119,7 +136,7 @@ class PlayerLink(private val context: Context) {
     fun play(songs: List<Song>, startAt: Int, from: String) = act {
         if (songs.isEmpty()) return@act
         // Choosing a song in a list plays that list in its order.
-        it.shuffleModeEnabled = false
+        setShuffle(it, false)
         it.setMediaItems(songs.mapIndexed { i, song -> song.toMediaItem(i.toDouble(), from) }, startAt, 0)
         it.prepare()
         it.play()
@@ -134,7 +151,7 @@ class PlayerLink(private val context: Context) {
 
     fun shuffled(songs: List<Song>, from: String) = act {
         if (songs.isEmpty()) return@act
-        it.shuffleModeEnabled = true
+        setShuffle(it, true)
         // Each keeps the place it had, for when shuffle is turned off.
         val mixed = Shuffle.spread(songs.indices.toList(), { i -> songs[i] })
         it.setMediaItems(mixed.map { i -> songs[i].toMediaItem(i.toDouble(), from) }, 0, 0)
@@ -229,7 +246,9 @@ class PlayerLink(private val context: Context) {
         val end = it.duration.takeIf { length -> length > 0 } ?: Long.MAX_VALUE
         it.seekTo((it.currentPosition + ms).coerceIn(0, end))
     }
-    fun shuffle() = act { it.shuffleModeEnabled = !it.shuffleModeEnabled }
+    fun shuffle() = act {
+        if (casting(it)) it.sendCustomCommand(PlaybackService.SHUFFLE, Bundle.EMPTY) else it.shuffleModeEnabled = !it.shuffleModeEnabled
+    }
 
     fun repeat() = act {
         it.repeatMode = when (it.repeatMode) {
