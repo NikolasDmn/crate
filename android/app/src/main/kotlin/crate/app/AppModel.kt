@@ -1,5 +1,6 @@
 package crate.app
 
+import kotlinx.coroutines.flow.first
 import crate.core.Shuffle
 import kotlinx.coroutines.withTimeoutOrNull
 import crate.core.Similar
@@ -288,6 +289,20 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
                 player.follow(more, from)
                 say("More like this comes next")
             } else player.play(listOf(song) + more, 0, from)
+        }
+    }
+
+    /** The whole library, or what is liked in it, shuffled. Asked for from the app's icon. */
+    fun shuffleEverything(favourites: Boolean) {
+        if (graph.session.value == null) return
+        viewModelScope.launch {
+            // The app may only just have started.
+            val library = withTimeoutOrNull(15_000) { catalog.first { it != null } } ?: return@launch
+            val copies = graph.downloads.copies.value
+            val offline = graph.sync.state.value.noServer
+            val songs = library.songs.filter { (!favourites || it.favourite) && (!offline || copies.has(it)) }
+            if (songs.isEmpty()) say(if (favourites) "No favourite songs to play yet" else "No songs to play yet")
+            else player.shuffled(songs, if (favourites) "Favourite songs" else "Everything")
         }
     }
 

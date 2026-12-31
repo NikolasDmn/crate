@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What a long press on the app's icon offers. -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="favourites"
+        android:icon="@drawable/ic_shortcut_favourites"
+        android:shortcutShortLabel="@string/shortcut_favourites">
+        <intent
+            android:action="crate.app.SHUFFLE_FAVOURITES"
+            android:targetClass="crate.app.MainActivity"
+            android:targetPackage="io.github.nikolasdmn.crate" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="shuffle"
+        android:icon="@drawable/ic_shortcut_shuffle"
+        android:shortcutShortLabel="@string/shortcut_shuffle">
+        <intent
+            android:action="crate.app.SHUFFLE_ALL"
+            android:targetClass="crate.app.MainActivity"
+            android:targetPackage="io.github.nikolasdmn.crate" />
+    </shortcut>
+</shortcuts>

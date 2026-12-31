@@ -188,8 +188,16 @@ class AheadTest {
         ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }
         val song = ui.model.catalog.value!!.songs.first { it.album == "Field Notes" }
         ui.runOnUiThread { ui.model.moreLike(song) }
-        ui.waitUntil("a queue that starts with it", 30_000) {
-            ui.model.player.queue.value.entries.let { it.size > 1 && it.first().song.id == song.id && it[1].from == "Like ${song.title}" }
+        try {
+            ui.waitUntil("a queue that starts with it", 30_000) {
+                ui.model.player.queue.value.entries.let { it.size > 1 && it.first().song.id == song.id && it[1].from == "Like ${song.title}" }
+            }
+        } catch (e: Throwable) {
+            val queue = ui.model.player.queue.value
+            throw AssertionError(
+                "wanted ${song.title}, noServer=${graph.sync.state.value.noServer}, index=${queue.index}, size=${queue.entries.size}, " +
+                    "queue=${queue.entries.take(3).map { "${it.song.title} from ${it.from}" }}", e,
+            )
         }
         ui.runOnUiThread { ui.model.player.toggle() }
     }
@@ -253,6 +261,18 @@ class AheadTest {
             ui.waitUntil("back where it was", 4_000) { playing(long.id) && position() >= 5_000 }
         } finally {
             crate.app.play.PlaybackService.longSong = usual
+        }
+        ui.runOnUiThread { ui.model.player.toggle() }
+    }
+
+    @Test
+    fun theIconShortcutShufflesEverything() {
+        ui.waitFor(hasTestTag("tab-Home"), 30_000)
+        ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }
+        val songs = ui.model.catalog.value!!.songs.size
+        ui.runOnUiThread { ui.model.shuffleEverything(favourites = false) }
+        ui.waitUntil("everything, shuffled", 30_000) {
+            ui.model.player.queue.value.entries.let { it.size == songs && it.first().from == "Everything" }
         }
         ui.runOnUiThread { ui.model.player.toggle() }
     }
