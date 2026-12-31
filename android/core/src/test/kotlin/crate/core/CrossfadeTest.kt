@@ -17,6 +17,12 @@ class CrossfadeTest {
     }
 
     @Test
+    fun `crate's loose songs overlap even in one album`() {
+        val loose = song("pool", 200).copy(albumArtist = "crate")
+        assertEquals(6_000, Crossfade.overlapMs(loose, loose.copy(id = "other"), 6))
+    }
+
+    @Test
     fun `short songs overlap less, or not at all`() {
         assertEquals(4_000, Crossfade.overlapMs(song("a", 12), song("b", 200), 10))
         assertEquals(2_500, Crossfade.overlapMs(song("a", 200), song("b", 5), 10))

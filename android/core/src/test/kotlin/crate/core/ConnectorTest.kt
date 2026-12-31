@@ -93,29 +93,4 @@ class ConnectorTest {
         val server = musicServer(session, OkHttpClient(), "test")
         assertEquals(listOf("own", "pool", null), runBlocking { server.allSongs() }.map { it.coverId })
     }
-
-    @Test fun `loose songs on jellyfin are not one album, real albums still are`() {
-        val albums = """{"Items":[
-            {"Id":"pool","Name":"Some Single","AlbumArtist":"crate"},
-            {"Id":"untagged","Name":"Folder"},
-            {"Id":"band","Name":"Crate Digging","AlbumArtist":"Crate"}]}"""
-        val songs = """{"Items":[
-            {"Id":"one","AlbumId":"pool","AlbumArtist":"crate","Artists":["Ada"],"AlbumNormalizationGain":-3},
-            {"Id":"two","AlbumId":"pool","AlbumArtist":"crate","Album":"Some Single","Artists":["Ada"]},
-            {"Id":"three","AlbumId":"untagged"},
-            {"Id":"four","AlbumId":"band","AlbumArtist":"Crate","AlbumNormalizationGain":-3}]}"""
-        serve { reply("") }
-        web.dispatcher = object : Dispatcher() {
-            override fun dispatch(request: RecordedRequest) =
-                reply(if (request.url.queryParameter("includeItemTypes") == "MusicAlbum") albums else songs)
-        }
-        val session = Session(ServerKind.JELLYFIN, web.url("/").toString(), "x", "sam", token = "t", userId = "u", deviceId = "d")
-        val server = musicServer(session, OkHttpClient(), "test")
-        assertEquals(listOf("untagged", "band"), runBlocking { server.albums() }.map { it.id })
-        val read = runBlocking { server.allSongs() }
-        assertEquals(listOf("loose:one", "loose:two", "untagged", "band"), read.map { it.albumId })
-        assertEquals(listOf("Ada", "Ada"), read.take(2).map { it.albumArtist })
-        assertEquals(listOf(null, -3f), listOf(read[0].albumGain, read[3].albumGain))
-        assertEquals(listOf(false, false, true, true), read.map { it.hasAlbum })
-    }
 }

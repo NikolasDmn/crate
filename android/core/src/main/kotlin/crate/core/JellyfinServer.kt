@@ -24,7 +24,7 @@ class JellyfinServer(
 
     override suspend fun albums(): List<Album> =
         pages("includeItemTypes" to "MusicAlbum", "sortBy" to "SortName", "fields" to "ChildCount,DateCreated,Genres")
-            .filterNot { it.str("AlbumArtist") == LOOSE }.map { it.toAlbum() }.distinctBy { it.id }
+            .map { it.toAlbum() }.distinctBy { it.id }
 
     override suspend fun allSongs(): List<Song> =
         pages("includeItemTypes" to "Audio", "sortBy" to "SortName", "fields" to SONG_FIELDS)
@@ -172,17 +172,14 @@ class JellyfinServer(
     private fun JsonObject.genre() = ((this["Genres"] as? JsonArray)?.firstOrNull() as? JsonPrimitive)?.content
 
     private fun JsonObject.toSong(album: Album?): Song {
-        val loose = album == null && str("AlbumArtist") == LOOSE
+        val albumArtist = album?.artist ?: str("AlbumArtist")
         val source = (this["MediaSources"] as? JsonArray)?.firstOrNull() as? JsonObject
         val artists = (this["Artists"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.content }
-        val credit = artists.joinToString(", ")
-        val albumArtist = if (loose) credit.ifEmpty { null } else album?.artist ?: str("AlbumArtist")
         return Song(
             id = str("Id")!!,
             title = str("Name") ?: "Unknown song",
-            artist = credit.ifEmpty { albumArtist ?: "Unknown artist" },
-            // Its own id, so that nothing takes two loose songs for one album.
-            albumId = if (loose) Song.LOOSE_ALBUM + str("Id") else album?.id ?: str("AlbumId").orEmpty(),
+            artist = artists.joinToString(", ").ifEmpty { albumArtist ?: "Unknown artist" },
+            albumId = album?.id ?: str("AlbumId").orEmpty(),
             album = album?.name ?: str("Album") ?: "Unknown album",
             albumArtist = albumArtist ?: artists.firstOrNull() ?: "Unknown artist",
             disc = int("ParentIndexNumber") ?: 1,
@@ -196,7 +193,7 @@ class JellyfinServer(
             sizeBytes = source?.long("Size") ?: 0,
             genre = genre(),
             trackGain = float("NormalizationGain"),
-            albumGain = float("AlbumNormalizationGain").takeUnless { loose },
+            albumGain = float("AlbumNormalizationGain"),
             favourite = obj("UserData")?.bool("IsFavorite") ?: false,
             added = time("DateCreated"),
             plays = obj("UserData")?.int("PlayCount") ?: 0,
@@ -207,9 +204,6 @@ class JellyfinServer(
     companion object {
         /** What Jellyfin calls itself in a container when nobody gave it a name. */
         private val CONTAINER_ID = Regex("[0-9a-f]{12}")
-        // The album artist crate tags on the songs it adds. They lie loose in one folder,
-        // which Jellyfin takes for one album.
-        private const val LOOSE = "crate"
         private const val SONG_FIELDS = "MediaSources,DateCreated,Genres"
 
         fun header(deviceId: String, clientVersion: String, token: String? = null) = buildString {

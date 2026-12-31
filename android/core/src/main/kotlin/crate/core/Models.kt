@@ -39,12 +39,11 @@ data class Song(
     val plays: Int = 0,
     val playedAt: Long = 0,
 ) {
-    /** False for a loose song, which has no album to go to. */
-    val hasAlbum get() = !albumId.startsWith(LOOSE_ALBUM)
-
-    companion object {
-        const val LOOSE_ALBUM = "loose:"
-    }
+    /**
+     * One of the songs crate added, by the album artist it tags them with. They lie in one folder, which
+     * the server can show as one album, but they were not made to follow each other.
+     */
+    val loose get() = albumArtist == "crate"
 }
 
 @Serializable

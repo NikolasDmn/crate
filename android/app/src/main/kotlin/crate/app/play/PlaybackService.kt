@@ -550,7 +550,7 @@ class PlaybackService : MediaLibraryService() {
         val gain = if (entry == null || !graph.settings.choices.value.evenVolume) 0f else {
             // An album keeps its own quiet and loud songs; a mix gets every song at the same level.
             val index = player.currentMediaItemIndex
-            val album = listOf(index - 1, index + 1).any { i ->
+            val album = !entry.song.loose && listOf(index - 1, index + 1).any { i ->
                 i in 0 until player.mediaItemCount && player.getMediaItemAt(i).queueEntry()?.song?.let {
                     it.albumId == entry.song.albumId && kotlin.math.abs(it.track - entry.song.track) <= 1
                 } == true
