@@ -168,6 +168,21 @@ class AheadTest {
     }
 
     @Test
+    fun aSongTakenOffTheQueueComesBack() {
+        ui.waitFor(hasTestTag("tab-Home"), 30_000)
+        ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }
+        val songs = ui.model.catalog.value!!.songs.take(4)
+        fun queued() = ui.model.player.queue.value.entries.map { it.song.id }
+        ui.runOnUiThread { ui.model.player.play(songs, 0, "test") }
+        ui.waitUntil("four queued", 20_000) { queued() == songs.map { it.id } }
+        ui.runOnUiThread { ui.model.player.toggle() }
+        ui.runOnUiThread { ui.model.unqueue(ui.model.player.queue.value.entries[2]) }
+        ui.waitUntil("one less", 10_000) { queued().size == 3 }
+        ui.runOnUiThread { ui.model.undo() }
+        ui.waitUntil("back in its place", 10_000) { queued() == songs.map { it.id } }
+    }
+
+    @Test
     fun aPlaylistFillsItself() {
         ui.waitFor(hasTestTag("tab-Home"), 30_000)
         ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }

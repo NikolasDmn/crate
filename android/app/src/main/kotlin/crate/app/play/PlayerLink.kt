@@ -184,6 +184,13 @@ class PlayerLink(private val context: Context) {
         if (at >= 0) it.removeMediaItem(at)
     }
 
+    /** Puts a removed entry back where it was among what is still to come. */
+    fun putBack(entry: QueueEntry, upcomingIndex: Int) = act {
+        if (it.mediaItemCount == 0 || _queue.value.entries.any { other -> other.entry == entry.entry }) return@act
+        val at = (it.currentMediaItemIndex + 1 + upcomingIndex).coerceAtMost(it.mediaItemCount)
+        it.addMediaItem(at, entry.song.toMediaItem(entry.place, entry.from, entry.added, entry.entry))
+    }
+
     fun move(entry: QueueEntry, upcomingIndex: Int) = act {
         val at = _queue.value.entries.indexOfFirst { other -> other.entry == entry.entry }
         val to = it.currentMediaItemIndex + 1 + upcomingIndex

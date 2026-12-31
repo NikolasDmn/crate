@@ -327,7 +327,7 @@ private fun QueuePage(model: AppModel, now: NowPlaying, tone: Color) {
                             Label(entry.song.title, weight = FontWeight.SemiBold)
                             Label(entry.song.artist, size = 14.sp, color = Paper.copy(alpha = 0.75f))
                         }
-                        IconButton(R.drawable.ic_close, "Remove ${entry.song.title}", { model.player.remove(entry) }, icon = 18.dp, size = 44.dp)
+                        IconButton(R.drawable.ic_close, "Remove ${entry.song.title}", { model.unqueue(entry) }, icon = 18.dp, size = 44.dp)
                         Grip(drag, entry.entry, entry.song.title, { place(entry.entry, it) }, drop = {
                             val to = held?.indexOfFirst { it.entry == entry.entry } ?: -1
                             if (to >= 0 && to != queue.upcoming.indexOfFirst { it.entry == entry.entry }) model.player.move(entry, to) else held = null
