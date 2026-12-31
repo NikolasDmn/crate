@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -161,8 +162,9 @@ fun SearchScreen(model: AppModel) {
                 if (answer == null) item { Message("Searching") }
                 else answer.onFailure { item { Message("YouTube search unavailable") } }
                     .onSuccess { found -> if (found.isEmpty()) item { Message("No results") } }
-                items(answer?.getOrNull().orEmpty(), key = { it.id }) { song ->
-                    SongLine(model, song, null, now?.song?.id == song.id) { model.play(song) }
+                val results = answer?.getOrNull().orEmpty()
+                itemsIndexed(results, key = { _, song -> song.id }) { at, song ->
+                    SongLine(model, song, null, now?.song?.id == song.id) { model.playVideos(results, at) }
                 }
             }
         }
