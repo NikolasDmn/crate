@@ -327,6 +327,10 @@ private fun QueuePage(model: AppModel, now: NowPlaying, tone: Color) {
             }
         }
         if (upcoming.isEmpty()) Message("Nothing comes after this song.")
+        else Label(
+            "${songs(upcoming.size)} to come, ${length(upcoming.map { it.song })}",
+            Modifier.padding(start = 16.dp, end = 16.dp, bottom = 6.dp), 14.sp, color = Paper.copy(alpha = 0.82f),
+        )
         LazyColumn(Modifier.fillMaxSize(), state, contentPadding = PaddingValues(bottom = 24.dp)) {
             itemsIndexed(upcoming, key = { _, entry -> entry.entry }) { index, entry ->
                 val before = upcoming.getOrNull(index - 1)

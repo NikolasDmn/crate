@@ -110,7 +110,7 @@ fun Actions(shuffle: () -> Unit, play: () -> Unit, playName: String, first: @Com
 
 private val soft = Paper.copy(alpha = 0.8f)
 
-private fun length(songs: List<Song>): String {
+internal fun length(songs: List<Song>): String {
     val minutes = songs.sumOf { it.durationMs } / 60_000
     return if (minutes >= 60) "${minutes / 60} h ${minutes % 60} min" else "$minutes min"
 }

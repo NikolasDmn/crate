@@ -256,6 +256,18 @@ class AheadTest {
     }
 
     @Test
+    fun theQueueSaysHowMuchIsToCome() {
+        ui.waitFor(hasTestTag("tab-Home"), 30_000)
+        ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }
+        val songs = ui.model.catalog.value!!.songs.take(4)
+        ui.runOnUiThread { ui.model.player.play(songs, 0, "test") }
+        ui.waitUntil("all queued", 20_000) { ui.model.player.queue.value.upcoming.size == 3 }
+        ui.runOnUiThread { ui.model.player.toggle() }
+        ui.runOnUiThread { ui.model.playerOpen = true; ui.model.queueOpen = true }
+        ui.waitFor(hasText("3 songs to come, ", substring = true), 10_000)
+    }
+
+    @Test
     fun aClearedQueueComesBack() {
         ui.waitFor(hasTestTag("tab-Home"), 30_000)
         ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }
