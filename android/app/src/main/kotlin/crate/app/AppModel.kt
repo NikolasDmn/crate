@@ -1,5 +1,6 @@
 package crate.app
 
+import crate.core.Shuffle
 import kotlinx.coroutines.withTimeoutOrNull
 import crate.core.Similar
 import kotlinx.coroutines.withContext
@@ -287,6 +288,22 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
                 player.follow(more, from)
                 say("More like this comes next")
             } else player.play(listOf(song) + more, 0, from)
+        }
+    }
+
+    /** Whole albums in a random order, each from its first track. */
+    fun shuffleAlbums(library: Catalog) {
+        val copies = graph.downloads.copies.value
+        val only = onlyOnPhone
+        viewModelScope.launch {
+            val songs = withContext(Dispatchers.Default) {
+                val albums = library.albums.mapNotNull { album ->
+                    library.songsOf(album).filter { !only || copies.has(it) }.ifEmpty { null }
+                }
+                Shuffle.spread(albums, { it.first() }).flatten()
+            }
+            if (songs.isEmpty()) say("No albums to shuffle")
+            else player.play(songs, 0, "Albums, shuffled")
         }
     }
 

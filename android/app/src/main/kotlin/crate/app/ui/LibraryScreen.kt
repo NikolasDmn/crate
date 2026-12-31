@@ -111,6 +111,9 @@ fun LibraryScreen(model: AppModel) {
             if (model.shelf == Shelf.ALBUMS) {
                 val list = choices.albumsAsList
                 IconButton(
+                    R.drawable.ic_shuffle, "Shuffle albums", { catalog?.let { model.shuffleAlbums(it) } }, color = Muted, icon = 20.dp,
+                )
+                IconButton(
                     if (list) R.drawable.ic_grid else R.drawable.ic_list, if (list) "Show covers" else "Show as a list",
                     { model.graph.settings.change { it.copy(albumsAsList = !list) } }, color = Muted, icon = 20.dp,
                 )

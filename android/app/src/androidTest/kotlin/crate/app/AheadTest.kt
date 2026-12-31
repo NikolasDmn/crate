@@ -211,6 +211,20 @@ class AheadTest {
     }
 
     @Test
+    fun albumsAreShuffledWhole() {
+        ui.waitFor(hasTestTag("tab-Home"), 30_000)
+        ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }
+        val library = ui.model.catalog.value!!
+        ui.runOnUiThread { ui.model.shuffleAlbums(library) }
+        ui.waitUntil("every album, each in one piece", 30_000) {
+            val queue = ui.model.player.queue.value.entries
+            val runs = queue.map { it.song.albumId }.fold(listOf<String>()) { runs, id -> if (runs.lastOrNull() == id) runs else runs + id }
+            queue.firstOrNull()?.from == "Albums, shuffled" && runs.size == runs.distinct().size && runs.size > 1
+        }
+        ui.runOnUiThread { ui.model.player.toggle() }
+    }
+
+    @Test
     fun aPlaylistFillsItself() {
         ui.waitFor(hasTestTag("tab-Home"), 30_000)
         ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }
