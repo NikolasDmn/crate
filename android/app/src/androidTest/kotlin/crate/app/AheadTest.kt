@@ -258,6 +258,18 @@ class AheadTest {
     }
 
     @Test
+    fun theIconShortcutShufflesEverything() {
+        ui.waitFor(hasTestTag("tab-Home"), 30_000)
+        ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }
+        val songs = ui.model.catalog.value!!.songs.size
+        ui.runOnUiThread { ui.model.shuffleEverything(favourites = false) }
+        ui.waitUntil("everything, shuffled", 30_000) {
+            ui.model.player.queue.value.entries.let { it.size == songs && it.first().from == "Everything" }
+        }
+        ui.runOnUiThread { ui.model.player.toggle() }
+    }
+
+    @Test
     fun aPlaylistFillsItself() {
         ui.waitFor(hasTestTag("tab-Home"), 30_000)
         ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }

@@ -12,6 +12,9 @@ import androidx.activity.viewModels
 import crate.app.ui.CrateTheme
 import crate.app.ui.CrateUi
 
+private const val SHUFFLE_ALL = "crate.app.SHUFFLE_ALL"
+private const val SHUFFLE_FAVOURITES = "crate.app.SHUFFLE_FAVOURITES"
+
 class MainActivity : ComponentActivity() {
     private val model: AppModel by viewModels()
 
@@ -34,6 +37,12 @@ class MainActivity : ComponentActivity() {
         if (intent?.action == MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH) {
             if (model.graph.session.value != null) model.player.ask(intent.getStringExtra(SearchManager.QUERY).orEmpty())
             return
+        }
+        // Opened again from the list of recent apps, a shortcut must not start the music over.
+        val fresh = intent != null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0
+        when (intent?.action) {
+            SHUFFLE_ALL -> return run { if (fresh) model.shuffleEverything(favourites = false) }
+            SHUFFLE_FAVOURITES -> return run { if (fresh) model.shuffleEverything(favourites = true) }
         }
         val link = intent?.data?.takeIf { it.scheme == "crate" && it.host == "connect" } ?: return
         model.offerCrate(link.getQueryParameter("server").orEmpty(), link.getQueryParameter("code").orEmpty())
