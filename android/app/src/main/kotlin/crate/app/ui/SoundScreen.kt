@@ -49,7 +49,7 @@ private val speeds = listOf(0.5f, 0.75f, 0.9f, 1f, 1.1f, 1.25f, 1.5f, 2f)
 
 private val overlaps = listOf(0, 3, 6, 10)
 
-private val levels = listOf(-4 to "Quieter", 0 to "Normal", 4 to "Louder")
+private val levels = listOf(-4 to "Quieter", 0 to "Standard", 4 to "Louder")
 
 /** Everything that changes how music sounds. As installed, only the volume of loud songs is touched. */
 @Composable
