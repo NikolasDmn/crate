@@ -1,5 +1,7 @@
 package crate.app.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import crate.core.Catalog
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.semantics.contentDescription
@@ -10,8 +12,6 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import android.Manifest
 import android.os.Build
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -244,6 +244,10 @@ fun PlaylistScreen(model: AppModel, id: String) {
         rows.withIndex().filter { words.isEmpty() || words in Catalog.plain("${it.value.second.title} ${it.value.second.artist}") }
     }
 
+    val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("audio/x-mpegurl")) { to ->
+        to?.let { model.export(songs, it) }
+    }
+
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
         item {
             Header(list.name, songs.firstNotNullOfOrNull { it.coverId }, model::back, lines = {
@@ -258,6 +262,10 @@ fun PlaylistScreen(model: AppModel, id: String) {
                         if (list.editable) DropdownMenuItem({ Label("Change the order") }, { menu = false; editing = true })
                         DropdownMenuItem({ Label("Play next") }, { menu = false; model.player.playNext(songs); model.say("Plays next") })
                         DropdownMenuItem({ Label("Add to the queue") }, { menu = false; model.player.addToQueue(songs); model.say("Added to the queue") })
+                        if (list.editable && list.songIds.size > list.songIds.toSet().size) {
+                            DropdownMenuItem({ Label("Remove duplicates") }, { menu = false; model.removeDuplicates(list) })
+                        }
+                        DropdownMenuItem({ Label("Export") }, { menu = false; export.launch("${list.name}.m3u8") })
                         DropdownMenuItem({ Label("Earlier versions") }, { menu = false; history = true })
                     }
                 }
