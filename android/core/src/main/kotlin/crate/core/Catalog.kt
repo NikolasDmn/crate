@@ -49,28 +49,51 @@ data class Catalog(
         return Found(
             songs = best(songIndex.value, words, limit),
             albums = best(albumIndex.value, words, limit),
-            artists = best(artists.map { Entry(it, plain(it.name), "") }, words, limit),
-            playlists = best(playlists.map { Entry(it, plain(it.name), "") }, words, limit),
+            artists = best(artists.map { entry(it, it.name) }, words, limit),
+            playlists = best(playlists.map { entry(it, it.name) }, words, limit),
         )
     }
 
-    private class Entry<T>(val item: T, val name: String, val about: String)
+    private class Entry<T>(val item: T, val name: String, val about: String, val latin: String?)
+
+    private fun <T> entry(item: T, name: String, about: String = ""): Entry<T> {
+        val first = plain(name)
+        val rest = plain(about)
+        return Entry(item, first, rest, Spelling.latin("$first $rest"))
+    }
 
     @Transient
-    private val songIndex = lazy { songs.map { Entry(it, plain(it.title), plain("${it.artist} ${it.album}")) } }
+    private val songIndex = lazy { songs.map { entry(it, it.title, "${it.artist} ${it.album}") } }
 
     @Transient
-    private val albumIndex = lazy { albums.map { Entry(it, plain(it.name), plain(it.artist)) } }
+    private val albumIndex = lazy { albums.map { entry(it, it.name, it.artist) } }
 
-    // Best first: the name starts with what was typed, then holds it, then the artist or album does.
-    private fun <T> best(all: List<Entry<T>>, words: List<String>, limit: Int): List<T> = all.mapNotNull { entry ->
-        when {
-            !words.all { it in entry.name || it in entry.about } -> null
-            entry.name.startsWith(words.joinToString(" ")) -> 0 to entry.item
-            words.all { it in entry.name } -> 1 to entry.item
-            else -> 2 to entry.item
+    // Best first: the name starts with what was typed, then holds it, then the artist or album does, then
+    // another spelling of them. Only when none of that finds anything is a slip of the finger forgiven.
+    private fun <T> best(all: List<Entry<T>>, words: List<String>, limit: Int): List<T> {
+        val typed = words.joinToString(" ")
+        val loose = words.map(Spelling::loose)
+        val found = all.mapNotNull { entry ->
+            when {
+                words.all { it in entry.name || it in entry.about } -> when {
+                    entry.name.startsWith(typed) -> 0 to entry.item
+                    words.all { it in entry.name } -> 1 to entry.item
+                    else -> 2 to entry.item
+                }
+                entry.latin != null && Spelling.loose(entry.latin).let { other -> loose.all { it in other } } -> 3 to entry.item
+                else -> null
+            }
+        }.ifEmpty {
+            all.filter { entry ->
+                val there = "${entry.name} ${entry.about}".split(' ')
+                words.all { word ->
+                    word in entry.name || word in entry.about ||
+                        word.length >= 4 && there.any { Spelling.near(word, it) || Spelling.near(word, it.take(word.length)) }
+                }
+            }.map { 4 to it.item }
         }
-    }.sortedBy { it.first }.take(limit).map { it.second }
+        return found.sortedBy { it.first }.take(limit).map { it.second }
+    }
 
     companion object {
         private val marks = Regex("\\p{Mn}+")
