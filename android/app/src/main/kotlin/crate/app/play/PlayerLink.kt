@@ -1,5 +1,6 @@
 package crate.app.play
 
+import crate.core.Shuffle
 import android.content.ComponentName
 import android.content.Context
 import androidx.core.content.ContextCompat
@@ -134,7 +135,9 @@ class PlayerLink(private val context: Context) {
     fun shuffled(songs: List<Song>, from: String) = act {
         if (songs.isEmpty()) return@act
         it.shuffleModeEnabled = true
-        it.setMediaItems(songs.mapIndexed { i, song -> song.toMediaItem(i.toDouble(), from) }.shuffled(), 0, 0)
+        // Each keeps the place it had, for when shuffle is turned off.
+        val mixed = Shuffle.spread(songs.indices.toList(), { i -> songs[i] })
+        it.setMediaItems(mixed.map { i -> songs[i].toMediaItem(i.toDouble(), from) }, 0, 0)
         it.prepare()
         it.play()
     }

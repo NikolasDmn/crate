@@ -1,5 +1,7 @@
 package crate.app.play
 
+import crate.core.Song
+import crate.core.Shuffle
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
@@ -435,7 +437,7 @@ class PlaybackService : MediaLibraryService() {
         val items = List(count) { player.getMediaItemAt(it) }
         val others = items.filterIndexed { i, _ -> i != at }
         val (before, after) = if (shuffle) {
-            emptyList<MediaItem>() to others.shuffled()
+            emptyList<MediaItem>() to others.mixed(after = items[at].queueEntry()?.song)
         } else {
             val places = items.map { it.queueEntry()?.place ?: 0.0 }
             if (places.zipWithNext().all { (a, b) -> a <= b }) return
@@ -447,6 +449,9 @@ class PlaybackService : MediaLibraryService() {
         player.addMediaItems(0, before)
         player.addMediaItems(after)
     }
+
+    private fun List<MediaItem>.mixed(after: Song? = null) =
+        if (any { it.queueEntry() == null }) shuffled() else Shuffle.spread(this, { it.queueEntry()!!.song }, after)
 
     // --- Volume ---
 
@@ -602,7 +607,7 @@ class PlaybackService : MediaLibraryService() {
         private fun CarLibrary.pickFor(item: MediaItem) = item.requestMetadata.searchQuery?.let(::asked) ?: pick(item.mediaId)
 
         private fun CarLibrary.Pick.items(): List<MediaItem> =
-            songs.mapIndexed { i, song -> ready(song.toMediaItem(i.toDouble(), from)) }.let { if (shuffle) it.shuffled() else it }
+            songs.mapIndexed { i, song -> ready(song.toMediaItem(i.toDouble(), from)) }.let { if (shuffle) it.mixed() else it }
 
         /** Answers once the library was read from the phone. Null when nobody is signed in. */
         private fun <T : Any> later(answer: suspend (CarLibrary?) -> T): ListenableFuture<T> {
