@@ -52,6 +52,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.Player
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.platform.testTag
 import crate.app.AppModel
 import crate.app.Page
 import crate.app.R
@@ -113,6 +115,8 @@ private fun BesideOrBelow(modifier: Modifier, wide: Boolean, cover: @Composable 
     }
 }
 
+private const val SKIP_MS = 10_000L
+
 private data class Picture(val entry: String, val index: Int, val coverId: String?)
 
 @Composable
@@ -144,7 +148,12 @@ private fun NowPage(model: AppModel, now: NowPlaying, pull: PullDown, sleep: () 
             val scale by animateFloatAsState(if (playing) 1f else 0.9f, spring(0.7f, Spring.StiffnessLow), label = "cover")
             AnimatedContent(
                 Picture(now.entry.entry, queue.index, song.coverId),
-                modifier.pullsDown(pull) { model.playerOpen = false }.skipsSideways(player::previous, player::next),
+                modifier.testTag("player-cover").pullsDown(pull) { model.playerOpen = false }
+                    .skipsSideways(player::previous, player::next)
+                    // Twice on a side of the cover, as in video players. It puts no button on the screen.
+                    .pointerInput(Unit) {
+                        detectTapGestures(onDoubleTap = { player.skip(if (it.x < size.width / 2) -SKIP_MS else SKIP_MS) })
+                    },
                 transitionSpec = { deeper(targetState.index >= initialState.index) }, contentAlignment = Alignment.Center,
                 contentKey = { it.entry }, label = "cover",
             ) { shown ->

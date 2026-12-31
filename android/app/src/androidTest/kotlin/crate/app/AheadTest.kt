@@ -1,6 +1,9 @@
 package crate.app
 
 import crate.app.play.PlaybackService
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.doubleClick
+import androidx.compose.ui.geometry.Offset
 import androidx.media3.session.SessionToken
 import androidx.media3.session.MediaController
 import androidx.media3.session.CommandButton
@@ -226,6 +229,30 @@ class AheadTest {
         }
         Thread.sleep(1_000)
         assertTrue(ui.model.player.queue.value.upcoming.all { it.from == "Like ${playing.title}" })
+    }
+
+    @Test
+    fun tappingTheCoverTwiceJumpsWithinTheSong() {
+        ui.waitFor(hasTestTag("tab-Home"), 30_000)
+        ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }
+        val long = ui.model.catalog.value!!.songs.first { it.album == "Continuous" && it.durationMs >= 7_000 }
+        fun position(): Long {
+            var at = -1L
+            ui.runOnUiThread { at = ui.model.player.positionMs }
+            return at
+        }
+        ui.runOnUiThread { ui.model.player.play(listOf(long), 0, "test") }
+        ui.waitUntil("it plays", 20_000) { ui.model.player.now.value?.let { it.song.id == long.id && it.isPlaying } == true }
+        ui.runOnUiThread { ui.model.player.toggle() }
+        ui.waitUntil("paused", 10_000) { ui.model.player.now.value?.isPlaying == false }
+        ui.runOnUiThread { ui.model.player.seek(5_000) }
+        ui.waitUntil("in the middle", 10_000) { position() >= 4_000 }
+        ui.runOnUiThread { ui.model.playerOpen = true }
+        ui.waitFor(hasTestTag("player-cover"), 10_000)
+        ui.onNodeWithTag("player-cover").performTouchInput { doubleClick(centerLeft + Offset(width / 5f, 0f)) }
+        ui.waitUntil("back to the start", 10_000) { position() == 0L }
+        ui.onNodeWithTag("player-cover").performTouchInput { doubleClick(centerRight - Offset(width / 5f, 0f)) }
+        ui.waitUntil("on to the end", 10_000) { position() > 5_000 }
     }
 
     @Test

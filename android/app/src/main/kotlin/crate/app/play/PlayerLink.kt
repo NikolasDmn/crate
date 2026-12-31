@@ -223,6 +223,12 @@ class PlayerLink(private val context: Context) {
     fun next() = act { it.seekToNext() }
     fun previous() = act { it.seekToPrevious() }
     fun seek(ms: Long) = act { it.seekTo(ms) }
+
+    /** Jumps back or forward within the playing song, no further than either end of it. */
+    fun skip(ms: Long) = act {
+        val end = it.duration.takeIf { length -> length > 0 } ?: Long.MAX_VALUE
+        it.seekTo((it.currentPosition + ms).coerceIn(0, end))
+    }
     fun shuffle() = act { it.shuffleModeEnabled = !it.shuffleModeEnabled }
 
     fun repeat() = act {
