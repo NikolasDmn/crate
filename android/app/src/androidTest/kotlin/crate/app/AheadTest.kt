@@ -284,6 +284,18 @@ class AheadTest {
     }
 
     @Test
+    fun anArtistsPageStartsWithWhatYouPlayMost() {
+        ui.waitFor(hasTestTag("tab-Home"), 30_000)
+        ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }
+        val artist = ui.model.catalog.value!!.artists.first { it.albums.isNotEmpty() }
+        val song = ui.model.catalog.value!!.songsOf(artist.albums.first()).first()
+        ui.runOnUiThread { ui.model.player.play(listOf(song), 0, "test") }
+        ui.waitUntil("a play counted", 30_000) { (ui.model.catalog.value?.song(song.id)?.plays ?: 0) > 0 }
+        ui.runOnUiThread { ui.model.open(Page.OfArtist(artist.name)) }
+        ui.waitFor(hasText("Played most"), 10_000)
+    }
+
+    @Test
     fun aClearedQueueComesBack() {
         ui.waitFor(hasTestTag("tab-Home"), 30_000)
         ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }

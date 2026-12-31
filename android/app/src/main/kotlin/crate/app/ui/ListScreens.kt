@@ -1,5 +1,7 @@
 package crate.app.ui
 
+import androidx.compose.ui.layout.layout
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import android.Manifest
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -356,7 +358,12 @@ fun ArtistScreen(model: AppModel, name: String) {
         val all = catalog ?: return@remember emptyList()
         artist?.albums?.flatMap { all.songsOf(it) }?.ifEmpty { null } ?: all.songs.filter { it.artist.equals(name, ignoreCase = true) }
     }
-    AlbumsPage(model, artist?.name ?: name, artist?.albums.orEmpty(), songs) { it.year?.toString().orEmpty() }
+    // Settled when the page opens: a song played from the list should not move it under someone's thumb.
+    var top by remember(name) { mutableStateOf<List<Song>?>(null) }
+    if (top == null && songs.isNotEmpty()) {
+        top = songs.filter { it.plays > 0 }.sortedByDescending { it.plays }.take(5)
+    }
+    AlbumsPage(model, artist?.name ?: name, artist?.albums.orEmpty(), songs, top.orEmpty()) { it.year?.toString().orEmpty() }
 }
 
 @Composable
@@ -368,7 +375,11 @@ fun GenreScreen(model: AppModel, name: String) {
 }
 
 @Composable
-private fun AlbumsPage(model: AppModel, title: String, albums: List<Album>, songs: List<Song>, about: (Album) -> String) =
+private fun AlbumsPage(
+    model: AppModel, title: String, albums: List<Album>, songs: List<Song>, top: List<Song> = emptyList(), about: (Album) -> String,
+) {
+    val copies by model.graph.downloads.copies.collectAsStateWithLifecycle()
+    val now by model.player.now.collectAsStateWithLifecycle()
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         TopBar(title, model::back) {
             if (songs.isNotEmpty()) {
@@ -384,8 +395,25 @@ private fun AlbumsPage(model: AppModel, title: String, albums: List<Album>, song
         LazyVerticalGrid(
             GridCells.Adaptive(140.dp), Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp),
             horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(18.dp),
-        ) { items(albums, key = { it.id }) { album -> AlbumTile(album, about = about(album), onLongClick = { model.albumMenu(album) }) { model.open(Page.OfAlbum(album)) } } }
+        ) {
+            if (top.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
+                // The rows bring their own margins.
+                Column(Modifier.layout { measurable, constraints ->
+                    val bleed = 16.dp.roundToPx()
+                    val row = measurable.measure(constraints.copy(minWidth = constraints.maxWidth + 2 * bleed, maxWidth = constraints.maxWidth + 2 * bleed))
+                    layout(constraints.maxWidth, row.height) { row.place(-bleed, 0) }
+                }) {
+                    Heading("Played most")
+                    top.forEachIndexed { index, song ->
+                        SongLine(model, song, copies[song.id], now?.song?.id == song.id) { model.player.play(top, index, title) }
+                    }
+                    Heading("Albums")
+                }
+            }
+            items(albums, key = { it.id }) { album -> AlbumTile(album, about = about(album), onLongClick = { model.albumMenu(album) }) { model.open(Page.OfAlbum(album)) } }
+        }
     }
+}
 
 @Composable
 fun SongsOf(model: AppModel, songs: List<Song>, from: String) {
