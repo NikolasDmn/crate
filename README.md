@@ -501,7 +501,9 @@ crate artists list | apply FILE | undo
     prints suspects as a tab-separated file, sure mistakes first and then
     rows to check. It changes no song. Write yes in the apply column of the rows
     you agree with (new_artist can be edited), then apply that file. Only
-    those artist tags change, no file moves, and undo puts them back.
+    those artist tags change, no file moves, and undo puts them back. Both
+    have Jellyfin re-read each changed song (other edits made to that
+    song in Jellyfin, unless locked, are replaced by the file's tags).
 
 crate migrate [--dry-run] [--rollback]
     Inspect or recover the 0.2.x -> 0.3.0 storage migration. The

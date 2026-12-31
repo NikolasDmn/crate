@@ -14,7 +14,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import IO
 
-from . import audiofile, db, downloader
+from . import audiofile, db, downloader, media
 from .downloader import pool_lock
 from .tagging import is_crate_managed, spelling_key
 
@@ -92,10 +92,23 @@ def write_list(rows: list[dict], out: IO[str]) -> None:
     writer.writerows(rows)
 
 
-def apply(listing: IO[str]) -> tuple[int, list[str]]:
-    """Retag the rows marked "yes". Returns (changed, reasons for the rest).
-    The old values are saved before a file is touched."""
-    changed, skipped = 0, []
+def _tell_server(paths: list[Path]) -> str | None:
+    """A warning if the media server may still show the old names."""
+    if not paths:
+        return None
+    try:
+        missed = media.reread_tags(paths)
+    except Exception as exc:  # noqa: BLE001 -- the retag is done and stays done
+        return f"The media server wasn't updated ({exc}). Refresh these songs' metadata there."
+    if missed:
+        return f"{missed} song(s) weren't refreshed on the media server. Refresh their metadata there."
+    return None
+
+
+def apply(listing: IO[str]) -> tuple[int, list[str], str | None]:
+    """Retag the rows marked "yes". Returns (changed, reasons for the rest,
+    server warning). The old values are saved before a file is touched."""
+    changed, skipped = [], []
     with pool_lock():
         for row in csv.DictReader(listing, delimiter="\t"):
             if (row.get("apply") or "").strip().lower() != "yes":
@@ -116,14 +129,14 @@ def apply(listing: IO[str]) -> tuple[int, list[str]]:
             audiofile.write_tags(path, artist=new)
             with db.get_conn() as conn:
                 db.set_pool_artist(conn, video_id, new)
-            changed += 1
-    return changed, skipped
+            changed.append(path)
+    return len(changed), skipped, _tell_server(changed)
 
 
-def undo() -> tuple[int, list[str]]:
+def undo() -> tuple[int, list[str], str | None]:
     """Put every applied fix back. A song retagged by someone else since is
     left alone."""
-    restored, skipped = 0, []
+    restored, skipped = [], []
     with pool_lock():
         with db.get_conn() as conn:
             fixes = db.list_artist_fixes(conn)
@@ -144,5 +157,5 @@ def undo() -> tuple[int, list[str]]:
             with db.get_conn() as conn:
                 db.set_pool_artist(conn, video_id, fix["old_recorded"])
                 db.delete_artist_fix(conn, video_id)
-            restored += 1
-    return restored, skipped
+            restored.append(path)
+    return len(restored), skipped, _tell_server(restored)

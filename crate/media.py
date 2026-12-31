@@ -14,6 +14,7 @@ what may be deleted and what proof is needed first all live in `matching.py`,
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 from types import ModuleType
 from typing import Protocol
 
@@ -178,6 +179,16 @@ def is_configured() -> bool:
 
 def trigger_scan() -> None:
     backend().trigger_scan()
+
+
+def reread_tags(paths: list[Path]) -> int:
+    """Have the server pick up changed tags in files it already knows. Returns
+    how many it couldn't be asked about. Raises LookupFailed."""
+    fn = getattr(backend(), "reread_tags", None)
+    if fn:
+        return fn(paths)
+    trigger_scan()  # Navidrome sees a changed file when it scans
+    return 0
 
 
 def sign_in(name: str, password: str, private_ids) -> Account | None:

@@ -5,7 +5,7 @@ import subprocess
 import pytest
 from typer.testing import CliRunner
 
-from crate import artist_repair, audiofile, db, downloader, tagging
+from crate import artist_repair, audiofile, db, downloader, jellyfin, media, tagging
 from crate.cli import app
 from crate.config import settings
 
@@ -99,13 +99,13 @@ def test_only_approved_rows_change_and_undo_restores_them(songs, youtube):
     rows = artist_repair.suspects()
     for row in rows:
         row["apply"] = "yes" if row["video_id"] == "mb" else ""
-    assert artist_repair.apply(_listing(rows)) == (1, [])
+    assert artist_repair.apply(_listing(rows)) == (1, [], None)
     assert _state("mb", songs["mb"]) == ("Yoko Takahashi", "Yoko Takahashi")
     assert _state("two", songs["two"]) == ("Wrong Name", "Beck")
 
-    assert artist_repair.undo() == (1, [])
+    assert artist_repair.undo() == (1, [], None)
     assert _state("mb", songs["mb"]) == ("Mathematicus", "Yoko Takahashi")
-    assert artist_repair.undo() == (0, [])
+    assert artist_repair.undo() == (0, [], None)
 
 
 def test_a_later_hand_edit_is_never_overwritten(songs, youtube):
@@ -113,11 +113,11 @@ def test_a_later_hand_edit_is_never_overwritten(songs, youtube):
     youtube["two"] = "Beck"
     rows = [r | {"apply": "yes"} for r in artist_repair.suspects()]
     audiofile.write_tags(songs["two"], artist="Hand Edit")
-    changed, skipped = artist_repair.apply(_listing(rows))
+    changed, skipped, _ = artist_repair.apply(_listing(rows))
     assert changed == 1 and len(skipped) == 1
 
     audiofile.write_tags(songs["mb"], artist="Hand Edit")
-    restored, skipped = artist_repair.undo()
+    restored, skipped, _ = artist_repair.undo()
     assert restored == 0 and len(skipped) == 1
     assert audiofile.read_tags(songs["mb"])[1] == "Hand Edit"
 
@@ -130,3 +130,38 @@ def test_command_line_round_trip(songs, tmp_path):
     file.write_text(listed.stdout.replace("\n\tsure\tmb\t", "\nyes\tsure\tmb\t"), encoding="utf-8")
     assert "1 song(s) retagged" in runner.invoke(app, ["artists", "apply", str(file)]).stdout
     assert "1 song(s) restored" in runner.invoke(app, ["artists", "undo"]).stdout
+
+
+@pytest.fixture
+def server(songs, youtube, monkeypatch):
+    """A connected Jellyfin that records what it is asked to refresh."""
+    for name, value in [("jellyfin_url", "http://jf"), ("jellyfin_api_key", "k"), ("jellyfin_user_id", "u"), ("media_server", "jellyfin")]:
+        monkeypatch.setattr(settings, name, value)
+    monkeypatch.setattr(jellyfin, "_audio_ids_by_name", lambda **kw: {songs["mb"].name: "item-mb"})
+    asked = []
+    monkeypatch.setattr(jellyfin, "_send", lambda method, path, params: asked.append((method, path, params)))
+    return asked
+
+
+def _approved():
+    return _listing([r | {"apply": "yes"} for r in artist_repair.suspects()])
+
+
+def test_apply_and_undo_have_jellyfin_reread_the_song(server):
+    assert artist_repair.apply(_approved()) == (1, [], None)
+    assert artist_repair.undo() == (1, [], None)
+    assert [(m, p) for m, p, _ in server] == [("POST", "/Items/item-mb/Refresh")] * 2
+    assert server[0][2]["ReplaceAllMetadata"] == "true"
+    assert server[0][2]["ReplaceAllImages"] == "false"
+
+
+@pytest.mark.parametrize("fails", ["_audio_ids_by_name", "_send"])
+def test_the_retag_stands_when_jellyfin_cannot_be_reached(server, songs, monkeypatch, fails):
+    def down(*args, **kwargs):
+        raise media.LookupFailed("unreachable")
+
+    monkeypatch.setattr(jellyfin, fails, down)
+    changed, skipped, warning = artist_repair.apply(_approved())
+    assert (changed, skipped) == (1, [])
+    assert "efresh" in warning
+    assert _state("mb", songs["mb"])[0] == "Yoko Takahashi"

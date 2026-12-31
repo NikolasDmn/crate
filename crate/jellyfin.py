@@ -452,6 +452,39 @@ def trigger_scan() -> None:
         log.warning("Jellyfin scan trigger failed: %s", exc)
 
 
+def reread_tags(paths: list[Path]) -> int:
+    """Make Jellyfin read these files' tags again; returns how many it
+    couldn't be asked about. A library scan isn't enough: Jellyfin keeps the
+    artist it already has unless told to replace a song's metadata. The item
+    keeps its id, and with it play counts and playlist places. Raises
+    LookupFailed if the library can't be listed."""
+    if not scan_configured():
+        return 0
+    if not is_configured():
+        raise LookupFailed("JELLYFIN_USER_ID isn't set, so the songs can't be looked up")
+    ids = _audio_ids_by_name(fresh=True)
+    params = {
+        "MetadataRefreshMode": "FullRefresh",
+        "ReplaceAllMetadata": "true",
+        "ImageRefreshMode": "Default",
+        "ReplaceAllImages": "false",
+    }
+    missed = failures_in_a_row = 0
+    for path in paths:
+        item_id = ids.get(path.name)
+        if item_id is None or failures_in_a_row >= 3:
+            missed += 1
+            continue
+        try:
+            _send("POST", f"/Items/{item_id}/Refresh", params=params)
+            failures_in_a_row = 0
+        except LookupFailed as exc:
+            log.warning("Jellyfin couldn't refresh %s: %s", path.name, exc)
+            missed += 1
+            failures_in_a_row += 1
+    return missed
+
+
 # --- the listen page: search, albums, streaming -------------------------------
 
 _LISTEN_FIELDS = "Path,ArtistItems,AlbumArtist,Album,AlbumId,RunTimeTicks,ProductionYear"
