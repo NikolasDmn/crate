@@ -145,7 +145,8 @@ class PlayerLink(private val context: Context) {
     /** [songs] after the playing one, in place of what was still to come. It is not interrupted. */
     fun follow(songs: List<Song>, from: String) = act {
         val now = _queue.value.entries.getOrNull(it.currentMediaItemIndex) ?: return@act
-        it.shuffleModeEnabled = false
+        // Shuffle is left as it is: turning it off would put the whole queue back in order, bringing songs
+        // that already played in among these.
         it.removeMediaItems(it.currentMediaItemIndex + 1, it.mediaItemCount)
         it.addMediaItems(songs.mapIndexed { i, song -> song.toMediaItem(now.place + i + 1, from) })
     }

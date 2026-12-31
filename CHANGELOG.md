@@ -41,6 +41,8 @@ All notable changes to this project are documented here. Format follows
 - Downloading a song also keeps its lyrics, so they show without a connection.
 - Albums, artists and mixes have "Play something like this", which plays other
   music from your library that goes with them.
+- "Play more like this" on the playing song no longer brings songs that already
+  played back into the queue when shuffle is on.
 - The Sound page can skip long silences. It is off unless turned on.
 - A long press on the app's icon offers "Shuffle all" and "Favourites".
 - Recordings of 15 minutes or more, such as mixes and live sets, go on from
