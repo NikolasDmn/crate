@@ -183,6 +183,18 @@ class AheadTest {
     }
 
     @Test
+    fun moreLikeASongFillsTheQueue() {
+        ui.waitFor(hasTestTag("tab-Home"), 30_000)
+        ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }
+        val song = ui.model.catalog.value!!.songs.first { it.album == "Field Notes" }
+        ui.runOnUiThread { ui.model.moreLike(song) }
+        ui.waitUntil("a queue that starts with it", 30_000) {
+            ui.model.player.queue.value.entries.let { it.size > 1 && it.first().song.id == song.id && it.first().from == "Like ${song.title}" }
+        }
+        ui.runOnUiThread { ui.model.player.toggle() }
+    }
+
+    @Test
     fun aPlaylistFillsItself() {
         ui.waitFor(hasTestTag("tab-Home"), 30_000)
         ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }

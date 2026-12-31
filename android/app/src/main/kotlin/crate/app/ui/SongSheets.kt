@@ -130,6 +130,7 @@ private fun SongMenuSheet(model: AppModel) {
             SheetRow(R.drawable.ic_play_next, "Play next") { close(); model.player.playNext(listOf(song)); model.say("Plays next") }
             SheetRow(R.drawable.ic_queue, "Add to queue") { close(); model.player.addToQueue(listOf(song)); model.say("Added to the queue") }
             SheetRow(R.drawable.ic_add_to_playlist, "Add to playlist") { close(); model.adding = listOf(song) }
+            if (!song.isVideo) SheetRow(R.drawable.ic_shuffle, "Play more like this") { close(); model.moreLike(song) }
             SheetRow(R.drawable.ic_check, "Select several") { close(); model.select(song) }
             if (menu.playlistId != null) {
                 SheetRow(R.drawable.ic_close, "Remove from this playlist") { close(); model.removeFrom(menu.playlistId, menu.index, song.id) }
