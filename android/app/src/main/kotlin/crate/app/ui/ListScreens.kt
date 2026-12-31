@@ -12,8 +12,6 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import android.Manifest
 import android.os.Build
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
