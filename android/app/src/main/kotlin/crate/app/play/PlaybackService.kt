@@ -1,5 +1,7 @@
 package crate.app.play
 
+import crate.app.data.Listen
+import kotlinx.coroutines.Job
 import crate.core.Places
 import crate.core.Song
 import crate.core.Shuffle
@@ -94,6 +96,9 @@ class PlaybackService : MediaLibraryService() {
     private lateinit var crossfader: Crossfader
     private var askedFor: String? = null
     private var fade = 1f
+    /** Comes up from nothing when a paused song goes on. */
+    private var rise = 1f
+    private var rising: Job? = null
     private var heardMs = 0L
     private var counted = false
 
@@ -389,6 +394,9 @@ class PlaybackService : MediaLibraryService() {
                 graph.diaries.heard(Heard(song.title, song.artist, if (song.isVideo) "" else song.album, length, System.currentTimeMillis() - heardMs))
                 if (!song.isVideo) {
                     graph.store.value?.addPlay(song.id)
+                    val heard = Listen(song.id, System.currentTimeMillis())
+                    val whose = account
+                    if (whose.isNotEmpty()) graph.scope.launch(Dispatchers.IO) { graph.history.add(whose, heard) }
                     graph.sync.soon()
                 }
             }
@@ -457,6 +465,8 @@ class PlaybackService : MediaLibraryService() {
         }
 
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            // Only in the middle of a song: a song's own beginning is left as it was made.
+            if (playWhenReady && !casting && phone.currentPosition > 1_000) comeUp()
             if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) SleepTimer.off()
         }
 
@@ -509,7 +519,21 @@ class PlaybackService : MediaLibraryService() {
         // Songs are only ever turned down: turning up could clip.
         val choices = graph.settings.choices.value
         val level = if (entry != null && choices.evenVolume) choices.level else 0
-        phone.volume = 10f.pow((gain + level) / 20f).coerceIn(0.05f, 1f) * fade * crossfader.level
+        phone.volume = 10f.pow((gain + level) / 20f).coerceIn(0.05f, 1f) * fade * rise * crossfader.level
+    }
+
+    private fun comeUp() {
+        rising?.cancel()
+        rise = 0f
+        setVolume()
+        softStarts++
+        rising = scope.launch {
+            repeat(FADE_IN_STEPS) { step ->
+                delay(FADE_IN_MS / FADE_IN_STEPS)
+                rise = (step + 1f) / FADE_IN_STEPS
+                setVolume()
+            }
+        }
     }
 
     // --- Sleep timer ---
@@ -696,6 +720,14 @@ class PlaybackService : MediaLibraryService() {
         private const val FADE_STEPS = 24
         private const val MORE = 20
         private const val LONGEST_SHARED = 300
+
+        private const val FADE_IN_MS = 300L
+        private const val FADE_IN_STEPS = 10
+
+        /** How often a paused song was brought back up softly. */
+        @VisibleForTesting
+        @Volatile
+        var softStarts = 0
 
         /** From this length on, a song goes on where it was left. */
         @VisibleForTesting

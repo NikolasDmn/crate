@@ -48,6 +48,9 @@ All notable changes to this project are documented here. Format follows
 - The queue says how many songs are still to come and how long they last.
 - Tap the length of a song in the player to see how much of it is left.
 - An artist's page starts with the songs of theirs you play most.
+- A listening history, by day, of what was played on this phone. Open it from
+  "History" beside "Recently played" on the home page.
+- A paused song comes back softly instead of at full volume at once.
 - The Sound page can skip long silences. It is off unless turned on.
 - A long press on the app's icon offers "Shuffle all" and "Favourites".
 - Recordings of 15 minutes or more, such as mixes and live sets, go on from

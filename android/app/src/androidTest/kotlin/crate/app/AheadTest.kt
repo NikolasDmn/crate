@@ -296,6 +296,35 @@ class AheadTest {
     }
 
     @Test
+    fun whatWasHeardIsInTheHistory() {
+        ui.waitFor(hasTestTag("tab-Home"), 30_000)
+        ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }
+        val song = ui.model.catalog.value!!.songs.first { it.album == "Continuous" && it.title == "Part 2" }
+        ui.runOnUiThread { ui.model.player.play(listOf(song), 0, "test") }
+        ui.waitUntil("written down", 30_000) {
+            ui.model.graph.history.read(ui.model.graph.accountKey).firstOrNull()?.songId == song.id
+        }
+        ui.runOnUiThread { ui.model.open(Page.History) }
+        ui.waitFor(hasText("Today"), 10_000)
+        ui.waitFor(hasText("Part 2"), 10_000)
+    }
+
+    @Test
+    fun aPausedSongComesBackSoftly() {
+        ui.waitFor(hasTestTag("tab-Home"), 30_000)
+        ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }
+        val long = ui.model.catalog.value!!.songs.first { it.album == "Continuous" && it.durationMs >= 7_000 }
+        ui.runOnUiThread { ui.model.player.play(listOf(long), 0, "test") }
+        ui.waitUntil("it plays", 20_000) { ui.model.player.now.value?.let { it.song.id == long.id && it.isPlaying } == true }
+        ui.runOnUiThread { ui.model.player.toggle() }
+        ui.waitUntil("paused", 10_000) { ui.model.player.now.value?.isPlaying == false }
+        ui.runOnUiThread { ui.model.player.seek(3_000) }
+        val before = PlaybackService.softStarts
+        ui.runOnUiThread { ui.model.player.toggle() }
+        ui.waitUntil("brought up", 10_000) { PlaybackService.softStarts > before }
+    }
+
+    @Test
     fun aClearedQueueComesBack() {
         ui.waitFor(hasTestTag("tab-Home"), 30_000)
         ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }

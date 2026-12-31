@@ -126,7 +126,19 @@ fun HomeScreen(model: AppModel) {
             item { Heading("Mixes") }
             item { Tiles(rows.mixes.entries.toList(), { it.key }) { (mix, songs) -> MixTile(mix, songs) { model.open(Page.OfMix(mix)) } } }
         }
-        albums(model, "Recently played", rows.played)
+        if (rows.played.isNotEmpty()) {
+            item {
+                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.Bottom) {
+                    Heading("Recently played")
+                    Box(
+                        Modifier.padding(end = 8.dp, bottom = 2.dp).clip(RoundedCornerShape(12.dp))
+                            .clickable(onClickLabel = "Open listening history") { model.open(Page.History) }
+                            .padding(horizontal = 10.dp, vertical = 10.dp),
+                    ) { Label("History", size = 14.5.sp, weight = FontWeight.SemiBold, color = Muted) }
+                }
+            }
+            item { AlbumRow(model, rows.played) }
+        }
         albums(model, "Not heard lately", rows.forgotten)
         if (rows.artists.isNotEmpty()) {
             item { Heading("Artists you play most") }

@@ -60,6 +60,8 @@ sealed interface Page {
     /** Its rules, being written. Null starts a new one. */
     data class Rules(val id: String?) : Page
     data object Downloads : Page
+    /** What was listened to on this phone. */
+    data object History : Page
     data object Options : Page
     data object Crate : Page
     data object Diary : Page
