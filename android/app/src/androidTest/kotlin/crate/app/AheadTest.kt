@@ -266,7 +266,7 @@ class AheadTest {
         ui.waitUntil("all queued", 20_000) { ui.model.player.queue.value.upcoming.size == 3 }
         ui.runOnUiThread { ui.model.player.toggle() }
         ui.runOnUiThread { ui.model.playerOpen = true; ui.model.queueOpen = true }
-        ui.waitFor(hasText("3 songs to come, ", substring = true), 10_000)
+        ui.waitFor(hasText("3 songs left, ", substring = true), 10_000)
     }
 
     @Test

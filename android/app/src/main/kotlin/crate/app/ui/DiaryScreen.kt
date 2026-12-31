@@ -100,7 +100,7 @@ private fun LastFmForm(model: AppModel) {
     fun browse(page: String) = try {
         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(page)))
     } catch (e: ActivityNotFoundException) {
-        model.say("There’s no browser on this phone")
+        model.say("No browser found")
     }
 
     val link = asking

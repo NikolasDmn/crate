@@ -182,7 +182,7 @@ private fun AddSheet(model: AppModel) {
     var naming by remember { mutableStateOf(false) }
     val close = { model.adding = null }
     if (naming) {
-        AskName("New playlist", "", "Make it") { name ->
+        AskName("New playlist", "", "Create") { name ->
             close()
             if (name != null) model.createPlaylist(name, songs)
         }
