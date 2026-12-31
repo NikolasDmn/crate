@@ -373,11 +373,22 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
     }
 
     fun play(song: Song) {
-        if (song.isVideo && player.now.value?.casting == true && !graph.crate.extras.value.speakersPlayVideos) {
-            return say("Update your server to cast YouTube songs")
-        }
+        if (song.isVideo && cannotCastVideos()) return
         pickedInSearch()
         player.play(listOf(song), 0, song.album)
+    }
+
+    /** The results from YouTube play on from the one that was picked, and can be shuffled. */
+    fun playVideos(found: List<Song>, at: Int) {
+        if (cannotCastVideos()) return
+        pickedInSearch()
+        player.play(found, at, "YouTube")
+    }
+
+    private fun cannotCastVideos(): Boolean {
+        if (player.now.value?.casting != true || graph.crate.extras.value.speakersPlayVideos) return false
+        say("Update your server to cast YouTube songs")
+        return true
     }
 
     fun shuffle() = player.shuffle()
