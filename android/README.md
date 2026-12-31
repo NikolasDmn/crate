@@ -96,7 +96,8 @@ stops the app to check that it resumes.
 - Android Auto lists apps that are not from Google Play only after "Unknown
   sources" is switched on in its developer settings.
 - Plain http is tried by itself only for home-network addresses.
-- Every change to `master` publishes the `android-test` pre-release. The app asks
+- Every change to `master` publishes the `android-test` pre-release, and so does
+  running the workflow by hand on `master`. The app asks
   GitHub for a newer one once a day while it is open, unless that is switched off
   in Settings, and installs it only when told to.
 - To make a new build install over the old one, run `sh new-key.sh` once. It makes
