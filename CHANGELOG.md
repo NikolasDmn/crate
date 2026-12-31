@@ -58,6 +58,8 @@ All notable changes to this project are documented here. Format follows
   already has.
 - The listening history also shows what you played most over 7 days, 30 days
   or all time, with the time listened.
+- Favourite songs can be downloaded automatically, from the Downloads page.
+- Long playlists have a box to find a song in them.
 - Swipe a song to the left to play it next.
 - Your top songs can be saved as a playlist.
 - A running sleep timer can be given ten more minutes.

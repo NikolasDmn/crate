@@ -1,5 +1,6 @@
 package crate.app
 
+import androidx.compose.ui.test.hasContentDescription
 import crate.app.play.SleepTimer
 import crate.app.play.Sleep
 import androidx.compose.ui.test.swipeLeft
@@ -371,6 +372,45 @@ class AheadTest {
             assertEquals(first.time + 600_000, (SleepTimer.sleep.value as Sleep.At).time)
         } finally {
             SleepTimer.off()
+        }
+    }
+
+    @Test
+    fun favouritesAreDownloadedWhenAsked() {
+        ui.waitFor(hasTestTag("tab-Home"), 30_000)
+        ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }
+        val song = ui.model.catalog.value!!.songs.first { it.album == "Paper Moons" && !it.favourite }
+        try {
+            ui.runOnUiThread { ui.model.keepFavourites(true) }
+            ui.runOnUiThread { ui.model.favourite(song) }
+            ui.waitUntil("it is downloaded", 60_000) { ui.model.graph.downloads.copies.value.has(song) }
+        } finally {
+            ui.runOnUiThread {
+                ui.model.keepFavourites(false)
+                ui.model.favourite(song)
+                ui.model.removeCopies(listOf(song))
+            }
+        }
+    }
+
+    @Test
+    fun aSongIsFoundInALongPlaylist() {
+        ui.waitFor(hasTestTag("tab-Home"), 30_000)
+        ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }
+        val songs = ui.model.catalog.value!!.songs
+        ui.runOnUiThread { ui.model.createPlaylist("A long one", songs + songs) }
+        ui.waitUntil("made", 30_000) { ui.model.catalog.value?.playlists.orEmpty().any { it.name == "A long one" } }
+        val list = ui.model.catalog.value!!.playlists.first { it.name == "A long one" }
+        ui.runOnUiThread { ui.model.open(Page.OfPlaylist(list.id)) }
+        ui.waitFor(hasContentDescription("Find in playlist"), 10_000)
+        ui.onNodeWithContentDescription("Find in playlist").performTextInput("no such song")
+        ui.waitUntil("nothing left", 10_000) {
+            ui.onAllNodes(hasText("Part 1") and hasClickAction()).fetchSemanticsNodes().isEmpty()
+        }
+        ui.onNodeWithContentDescription("Find in playlist").performTextClearance()
+        ui.onNodeWithContentDescription("Find in playlist").performTextInput("part 1")
+        ui.waitUntil("it is there", 10_000) {
+            ui.onAllNodes(hasText("Part 1") and hasClickAction()).fetchSemanticsNodes().isNotEmpty()
         }
     }
 

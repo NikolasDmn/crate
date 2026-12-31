@@ -1,5 +1,6 @@
 package crate.app
 
+import crate.app.data.KEPT_FAVOURITES
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import crate.core.Shuffle
@@ -403,6 +404,7 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
         val now = catalog.value?.song(song.id)?.favourite ?: song.favourite
         graph.store.value?.setFavourite(song.id, !now)
         graph.sync.soon()
+        if (!now) graph.downloads.keepUp()
     }
 
     /** Writes down the rules and leaves the page of the playlist they make on screen. */
@@ -566,15 +568,22 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
         if (keep) graph.downloads.keepUp()
     }
 
+    /** Downloads the favourite songs, now and as more are added. */
+    fun keepFavourites(keep: Boolean) {
+        graph.settings.change { it.copy(kept = if (keep) it.kept + KEPT_FAVOURITES else it.kept - KEPT_FAVOURITES) }
+        if (keep) graph.downloads.keepUp()
+    }
+
     /** Removes copies from this phone, except songs another kept playlist still needs. */
     fun removeCopies(songs: List<Song>, of: Playlist? = null) {
         if (of != null) keep(of, false)
         val catalog = catalog.value ?: return
         val kept = graph.settings.choices.value.kept
         val needed = catalog.playlists.filter { it.id in kept }.flatMapTo(mutableSetOf()) { it.songIds }
+        if (KEPT_FAVOURITES in kept) catalog.songs.filter { it.favourite }.forEach { needed += it.id }
         val removable = songs.filter { it.id !in needed }
         graph.downloads.remove(removable)
-        if (removable.size < songs.size) say("Kept ${songs.size - removable.size} used by downloaded playlists")
+        if (removable.size < songs.size) say("Kept ${songs.size - removable.size} kept for auto-download")
     }
 
     fun sync(everything: Boolean = false) {

@@ -104,7 +104,8 @@ class Downloads(
         val catalog = graph.account(account)?.store?.catalog?.value ?: return
         val kept = graph.settings.keptBy(account)
         val copies = everyone[account].orEmpty()
-        val songs = catalog.playlists.filter { it.id in kept }.flatMap { catalog.songsOf(it) }.distinctBy { it.id }
+        val favourites = if (KEPT_FAVOURITES in kept) catalog.songs.filter { it.favourite } else emptyList()
+        val songs = (catalog.playlists.filter { it.id in kept }.flatMap { catalog.songsOf(it) } + favourites).distinctBy { it.id }
         val missing = songs.filter { it.id !in copies }
         if (missing.isNotEmpty() && ready) download(missing, account)
     }

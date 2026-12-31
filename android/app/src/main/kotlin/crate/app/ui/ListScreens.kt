@@ -1,5 +1,11 @@
 package crate.app.ui
 
+import crate.core.Catalog
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.foundation.lazy.items
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.ui.layout.layout
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import android.Manifest
@@ -231,6 +237,12 @@ fun PlaylistScreen(model: AppModel, id: String) {
     // Places in the playlist, kept with each song: one the library lacks must not shift the rest.
     val rows = remember(all, list) { list.songIds.mapIndexedNotNull { i, songId -> all.song(songId)?.let { i to it } } }
     val songs = remember(rows) { rows.map { it.second } }
+    // In a long playlist, a few letters find a song. It still plays on through the whole list.
+    var find by rememberSaveable(id) { mutableStateOf("") }
+    val words = Catalog.plain(find)
+    val shown = remember(rows, words) {
+        rows.withIndex().filter { words.isEmpty() || words in Catalog.plain("${it.value.second.title} ${it.value.second.artist}") }
+    }
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
         item {
@@ -265,7 +277,16 @@ fun PlaylistScreen(model: AppModel, id: String) {
         } else {
             item { Message("Empty playlist") }
         }
-        itemsIndexed(rows, key = { _, row -> "${row.first} ${row.second.id}" }) { index, (place, song) ->
+        if (songs.size > FIND_FROM) item {
+            OutlinedTextField(
+                find, { find = it },
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).semantics { contentDescription = "Find in playlist" },
+                placeholder = { Label("Find in playlist", color = Muted) }, singleLine = true,
+                textStyle = TextStyle(fontFamily = Grotesk, fontSize = 17.sp),
+            )
+        }
+        items(shown, key = { "${it.value.first} ${it.value.second.id}" }) { (index, row) ->
+            val (place, song) = row
             SongLine(
                 model, song, copies[song.id], now?.song?.id == song.id,
                 SongMenu(song, list.id.takeIf { list.editable }, place),
@@ -279,6 +300,8 @@ fun PlaylistScreen(model: AppModel, id: String) {
     }
     if (history) Versions(model, list) { history = false }
 }
+
+private const val FIND_FROM = 12
 
 @Composable
 private fun Versions(model: AppModel, list: Playlist, close: () -> Unit) {

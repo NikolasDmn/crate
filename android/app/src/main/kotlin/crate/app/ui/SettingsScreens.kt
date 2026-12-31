@@ -1,5 +1,6 @@
 package crate.app.ui
 
+import crate.app.data.KEPT_FAVOURITES
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.foundation.clickable
@@ -95,6 +96,9 @@ fun DownloadsScreen(model: AppModel) {
                 val songs = all.songsOf(album)
                 Line(album.name, "${songs(songs.size)}, ${size(songs.sumOf { it.sizeBytes })}", { model.open(Page.OfAlbum(album)) }) { CoverArt(album.coverId) }
             }
+        }
+        item {
+            Toggle("Download favourites", "Every song with a heart", KEPT_FAVOURITES in choices.kept, model::keepFavourites)
         }
         item { Heading("When to download") }
         item { Toggle("Only on Wi-Fi", "", choices.wifiOnly) { on -> change { it.copy(wifiOnly = on) } } }
