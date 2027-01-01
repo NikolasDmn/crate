@@ -127,9 +127,13 @@ class Syncer(context: Context, private val graph: Graph) {
         false
     }
 
-    // One lost request must not leave a change on the phone until the app is opened again.
+    // One lost request must not leave a change on the phone until the app is opened again, or the
+    // app saying it is offline when the server is back.
     private fun retry() {
-        if (_state.value.problem is ServerError.WrongLogin || graph.store.value?.waiting?.value?.isEmpty != false) return
+        val problem = _state.value.problem
+        if (problem is ServerError.WrongLogin) return
+        // With nothing to send, a server that stays away is asked only a few more times.
+        if (graph.store.value?.waiting?.value?.isEmpty != false && (problem !is ServerError.Unreachable || failures > LOOKS)) return
         retrying?.cancel()
         retrying = graph.scope.launch {
             delay(minOf(5_000L shl minOf(failures, 8), 15 * 60_000L))
@@ -146,6 +150,10 @@ class Syncer(context: Context, private val graph: Graph) {
             delay(20_000)
             sync()
         }
+    }
+
+    private companion object {
+        const val LOOKS = 4
     }
 
     fun forget() {
