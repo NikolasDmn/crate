@@ -142,6 +142,15 @@ private fun SongMenuSheet(model: AppModel) {
             SheetRow(R.drawable.ic_add_to_playlist, "Add to playlist") { close(); model.adding = listOf(song) }
             if (!song.isVideo) SheetRow(R.drawable.ic_shuffle, "Play more like this") { close(); model.moreLike(song) }
             SheetRow(R.drawable.ic_check, "Select several") { close(); model.select(song) }
+            if (!song.isVideo) {
+                val choices by model.graph.settings.choices.collectAsStateWithLifecycle()
+                val skipped = song.id in choices.skipped
+                SheetRow(R.drawable.ic_shuffle, if (skipped) "Include in shuffle" else "Leave out of shuffle") {
+                    close()
+                    model.graph.settings.change { it.copy(skipped = if (skipped) it.skipped - song.id else it.skipped + song.id) }
+                    model.say(if (skipped) "Back in shuffle" else "Left out of shuffle")
+                }
+            }
             if (menu.playlistId != null) {
                 SheetRow(R.drawable.ic_close, "Remove from this playlist") { close(); model.removeFrom(menu.playlistId, menu.index, song.id) }
             }

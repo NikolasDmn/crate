@@ -1,5 +1,6 @@
 package crate.app.play
 
+import crate.app.graph
 import crate.core.Shuffle
 import android.content.ComponentName
 import android.os.Bundle
@@ -149,7 +150,8 @@ class PlayerLink(private val context: Context) {
         it.play()
     }
 
-    fun shuffled(songs: List<Song>, from: String) = act {
+    fun shuffled(all: List<Song>, from: String) = act {
+        val songs = Shuffle.without(all, context.graph.settings.choices.value.skipped)
         if (songs.isEmpty()) return@act
         setShuffle(it, true)
         // Each keeps the place it had, for when shuffle is turned off.

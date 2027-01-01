@@ -1,5 +1,6 @@
 package crate.app
 
+import crate.core.Similar
 import crate.core.AutoKeep
 import androidx.compose.ui.test.hasContentDescription
 import crate.app.play.SleepTimer
@@ -209,9 +210,14 @@ class AheadTest {
         ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }
         // The test library has no genres and repeats its titles, so only a part of an album leaves something alike.
         val album = ui.model.catalog.value!!.songs.filter { it.album == "Field Notes" }.take(1)
+        // Without its server the app offers only downloaded songs, and these are not.
+        ui.waitUntil("the server answers", 60_000) { !graph.sync.state.value.noServer }
         ui.runOnUiThread { ui.model.moreLikeThese("Field Notes", album) }
+        // A note is gone again long before the wait gives up, so each one is kept.
+        val notes = mutableSetOf<String>()
         try {
             ui.waitUntil("a queue of other songs", 30_000) {
+                ui.model.note?.text?.let(notes::add)
                 val queue = ui.model.player.queue.value.entries
                 queue.firstOrNull()?.from == "Like Field Notes" && queue.none { entry -> album.any { it.id == entry.song.id } }
             }
@@ -219,7 +225,7 @@ class AheadTest {
             val queue = ui.model.player.queue.value
             val songs = ui.model.catalog.value!!.songs
             throw AssertionError(
-                "note=${ui.model.note?.text}, asked for ${album.map { "${it.title} by ${it.albumArtist}" }}, noServer=${graph.sync.state.value.noServer}, " +
+                "notes=$notes, fits=${Similar.pick(ui.model.catalog.value!!, album, emptyList(), 40).size}, asked for ${album.map { "${it.title} by ${it.albumArtist}" }}, noServer=${graph.sync.state.value.noServer}, " +
                     "songs=${songs.size}, loose=${songs.filter { it.loose }.map { "${it.title}/${it.albumId}" }}, index=${queue.index}, " +
                     "queue=${queue.entries.map { "${it.song.title} by ${it.song.albumArtist} from ${it.from}" }}", e,
             )
@@ -768,6 +774,11 @@ class AheadTest {
         } finally {
             shell("svc wifi enable")
             shell("svc data enable")
+            // The tests after this one share the emulator, and it takes a while to join again.
+            for (i in 1..60) {
+                if ("connected to" in shell("cmd wifi status")) break
+                Thread.sleep(1_000)
+            }
         }
     }
 }

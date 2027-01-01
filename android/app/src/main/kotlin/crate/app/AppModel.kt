@@ -392,7 +392,8 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
             val copies = graph.downloads.copies.value
             val more = withContext(Dispatchers.Default) {
                 // The last of what was heard counts most, so these are mixed up first.
-                Similar.pick(library, songs.shuffled(), suggested, 40) { !offline || copies.has(it) }
+                val skipped = graph.settings.choices.value.skipped
+                Similar.pick(library, songs.shuffled(), suggested, 40) { it.id !in skipped && (!offline || copies.has(it)) }
             }
             if (more.isEmpty()) say("No similar songs")
             else player.play(more, 0, "Like $name")

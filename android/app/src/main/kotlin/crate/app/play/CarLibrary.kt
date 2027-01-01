@@ -6,6 +6,8 @@ import android.os.Bundle
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.session.MediaConstants
+import crate.app.graph
+import crate.core.Shuffle
 import crate.app.R
 import crate.app.data.CoverProvider
 import crate.app.data.Recent
@@ -81,7 +83,7 @@ class CarLibrary(private val context: Context, private val catalog: Catalog, pri
 
     /** What to play for a spoken request. Nothing in particular means a shuffle of everything. */
     fun asked(words: String): Pick? {
-        if (words.isBlank()) return Pick(catalog.songs.shuffled().take(500), 0, "", true).takeIf { it.songs.isNotEmpty() }
+        if (words.isBlank()) return Pick(Shuffle.without(catalog.songs, context.graph.settings.choices.value.skipped).shuffled().take(500), 0, "", true).takeIf { it.songs.isNotEmpty() }
         val found = catalog.search(words, 1)
         val artist = found.artists.firstOrNull()
         val said = Catalog.plain(words)

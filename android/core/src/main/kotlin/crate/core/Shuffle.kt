@@ -4,6 +4,9 @@ import kotlin.random.Random
 
 /** A shuffle that keeps one artist, and then one album, from coming twice in a row. */
 object Shuffle {
+    /** [songs] without those left out of shuffle. When that would leave nothing, all of them were asked for. */
+    fun without(songs: List<Song>, skipped: Set<String>): List<Song> = songs.filterNot { it.id in skipped }.ifEmpty { songs }
+
     /**
      * Every order is possible that never repeats an artist back to back, as long as the songs allow one.
      * [after] is the song playing now, if the result follows it.

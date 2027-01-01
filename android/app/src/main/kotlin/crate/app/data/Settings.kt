@@ -24,6 +24,7 @@ data class Mine(
     val loved: Set<String> = emptySet(),
     val smart: List<Smart> = emptyList(),
     val searches: List<String> = emptyList(),
+    val skipped: Set<String> = emptySet(),
 )
 
 @Serializable
@@ -78,7 +79,9 @@ data class Choices(
     val smart: List<Smart> = emptyList(),
     /** What was searched for and led somewhere, the latest first. */
     val searches: List<String> = emptyList(),
-    /** The account that [kept], [recent], [loved], [smart] and [searches] belong to. */
+    /** Songs left out of shuffle, mixes that play by themselves and similar songs. */
+    val skipped: Set<String> = emptySet(),
+    /** The account that [kept], [recent], [loved], [smart], [searches] and [skipped] belong to. */
     val account: String? = null,
     /** The same for the accounts that are not on screen. */
     val others: Map<String, Mine> = emptyMap(),
@@ -116,15 +119,15 @@ class Settings(context: Context) {
     /** Brings back what belongs to this account and puts the last one's away. Preferences are shared. */
     fun use(account: String?) = change {
         if (it.account == account) return@change it
-        val before = Mine(it.kept, it.recent, it.loved, it.smart, it.searches)
+        val before = Mine(it.kept, it.recent, it.loved, it.smart, it.searches, it.skipped)
         val all = if (it.account == null) it.others else it.others + (it.account to before)
         val mine = all[account] ?: if (it.account == null) before else Mine()
-        it.copy(kept = mine.kept, recent = mine.recent, loved = mine.loved, smart = mine.smart, searches = mine.searches, account = account, others = all.filterKeys { key -> key != account })
+        it.copy(kept = mine.kept, recent = mine.recent, loved = mine.loved, smart = mine.smart, searches = mine.searches, skipped = mine.skipped, account = account, others = all.filterKeys { key -> key != account })
     }
 
     /** What belongs to one account goes when it signs out. */
     fun forget(account: String) = change {
         val left = it.copy(others = it.others - account)
-        if (it.account == account) left.copy(kept = emptySet(), recent = emptyList(), loved = emptySet(), smart = emptyList(), searches = emptyList(), account = null) else left
+        if (it.account == account) left.copy(kept = emptySet(), recent = emptyList(), loved = emptySet(), smart = emptyList(), searches = emptyList(), skipped = emptySet(), account = null) else left
     }
 }
