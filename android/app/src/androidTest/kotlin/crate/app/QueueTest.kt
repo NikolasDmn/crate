@@ -14,6 +14,7 @@ import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import crate.core.Similar
+import org.junit.After
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -26,6 +27,10 @@ class QueueTest {
     val ui = createAndroidComposeRule<MainActivity>()
 
     private val graph get() = ui.model.graph
+
+    /** What one test added by hand would come along to the queue of the next. */
+    @After
+    fun nothingIsLeft() = ui.runOnUiThread { ui.model.player.clearUpcoming() }
 
     @Test
     fun aSongTakenOffTheQueueComesBack() {
@@ -98,7 +103,7 @@ class QueueTest {
         ui.waitUntil("both are queued", 10_000) {
             ui.model.player.queue.value.entries.map { it.song.id } == wanted + swiped.id + swiped.id + third.id && ui.model.selected.isEmpty()
         }
-        ui.runOnUiThread { ui.model.player.toggle(); ui.model.player.clearUpcoming() }
+        ui.runOnUiThread { ui.model.player.toggle() }
     }
 
     @Test
@@ -116,7 +121,7 @@ class QueueTest {
         // The second of the new ones plays, then the two that were added, then the last.
         ui.waitUntil("they come along", 20_000) { queued() == listOf(songs[4], songs[5], songs[2], songs[3], songs[6]) }
         assertTrue(ui.model.player.queue.value.let { it.index == 1 && it.upcoming.map { one -> one.added } == listOf(true, true, false) })
-        ui.runOnUiThread { ui.model.player.toggle(); ui.model.player.clearUpcoming() }
+        ui.runOnUiThread { ui.model.player.toggle() }
     }
 
     @Test
