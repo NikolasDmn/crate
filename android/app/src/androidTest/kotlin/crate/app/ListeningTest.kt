@@ -1,5 +1,6 @@
 package crate.app
 
+import androidx.compose.ui.test.ComposeTimeoutException
 import android.os.PowerManager
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.hasContentDescription
@@ -162,7 +163,12 @@ class ListeningTest {
         ui.shot("08-reorder")
         ui.tapText("Done")
         val moved = listOf("Part 3", "Part 2", "Part 1", "Part 2")
-        ui.waitUntil("the new order on the server", 40_000) { onServer("Night drive") == moved }
+        // This step has failed now and then: say which order did arrive, to tell a missed drag from a missed upload.
+        try {
+            ui.waitUntil("the new order on the server", 40_000) { onServer("Night drive") == moved }
+        } catch (e: ComposeTimeoutException) {
+            throw AssertionError("the server has ${onServer("Night drive")}, not $moved", e)
+        }
         ui.tapText("Undo")
         ui.waitUntil("the old order on the server", 40_000) { onServer("Night drive") == listOf("Part 2", "Part 1", "Part 2", "Part 3") }
 
