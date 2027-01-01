@@ -1,5 +1,7 @@
 package crate.app.ui
 
+import crate.core.Catalog
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.material3.TextButton
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
@@ -58,6 +60,7 @@ fun DownloadsScreen(model: AppModel) {
     val here = copies.values.filter { it.state == PhoneCopy.State.DONE }.sumOf { it.song.sizeBytes }
     val pending = copies.values.filter { it.state != PhoneCopy.State.DONE }.sortedBy { it.state.ordinal * -1 }
     val all = catalog
+    var bySize by rememberSaveable { mutableStateOf(false) }
 
     fun change(how: (Choices) -> Choices) {
         model.graph.settings.change(how)
@@ -101,8 +104,18 @@ fun DownloadsScreen(model: AppModel) {
             if (kept.isNotEmpty()) item { Heading("Auto-download") }
             items(kept, key = { "p${it.id}" }) { PlaylistLine(model, all, it, copies, withSize = true) }
             val albums = all.albums.filter { album -> all.songsOf(album).let { songs -> songs.isNotEmpty() && songs.all { copies.has(it) } } }
-            if (albums.isNotEmpty()) item { Heading("Albums") }
-            items(albums, key = { "a${it.id}" }) { album ->
+            if (albums.isNotEmpty()) item {
+                Row(Modifier.fillMaxWidth().padding(end = 8.dp), verticalAlignment = Alignment.Bottom) {
+                    Heading("Albums", Modifier.weight(1f))
+                    // To find what is taking up the room.
+                    if (albums.size > 1) TextButton({ bySize = !bySize }) {
+                        Label(if (bySize) "Largest first" else "By name", size = 14.5.sp, weight = FontWeight.SemiBold, color = Muted)
+                    }
+                }
+            }
+            val listed = if (bySize) albums.sortedByDescending { album -> all.songsOf(album).sumOf { it.sizeBytes } }
+            else albums.sortedBy { Catalog.sortName(it.name) }
+            items(listed, key = { "a${it.id}" }) { album ->
                 val songs = all.songsOf(album)
                 Line(album.name, "${songs(songs.size)}, ${size(songs.sumOf { it.sizeBytes })}", { model.open(Page.OfAlbum(album)) }) { CoverArt(album.coverId) }
             }
