@@ -124,6 +124,11 @@ class RealServerTest {
         assertEquals(listOf(album), server.albums().filter { it.favourite }.map { it.id })
         server.setAlbumFavourite(album, false)
         assertEquals(emptyList<String>(), server.albums().filter { it.favourite }.map { it.id })
+        val liked = server.albums().single { it.name == "Continuous" }
+        server.setArtistFavourite(liked.artist, liked.id, true)
+        assertEquals(setOf(liked.artist), server.favouriteArtists())
+        server.setArtistFavourite(liked.artist, liked.id, false)
+        assertEquals(emptySet<String>(), server.favouriteArtists())
         one.sync(server)
         assertTrue(one.waiting.value.isEmpty)
         assertEquals(emptySet<String>(), server.favouriteSongs())
