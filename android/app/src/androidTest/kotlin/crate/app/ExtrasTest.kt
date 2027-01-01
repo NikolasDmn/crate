@@ -1,6 +1,8 @@
 package crate.app
 
+import android.app.NotificationManager
 import android.content.Intent
+import crate.app.play.GuestService
 import android.net.Uri
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
@@ -71,6 +73,10 @@ class ExtrasTest {
         ui.tapText("Start")
         ui.waitFor(hasText("Scan to add songs"), 20_000)
         ui.shot("40-guests")
+        // It goes on answering while the app is out of sight, and says so.
+        val notices = ui.activity.getSystemService(NotificationManager::class.java)
+        fun told() = notices.activeNotifications.any { it.notification.channelId == GuestService.CHANNEL }
+        ui.waitUntil("the notification", 10_000) { told() }
         val page = ui.model.graph.guests.open.value!!.page
         val wanted = ui.model.catalog.value!!.songs.first { it.title != "lantern two" }
         val shown = URL("$page?q=${Uri.encode(wanted.title)}").readText()
@@ -88,6 +94,7 @@ class ExtrasTest {
         ui.runOnUiThread { ui.model.queueOpen = false; ui.model.playerOpen = false }
         ui.tapText("Stop")
         ui.waitFor(hasText("Start"))
+        ui.waitUntil("the notification is gone", 10_000) { !told() }
 
         // A song from YouTube that is played a lot by now. Asking for its FLAC ends at the stand-in for Lidarr.
         URL("http://10.0.2.2:8124/test/upgrade?video=video000002").readText()

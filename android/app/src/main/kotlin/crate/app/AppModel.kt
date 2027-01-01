@@ -25,6 +25,7 @@ import androidx.lifecycle.viewModelScope
 import crate.app.data.PhoneCopy
 import crate.app.data.Recent
 import crate.app.data.digest
+import crate.app.play.GuestService
 import crate.app.play.PlayerLink
 import crate.app.play.QueueEntry
 import crate.core.Album
@@ -735,6 +736,7 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 graph.guests.start()
+                if (graph.guests.open.value != null) GuestService.start(app)
             } catch (e: ServerError) {
                 say(explain(e))
             } finally {
