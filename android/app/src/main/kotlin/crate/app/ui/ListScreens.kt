@@ -66,6 +66,11 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import crate.app.AppModel
+import crate.app.Wall
+import crate.core.AlbumFilter
+import crate.core.AlbumOrder
+import crate.core.albums
+import java.time.Year
 import crate.app.Batch
 import crate.app.Page
 import crate.app.R
@@ -460,6 +465,27 @@ fun DecadeScreen(model: AppModel, start: Int) {
     val songs = remember(decade) { decade?.albums?.flatMap { catalog?.songsOf(it).orEmpty() }.orEmpty() }
     AlbumsPage(model, "${start}s", decade?.albums.orEmpty(), songs) { "${it.artist}, ${it.year}" }
 }
+
+@Composable
+fun WallScreen(model: AppModel, wall: Wall) {
+    val catalog by model.catalog.collectAsStateWithLifecycle()
+    val albums = remember(catalog, wall) {
+        val all = catalog ?: return@remember emptyList()
+        when (wall) {
+            Wall.ADDED -> all.albums(AlbumOrder.NEWEST).take(WALL_MOST)
+            Wall.RELEASED -> {
+                val year = Year.now().value
+                all.albums(AlbumOrder.YEAR).filter { (it.year ?: 0) in year - 1..year }
+            }
+            Wall.HEARTED -> all.albums(AlbumOrder.NAME).filter { it.favourite }
+            Wall.UNPLAYED -> all.albums(AlbumOrder.NAME).filter { AlbumFilter.Unplayed.keeps(it, all) }
+        }
+    }
+    val songs = remember(albums) { albums.flatMap { catalog?.songsOf(it).orEmpty() } }
+    AlbumsPage(model, wall.title, albums, songs) { it.artist }
+}
+
+private const val WALL_MOST = 100
 
 /** Songs that shuffle passes over. Each one's menu puts it back. */
 @Composable

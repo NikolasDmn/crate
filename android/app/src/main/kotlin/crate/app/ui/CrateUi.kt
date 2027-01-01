@@ -146,6 +146,7 @@ private fun Shown(model: AppModel, place: Place) {
             Page.HomeRows -> HomeRowsScreen(model)
             is Page.OfGenre -> GenreScreen(model, page.name)
             is Page.OfDecade -> DecadeScreen(model, page.start)
+            is Page.OfWall -> WallScreen(model, page.wall)
             is Page.AddSongs -> AddSongsScreen(model, page.playlistId)
             is Page.OfMix -> MixScreen(model, page.mix)
             is Page.OfSmart -> SmartScreen(model, page.id)
