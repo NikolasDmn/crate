@@ -89,5 +89,6 @@ fun Ui.explaining(steps: () -> Unit) = try {
         }
     }.getOrElse { listOf("$it") }
     android.util.Log.i("crate-test", "SCREEN ${texts.joinToString(" | ").take(3_000)}")
+    android.util.Log.i("crate-test", "PLAYER ${runCatching { model.player.now.value?.let { "${it.song.title}: playing=${it.isPlaying} loading=${it.isLoading}" } }}")
     throw e
 }

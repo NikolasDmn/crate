@@ -143,14 +143,11 @@ class LibraryTest {
         ui.runOnUiThread { ui.model.open(Page.OfPlaylist(list.id)) }
         ui.waitFor(hasContentDescription("Find in playlist"), 10_000)
         ui.onNodeWithContentDescription("Find in playlist").performTextInput("no such song")
-        ui.waitUntil("nothing left", 10_000) {
-            ui.onAllNodes(hasText("Part 1") and hasClickAction()).fetchSemanticsNodes().isEmpty()
-        }
+        // By the button that only its row has: the small player can show the song as well.
+        ui.waitUntil("nothing left", 10_000) { !ui.shown(hasContentDescription("More for Part 1")) }
         ui.onNodeWithContentDescription("Find in playlist").performTextClearance()
         ui.onNodeWithContentDescription("Find in playlist").performTextInput("part 1")
-        ui.waitUntil("it is there", 10_000) {
-            ui.onAllNodes(hasText("Part 1") and hasClickAction()).fetchSemanticsNodes().isNotEmpty()
-        }
+        ui.waitFor(hasContentDescription("More for Part 1"), 10_000)
     }
 
     @Test

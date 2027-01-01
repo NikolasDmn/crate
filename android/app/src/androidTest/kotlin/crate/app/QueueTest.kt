@@ -89,6 +89,7 @@ class QueueTest {
         // Two songs picked one by one go onto the queue together.
         val third = all.songsOf(tide)[2]
         ui.tapButton("More for ${swiped.title}")
+        ui.tapText("More")
         ui.tapText("Select several")
         ui.onAllNodes(hasText(third.title) and hasClickAction()).onFirst().performClick()
         ui.waitFor(hasText("2 selected"))
