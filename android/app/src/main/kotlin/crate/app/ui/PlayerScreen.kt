@@ -1,5 +1,6 @@
 package crate.app.ui
 
+import androidx.compose.material3.TextButton
 import android.view.WindowManager
 import androidx.activity.compose.LocalActivity
 import androidx.compose.ui.semantics.contentDescription
@@ -355,15 +356,20 @@ private fun QueuePage(model: AppModel, now: NowPlaying, tone: Color) {
             }
         }
         if (upcoming.isEmpty()) Message("Queue is empty")
-        else Label(
-            "${songs(upcoming.size)} left, ${length(upcoming.map { it.song })}" +
-                // When it will all be over, which only means something while it plays through once.
-                if (!now.isPlaying || now.repeat != Player.REPEAT_MODE_OFF) "" else {
-                    val left = now.durationMs - position(model, now) + upcoming.sumOf { it.song.durationMs }
-                    ", ends ${DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(System.currentTimeMillis() + left))}"
-                },
-            Modifier.padding(start = 16.dp, end = 16.dp, bottom = 6.dp), 14.sp, color = Paper.copy(alpha = 0.82f),
-        )
+        else Row(verticalAlignment = Alignment.CenterVertically) {
+            Label(
+                "${songs(upcoming.size)} left, ${length(upcoming.map { it.song })}" +
+                    // When it will all be over, which only means something while it plays through once.
+                    if (!now.isPlaying || now.repeat != Player.REPEAT_MODE_OFF) "" else {
+                        val left = now.durationMs - position(model, now) + upcoming.sumOf { it.song.durationMs }
+                        ", ends ${DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(System.currentTimeMillis() + left))}"
+                    },
+                Modifier.weight(1f).padding(start = 16.dp, end = 8.dp, bottom = 6.dp), 14.sp, color = Paper.copy(alpha = 0.82f),
+            )
+            if (upcoming.size > 1) TextButton({ model.shuffleQueue() }, Modifier.padding(end = 8.dp)) {
+                Label("Shuffle", size = 14.5.sp, weight = FontWeight.SemiBold)
+            }
+        }
         LazyColumn(Modifier.fillMaxSize(), state, contentPadding = PaddingValues(bottom = 24.dp)) {
             itemsIndexed(upcoming, key = { _, entry -> entry.entry }) { index, entry ->
                 val before = upcoming.getOrNull(index - 1)

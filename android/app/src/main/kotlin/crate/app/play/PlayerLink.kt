@@ -241,6 +241,15 @@ class PlayerLink(private val context: Context) {
         it.addMediaItems(it.currentMediaItemIndex + 1, missing.map { e -> e.song.toMediaItem(e.place, e.from, e.added, e.entry) })
     }
 
+    /** Puts what is still to come in this order. */
+    fun reorder(upcoming: List<QueueEntry>) = act {
+        val start = it.currentMediaItemIndex + 1
+        val items = (start until it.mediaItemCount).mapNotNull { at -> _queue.value.entries.getOrNull(at)?.let { e -> e.entry to it.getMediaItemAt(at) } }.toMap()
+        // Only when both agree on what is there, so nothing is lost if the queue has moved on.
+        val ordered = upcoming.mapNotNull { e -> items[e.entry] }
+        if (ordered.size == it.mediaItemCount - start && ordered.isNotEmpty()) it.replaceMediaItems(start, it.mediaItemCount, ordered)
+    }
+
     fun move(entry: QueueEntry, upcomingIndex: Int) = act {
         val at = _queue.value.entries.indexOfFirst { other -> other.entry == entry.entry }
         val to = it.currentMediaItemIndex + 1 + upcomingIndex
