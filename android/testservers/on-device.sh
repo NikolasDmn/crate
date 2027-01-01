@@ -16,6 +16,10 @@ run() {
   timeout 900 adb shell am instrument -w -e class "crate.app.$1" "$app.test/androidx.test.runner.AndroidJUnitRunner" | tee "$out/$1.txt" || true
 }
 # Downloads wait for Wi-Fi, which a freshly booted emulator can take a while to join.
+# Android counts a network as working only after reaching the internet to check it. An emulator that booted
+# without a network never managed that after joining again, and downloads then wait for Wi-Fi all run.
+# The tests only talk to this machine, so the check is switched off.
+adb shell settings put global captive_portal_mode 0
 wifi() { adb shell cmd wifi status | grep -q "connected to"; }
 adb shell svc wifi enable || true
 for _ in $(seq 60); do wifi && break; sleep 2; done
@@ -40,7 +44,14 @@ if ! reach; then
 fi
 # Joined is not enough: downloads are held until Android has checked that the Wi-Fi leads somewhere.
 validated() { adb shell dumpsys connectivity | grep -q 'Transports: WIFI.*[&: ]VALIDATED'; }
-for _ in $(seq 60); do validated && break; sleep 2; done
+for _ in $(seq 15); do validated && break; sleep 2; done
+# A network that was already up keeps its old verdict until it is joined again.
+if ! validated; then
+  adb shell svc wifi disable || true
+  sleep 3
+  adb shell svc wifi enable || true
+  for _ in $(seq 60); do validated && reach && break; sleep 2; done
+fi
 validated || echo "The emulator's Wi-Fi was never validated; downloads may wait for Wi-Fi."
 run ListeningTest
 # For a download that never starts: which network the phone was on by then.
