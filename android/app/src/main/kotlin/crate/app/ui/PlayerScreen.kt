@@ -1,5 +1,7 @@
 package crate.app.ui
 
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.animation.AnimatedContent
@@ -356,7 +358,8 @@ private fun QueuePage(model: AppModel, now: NowPlaying, tone: Color) {
                     Row(
                         Modifier.fillMaxWidth().graphicsLayer { translationY = drag.shift(entry.entry) }
                             .background(if (drag.dragging == entry.entry) tone.shade(1.25f) else Color.Transparent)
-                            .clickable(onClickLabel = "Play") { model.player.jumpTo(entry) }.height(60.dp).padding(start = 16.dp),
+                            .combinedClickable(onClickLabel = "Play", onLongClick = { model.menu = SongMenu(entry.song) }) { model.player.jumpTo(entry) }
+                            .height(60.dp).padding(start = 16.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         CoverArt(entry.song.coverId, Modifier.size(44.dp))
@@ -380,8 +383,11 @@ private fun QueuePage(model: AppModel, now: NowPlaying, tone: Color) {
     }
 }
 
+private val LYRIC_SIZES = listOf(18, 22, 28)
+
 @Composable
 private fun LyricsPage(model: AppModel, now: NowPlaying) {
+    val choices by model.graph.settings.choices.collectAsStateWithLifecycle()
     var lines by remember(now.song.id) { mutableStateOf<List<LyricLine>?>(null) }
     var problem by remember(now.song.id) { mutableStateOf(false) }
     LaunchedEffect(now.song.id) {
@@ -414,6 +420,12 @@ private fun LyricsPage(model: AppModel, now: NowPlaying) {
         }) {
             val playing = now.isPlaying || now.isLoading
             found?.takeIf { it.isNotEmpty() }?.let { lines ->
+                Box(
+                    Modifier.size(48.dp).clickable(onClickLabel = "Change the text size") {
+                        model.graph.settings.change { it.copy(lyricsSize = (it.lyricsSize + 1) % LYRIC_SIZES.size) }
+                    }.semantics { contentDescription = "Text size" },
+                    Alignment.Center,
+                ) { Label("Aa", size = 17.sp, weight = FontWeight.Bold) }
                 IconButton(R.drawable.ic_share, "Share lyrics", {
                     model.shareText("${now.song.artist} - ${now.song.title}\n\n" + lines.joinToString("\n") { it.text })
                 })
@@ -431,7 +443,7 @@ private fun LyricsPage(model: AppModel, now: NowPlaying) {
                         line.text.ifBlank { " " },
                         Modifier.fillMaxWidth().clickable(enabled = line.atMs != null, onClickLabel = "Play from here") { line.atMs?.let(model.player::seek) }
                             .padding(vertical = 8.dp),
-                        22.sp, FontWeight.SemiBold, if (dim) Paper.copy(alpha = 0.6f) else Paper, 6,
+                        LYRIC_SIZES[choices.lyricsSize.coerceIn(LYRIC_SIZES.indices)].sp, FontWeight.SemiBold, if (dim) Paper.copy(alpha = 0.6f) else Paper, 6,
                     )
                 }
             }

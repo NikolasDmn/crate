@@ -1,6 +1,6 @@
 package crate.app.ui
 
-import crate.app.data.KEPT_FAVOURITES
+import crate.core.AutoKeep
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.foundation.clickable
@@ -98,7 +98,17 @@ fun DownloadsScreen(model: AppModel) {
             }
         }
         item {
-            Toggle("Download favourites", "Every song with a heart", KEPT_FAVOURITES in choices.kept, model::keepFavourites)
+            Toggle("Download favourites", "Songs and albums with a heart", AutoKeep.FAVOURITES in choices.kept) {
+                model.keepSet(AutoKeep.FAVOURITES, it)
+            }
+        }
+        item {
+            Toggle("Download newest albums", "The latest ${AutoKeep.NEWEST_ALBUMS}", AutoKeep.NEWEST in choices.kept) { model.keepSet(AutoKeep.NEWEST, it) }
+        }
+        item {
+            Toggle("Download most played", "Your top ${AutoKeep.TOP_SONGS} songs", AutoKeep.MOST_PLAYED in choices.kept) {
+                model.keepSet(AutoKeep.MOST_PLAYED, it)
+            }
         }
         item { Heading("When to download") }
         item { Toggle("Only on Wi-Fi", "", choices.wifiOnly) { on -> change { it.copy(wifiOnly = on) } } }

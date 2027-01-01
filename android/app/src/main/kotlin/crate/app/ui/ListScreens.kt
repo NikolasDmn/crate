@@ -275,6 +275,7 @@ fun PlaylistScreen(model: AppModel, id: String) {
                             DropdownMenuItem({ Label("Remove duplicates") }, { menu = false; model.removeDuplicates(list) })
                         }
                         DropdownMenuItem({ Label("Make a copy") }, { menu = false; model.copy(list) })
+                        DropdownMenuItem({ Label("Share") }, { menu = false; model.sharePlaylist(list.name, songs) })
                         DropdownMenuItem({ Label("Export") }, { menu = false; export.launch("${list.name}.m3u8") })
                         DropdownMenuItem({ Label("Earlier versions") }, { menu = false; history = true })
                     }

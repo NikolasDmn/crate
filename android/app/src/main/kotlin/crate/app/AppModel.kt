@@ -1,10 +1,10 @@
 package crate.app
 
+import crate.core.AutoKeep
 import crate.core.AlbumFilter
 import crate.core.M3u
 import android.provider.OpenableColumns
 import android.content.Intent
-import crate.app.data.KEPT_FAVOURITES
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import crate.core.Shuffle
@@ -339,6 +339,9 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun sharePlaylist(name: String, songs: List<Song>) =
+        shareText(name + "\n\n" + songs.mapIndexed { i, song -> "${i + 1}. ${song.artist} - ${song.title}" }.joinToString("\n"))
+
     /** Sends words to another app. */
     fun shareText(text: String) {
         val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
@@ -449,6 +452,7 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
         val album = catalog.value?.album(id) ?: return
         graph.store.value?.setAlbumFavourite(id, !album.favourite)
         graph.sync.soon()
+        if (!album.favourite) graph.downloads.keepUp()
     }
 
     /** A playlist of the same songs, in the same order, under a new name. */
@@ -661,8 +665,9 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
     }
 
     /** Downloads the favourite songs, now and as more are added. */
-    fun keepFavourites(keep: Boolean) {
-        graph.settings.change { it.copy(kept = if (keep) it.kept + KEPT_FAVOURITES else it.kept - KEPT_FAVOURITES) }
+    /** Switches one of the [AutoKeep] sets. Switching it off leaves what is on the phone. */
+    fun keepSet(set: String, keep: Boolean) {
+        graph.settings.change { it.copy(kept = if (keep) it.kept + set else it.kept - set) }
         if (keep) graph.downloads.keepUp()
     }
 
@@ -672,7 +677,7 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
         val catalog = catalog.value ?: return
         val kept = graph.settings.choices.value.kept
         val needed = catalog.playlists.filter { it.id in kept }.flatMapTo(mutableSetOf()) { it.songIds }
-        if (KEPT_FAVOURITES in kept) catalog.songs.filter { it.favourite }.forEach { needed += it.id }
+        AutoKeep.songs(catalog, kept).forEach { needed += it.id }
         val removable = songs.filter { it.id !in needed }
         graph.downloads.remove(removable)
         if (removable.size < songs.size) say("Kept ${songs.size - removable.size} kept for auto-download")
