@@ -8,6 +8,7 @@ All notable changes to this project are documented here. Format follows
 
 ### Added
 
+- The listening history shows the top songs, albums and artists of last month.
 - When a song can't be played, the Android app goes on with the next one. Without
   a connection it goes on with the next song that is on the phone.
 - An album or playlist can be put on the phone's home screen. A tap plays it, or
