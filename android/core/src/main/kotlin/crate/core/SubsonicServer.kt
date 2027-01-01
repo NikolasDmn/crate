@@ -82,6 +82,10 @@ class SubsonicServer(override val session: Session, private val http: OkHttpClie
         call("updatePlaylist", "playlistId" to id, "name" to name)
     }
 
+    override suspend fun deletePlaylist(id: String) {
+        call("deletePlaylist", "id" to id)
+    }
+
     override suspend fun writePlaylist(id: String, songIds: List<String>, before: List<String>) {
         if (songIds.isNotEmpty()) {
             call("createPlaylist", "playlistId" to id, *songIds.map { "songId" to it }.toTypedArray())

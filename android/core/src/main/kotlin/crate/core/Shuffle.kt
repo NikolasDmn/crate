@@ -7,6 +7,12 @@ object Shuffle {
     /** [songs] without those left out of shuffle. When that would leave nothing, all of them were asked for. */
     fun without(songs: List<Song>, skipped: Set<String>): List<Song> = songs.filterNot { it.id in skipped }.ifEmpty { songs }
 
+    /** Whole albums in a random order, each from its first track, without the songs left out of shuffle. */
+    fun albums(library: Catalog, skipped: Set<String>, chance: Random = Random, here: (Song) -> Boolean = { true }): List<Song> {
+        val albums = library.albums.mapNotNull { album -> library.songsOf(album).filter { it.id !in skipped && here(it) }.ifEmpty { null } }
+        return spread(albums, { it.first() }, chance = chance).flatten()
+    }
+
     /**
      * Every order is possible that never repeats an artist back to back, as long as the songs allow one.
      * [after] is the song playing now, if the result follows it.

@@ -10,6 +10,8 @@ import kotlinx.coroutines.flow.first
 import crate.core.Shuffle
 import kotlinx.coroutines.withTimeoutOrNull
 import crate.core.Similar
+import crate.core.LibraryStore
+import crate.core.PlaylistVersion
 import kotlinx.coroutines.withContext
 import android.net.Uri
 import android.app.Application
@@ -327,7 +329,7 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
             val suggested = if (offline) emptyList() else suggestions(song.id)
             val copies = graph.downloads.copies.value
             val more = withContext(Dispatchers.Default) {
-                Similar.pick(library, listOf(song), suggested, 40) { !offline || copies.has(it) }
+                Similar.pick(library, listOf(song), suggested, 40, graph.settings.choices.value.skipped) { !offline || copies.has(it) }
             }
             val from = "Like ${song.title}"
             if (more.isEmpty()) say("No similar songs")
@@ -380,10 +382,7 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
         val only = onlyOnPhone
         viewModelScope.launch {
             val songs = withContext(Dispatchers.Default) {
-                val albums = library.albums.mapNotNull { album ->
-                    library.songsOf(album).filter { !only || copies.has(it) }.ifEmpty { null }
-                }
-                Shuffle.spread(albums, { it.first() }).flatten()
+                Shuffle.albums(library, graph.settings.choices.value.skipped) { !only || copies.has(it) }
             }
             if (songs.isEmpty()) say("No albums")
             else player.play(songs, 0, "Albums, shuffled")
@@ -416,8 +415,7 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
             val copies = graph.downloads.copies.value
             val more = withContext(Dispatchers.Default) {
                 // The last of what was heard counts most, so these are mixed up first.
-                val skipped = graph.settings.choices.value.skipped
-                Similar.pick(library, songs.shuffled(), suggested, 40) { it.id !in skipped && (!offline || copies.has(it)) }
+                Similar.pick(library, songs.shuffled(), suggested, 40, graph.settings.choices.value.skipped) { !offline || copies.has(it) }
             }
             if (more.isEmpty()) say("No similar songs")
             else player.play(more, 0, "Like $name")
@@ -599,6 +597,26 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
         graph.sync.soon()
         videos.forEach { graph.crate.keep(it, id) }
         say(if (songs.isEmpty()) "Made $name" else if (videos.isEmpty()) "Added to $name" else ON_THE_WAY)
+    }
+
+    /** The songs stay where they are, and a copy of the list is kept for 30 days. */
+    fun delete(list: Playlist) {
+        val store = graph.store.value ?: return
+        val id = store.settled(list.id)
+        store.deletePlaylist(id)
+        pages.removeAll { it == Page.OfPlaylist(list.id) || it == Page.OfPlaylist(id) || it == Page.AddSongs(id) }
+        // The server hears of it once there is no changing your mind.
+        graph.scope.launch {
+            delay(LibraryStore.UNDO_TIME)
+            graph.sync.soon()
+        }
+        say("Deleted ${list.name}") { store.deletedPlaylists().firstOrNull { it.playlistId == id }?.let(::bringBack) }
+    }
+
+    fun bringBack(copy: PlaylistVersion) {
+        graph.store.value?.restorePlaylist(copy)
+        graph.sync.soon()
+        say("${copy.name} is back")
     }
 
     fun rename(list: Playlist, name: String) {

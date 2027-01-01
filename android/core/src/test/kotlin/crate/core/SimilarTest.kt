@@ -13,7 +13,7 @@ class SimilarTest {
     private val metal = (1..30).map { song("m$it", "Metal ${it % 6}", "Metal") }
     private val library = Catalog(songs = jazz + metal)
     private fun pick(heard: List<Song>, suggested: List<String> = emptyList(), here: (Song) -> Boolean = { true }) =
-        Similar.pick(library, heard, suggested, 12, Random(1), here)
+        Similar.pick(library, heard, suggested, 12, emptySet(), Random(1), here)
 
     @Test fun `after jazz comes other jazz`() {
         val heard = jazz.take(3)
@@ -30,7 +30,7 @@ class SimilarTest {
 
     @Test fun `the same song on another album is not played again`() {
         val single = song("s", "Jazz 1", "Jazz").copy(title = "Title j1")
-        assertTrue(Similar.pick(Catalog(songs = listOf(single)), jazz.take(1), emptyList(), 5).isEmpty())
+        assertTrue(Similar.pick(Catalog(songs = listOf(single)), jazz.take(1), emptyList(), 5, emptySet()).isEmpty())
     }
 
     @Test fun `offline it stays with what is on the phone`() {

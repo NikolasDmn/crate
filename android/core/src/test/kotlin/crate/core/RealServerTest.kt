@@ -154,6 +154,18 @@ class RealServerTest {
         assertEquals("with a little noise", found.getValue("Part 1")[1].text)
         assertEquals(emptyList<LyricLine>(), found.getValue("Part 2"))
         assertEquals(null, server.playlist("00000000000000000000000000000000"))
+
+        val gone = one.settled(id)
+        server.deletePlaylist(gone)
+        assertEquals(null, server.playlist(gone))
+        assertTrue(server.playlists().none { it.id == gone })
+        // A song's id where a playlist's belongs must not cost anyone the song.
+        try {
+            server.deletePlaylist(e)
+        } catch (wrong: ServerError) {
+            println("DELETE ${server.session.kind}: $wrong")
+        }
+        assertTrue(server.allSongs().any { it.id == e })
     }
 
     private companion object {

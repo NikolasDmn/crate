@@ -65,6 +65,13 @@ class JellyfinServer(
         send("POST", url("Playlists/$id"), JsonObject(mapOf("Name" to JsonPrimitive(name))))
     }
 
+    override suspend fun deletePlaylist(id: String) {
+        // The same address deletes songs and albums, files included, so only what is a playlist gets there.
+        val item = send("GET", url("Items/$id", "userId" to session.userId))!!.jsonObject
+        if (item.str("Type") != "Playlist") throw ServerError.Gone()
+        send("DELETE", url("Items/$id"))
+    }
+
     /**
      * Jellyfin replaces a list by emptying it and filling it again, and can be stopped in between. So it
      * gets single additions, moves and removals wherever those will do.
