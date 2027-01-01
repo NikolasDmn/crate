@@ -273,6 +273,17 @@ class PlayQueue(private val context: Context, private val phone: ExoPlayer, priv
         player.addMediaItems(then)
     }
 
+    /**
+     * A shuffled queue on repeat is mixed again while its last song plays, or every round would be the same.
+     * The song before stays where it is, for the previous button.
+     */
+    fun freshRound() {
+        val last = player.mediaItemCount - 1
+        if (casting || !shuffled || player.repeatMode != Player.REPEAT_MODE_ALL || last < 3 || player.currentMediaItemIndex != last) return
+        val round = List(last - 1) { player.getMediaItemAt(it) }
+        player.replaceMediaItems(0, last - 1, mixed(round, after = player.currentMediaItem?.queueEntry()?.song))
+    }
+
     fun mixed(items: List<MediaItem>, after: Song? = null) =
         if (items.any { it.queueEntry() == null }) items.shuffled() else Shuffle.spread(items, { it.queueEntry()!!.song }, after)
 

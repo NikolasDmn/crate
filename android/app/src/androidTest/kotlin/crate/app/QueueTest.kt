@@ -12,6 +12,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
+import androidx.media3.common.Player
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import crate.core.Similar
 import org.junit.After
@@ -151,6 +152,36 @@ class QueueTest {
         Thread.sleep(1_000) // a late switch would have mixed it by now
         assertTrue(queued() == order)
         ui.runOnUiThread { player.toggle() }
+    }
+
+    @Test
+    fun shuffleOnRepeatIsMixedAgainEachRound() {
+        ui.waitFor(hasTestTag("tab-Home"), 30_000)
+        ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }
+        val player = ui.model.player
+        fun queued() = player.queue.value.entries.map { it.entry }
+        fun repeats(mode: Int) {
+            repeat(3) {
+                if (player.now.value?.repeat == mode) return
+                val before = player.now.value?.repeat
+                ui.runOnUiThread { player.repeat() }
+                ui.waitUntil("another way to repeat", 10_000) { player.now.value?.repeat != before }
+            }
+        }
+        // The same few songs over and over, so that an unchanged order can't be luck.
+        val many = ui.model.catalog.value!!.songs.take(8).let { it + it + it }
+        ui.runOnUiThread { player.shuffled(many, "Round and round") }
+        ui.waitUntil("all queued", 20_000) { queued().size == many.size && player.now.value?.shuffle == true }
+        repeats(Player.REPEAT_MODE_ALL)
+        try {
+            val order = queued()
+            ui.runOnUiThread { player.jumpTo(player.queue.value.entries.last()) }
+            ui.waitUntil("a new order", 20_000) { queued().let { it != order && it.toSet() == order.toSet() } }
+            assertTrue(player.queue.value.index == order.lastIndex && queued().takeLast(2) == order.takeLast(2))
+        } finally {
+            repeats(Player.REPEAT_MODE_OFF)
+            ui.runOnUiThread { player.toggle() }
+        }
     }
 
     @Test
