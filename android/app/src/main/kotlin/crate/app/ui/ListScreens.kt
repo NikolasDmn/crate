@@ -495,7 +495,12 @@ fun SkippedScreen(model: AppModel) {
     val songs = remember(catalog, choices.skipped) { catalog?.songs?.filter { it.id in choices.skipped }.orEmpty() }
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         TopBar("Left out of shuffle", model::back)
-        if (songs.isEmpty()) Message("No songs") else SongsOf(model, songs, "Left out of shuffle")
+        if (songs.isEmpty()) Message("No songs") else {
+            if (songs.size > 1) TextButton({ model.graph.settings.change { it.copy(skipped = emptySet()) } }, Modifier.padding(horizontal = 4.dp)) {
+                Label("Include all in shuffle", weight = FontWeight.SemiBold, color = Muted)
+            }
+            SongsOf(model, songs, "Left out of shuffle")
+        }
     }
 }
 

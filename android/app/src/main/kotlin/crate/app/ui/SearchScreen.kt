@@ -199,6 +199,7 @@ private fun Searches(model: AppModel) {
             ) {
                 Icon(R.drawable.ic_search, null, color = Muted, size = 20.dp)
                 Label(typed, Modifier.weight(1f).padding(start = 14.dp), 16.5.sp)
+                IconButton(R.drawable.ic_close, "Forget $typed", { model.graph.settings.change { it.copy(searches = it.searches - typed) } }, color = Muted, icon = 18.dp)
             }
         }
         item {
