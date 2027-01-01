@@ -24,6 +24,15 @@ wifi || { echo "The emulator has not joined its Wi-Fi."; adb shell cmd wifi stat
 # the emulator booted. Wait until the emulator gets there, and say which side is at fault if it never does.
 reach() { adb shell 'echo | nc -w 2 10.0.2.2 8000 >/dev/null'; }
 for _ in $(seq 30); do reach && break; sleep 2; done
+# It has booted with no network at all ("Network is unreachable"). Joining again has to be asked for.
+if ! reach; then
+  adb shell svc wifi disable || true
+  adb shell svc data disable || true
+  sleep 5
+  adb shell svc data enable || true
+  adb shell svc wifi enable || true
+  for _ in $(seq 60); do reach && break; sleep 2; done
+fi
 if ! reach; then
   echo "The emulator cannot reach port 8000 of this machine."
   curl -sS -o /dev/null -w 'Here it answers %{http_code}\n' http://localhost:8000/ || true
