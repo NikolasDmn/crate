@@ -48,6 +48,8 @@ data class Choices(
     /** How the library lists albums and songs, by name. Kept as text, so that an unknown one costs only itself. */
     val albumOrder: String = "NAME",
     val songOrder: String = "TITLE",
+    val listOrder: String = "NAME",
+    val artistOrder: String = "NAME",
     /** Albums one under another, in place of a wall of covers. */
     val albumsAsList: Boolean = false,
     /** The player counts down to the end of a song, in place of showing how long it is. */
