@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import re
+import shutil
 import threading
 from dataclasses import dataclass
 from pathlib import Path
@@ -377,8 +378,13 @@ def cache_dir() -> Path:
 
 def cached_audio(video_id: str) -> Path | None:
     """A previously fetched play-only copy of a video, if still on disk."""
-    for path in cache_dir().glob(f"{video_id}.*"):
-        if path.suffix not in (".part", ".ytdl", ".json") and path.stat().st_size > 0:
+    return _audio_in(cache_dir(), video_id)
+
+
+def _audio_in(folder: Path, video_id: str) -> Path | None:
+    for path in folder.glob(f"{video_id}.*"):
+        # A second suffix is a file yt-dlp was still working on, such as "id.temp.m4a".
+        if path.stem == video_id and path.suffix not in (".part", ".ytdl", ".json") and path.stat().st_size > 0:
             return path
     return None
 
@@ -405,7 +411,11 @@ def fetch_audio(video_id: str) -> Path:
         if hit:
             hit.touch()
             return hit
-        cache_dir().mkdir(parents=True, exist_ok=True)
+        # yt-dlp rewrites the file once it is complete. It works in a folder of its
+        # own, so nobody is given a song that is only half written.
+        work = cache_dir() / "fetching" / video_id
+        shutil.rmtree(work, ignore_errors=True)
+        work.mkdir(parents=True)
         opts = {
             "quiet": True,
             "no_warnings": True,
@@ -415,22 +425,26 @@ def fetch_audio(video_id: str) -> Path:
             "retries": 2,
             "fragment_retries": 2,
             "format": "bestaudio[ext=m4a]/bestaudio/best",
-            "outtmpl": str(cache_dir() / "%(id)s.%(ext)s"),
+            "outtmpl": str(work / "%(id)s.%(ext)s"),
         }
         url = f"https://www.youtube.com/watch?v={video_id}"
         try:
-            with yt_dlp.YoutubeDL(opts) as ydl:
-                ydl.extract_info(url, download=True)
-        except yt_dlp.utils.DownloadError as exc:
-            # YouTube hands out the occasional 403 on a media URL that works
-            # a second later with a fresh one.
-            if "403" not in str(exc):
-                raise
-            log.info("fetch of %s hit a 403, retrying once", video_id)
-            with yt_dlp.YoutubeDL(opts) as ydl:
-                ydl.extract_info(url, download=True)
-        path = cached_audio(video_id)
-        if path is None:
-            raise ValueError("YouTube gave no audio for that song")
+            try:
+                with yt_dlp.YoutubeDL(opts) as ydl:
+                    ydl.extract_info(url, download=True)
+            except yt_dlp.utils.DownloadError as exc:
+                # YouTube hands out the occasional 403 on a media URL that works
+                # a second later with a fresh one.
+                if "403" not in str(exc):
+                    raise
+                log.info("fetch of %s hit a 403, retrying once", video_id)
+                with yt_dlp.YoutubeDL(opts) as ydl:
+                    ydl.extract_info(url, download=True)
+            done = _audio_in(work, video_id)
+            if done is None:
+                raise ValueError("YouTube gave no audio for that song")
+            path = done.replace(cache_dir() / done.name)
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
         _prune_cache()
         return path

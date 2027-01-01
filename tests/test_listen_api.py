@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from crate import db, downloader, listen, media, ytmusic
@@ -247,6 +249,40 @@ def test_the_cache_keeps_only_the_newest_files(music_root, monkeypatch):
     assert sorted(p.name for p in cache.iterdir()) == ["v2.m4a", "v3.m4a"]
 
 
+def test_a_song_is_not_ready_while_yt_dlp_still_works_on_it(music_root, monkeypatch):
+    """yt-dlp rewrites a finished m4a, by way of "id.temp.m4a". Neither may be played before it is done."""
+    seen = []
+
+    class FakeYDL:
+        def __init__(self, opts):
+            self.to = opts["outtmpl"]
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def extract_info(self, url, download):
+            for ext in ("m4a", "temp.m4a"):
+                Path(self.to % {"id": "vid00000001", "ext": ext}).write_bytes(b"half")
+                seen.append(listen.playable("vid00000001"))
+            Path(self.to % {"id": "vid00000001", "ext": "temp.m4a"}).replace(self.to % {"id": "vid00000001", "ext": "m4a"})
+
+    monkeypatch.setattr(downloader.yt_dlp, "YoutubeDL", FakeYDL)
+    downloader._fetch_locks.clear()
+    path = downloader.fetch_audio("vid00000001")
+    assert seen == [None, None]
+    assert path == downloader.cache_dir() / "vid00000001.m4a" == listen.playable("vid00000001")
+    assert [p.name for p in (downloader.cache_dir() / "fetching").iterdir()] == []
+
+
+def test_a_file_left_by_a_broken_off_fetch_is_not_played(music_root):
+    downloader.cache_dir().mkdir(parents=True)
+    (downloader.cache_dir() / "vid00000001.temp.m4a").write_bytes(b"half")
+    assert downloader.cached_audio("vid00000001") is None
+
+
 def test_a_403_on_the_media_url_is_retried_once(music_root, monkeypatch):
     import yt_dlp
 
@@ -254,7 +290,7 @@ def test_a_403_on_the_media_url_is_retried_once(music_root, monkeypatch):
 
     class FakeYDL:
         def __init__(self, opts):
-            pass
+            self.to = opts["outtmpl"]
 
         def __enter__(self):
             return self
@@ -266,7 +302,7 @@ def test_a_403_on_the_media_url_is_retried_once(music_root, monkeypatch):
             attempts.append(url)
             if len(attempts) == 1:
                 raise yt_dlp.utils.DownloadError("HTTP Error 403: Forbidden")
-            (downloader.cache_dir() / "vid00000001.m4a").write_bytes(b"x")
+            Path(self.to % {"id": "vid00000001", "ext": "m4a"}).write_bytes(b"x")
 
     monkeypatch.setattr(downloader.yt_dlp, "YoutubeDL", FakeYDL)
     downloader._fetch_locks.clear()

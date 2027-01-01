@@ -164,6 +164,8 @@ All notable changes to this project are documented here. Format follows
 
 ### Fixed
 
+- A YouTube song could be handed to the phone while its file was still being
+  written, and then did not start. It now counts as ready once it is complete.
 - Guests can add songs when accounts are on. Their browser was refused as if the
   form came from another site.
 - New songs could get a stranger's name as their artist: whatever MusicBrainz
