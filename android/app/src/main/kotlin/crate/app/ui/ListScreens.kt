@@ -528,6 +528,14 @@ private fun AlbumsPage(
             GridCells.Adaptive(140.dp), Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp),
             horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
+            // How much there is, before deciding to play all of it.
+            if (albums.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
+                val count = if (albums.size == 1) "1 album" else "${albums.size} albums"
+                Label(
+                    if (songs.isEmpty()) count else "$count, ${songs(songs.size)}, ${length(songs)}",
+                    size = 14.5.sp, color = Muted,
+                )
+            }
             if (top.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
                 // The rows bring their own margins.
                 Column(Modifier.layout { measurable, constraints ->
