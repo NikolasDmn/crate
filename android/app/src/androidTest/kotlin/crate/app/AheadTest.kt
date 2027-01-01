@@ -1,5 +1,6 @@
 package crate.app
 
+import crate.core.AutoKeep
 import androidx.compose.ui.test.hasContentDescription
 import crate.app.play.SleepTimer
 import crate.app.play.Sleep
@@ -401,12 +402,12 @@ class AheadTest {
         ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }
         val song = ui.model.catalog.value!!.songs.first { it.album == "Paper Moons" && !it.favourite }
         try {
-            ui.runOnUiThread { ui.model.keepFavourites(true) }
+            ui.runOnUiThread { ui.model.keepSet(AutoKeep.FAVOURITES, true) }
             ui.runOnUiThread { ui.model.favourite(song) }
             ui.waitUntil("it is downloaded", 60_000) { ui.model.graph.downloads.copies.value.has(song) }
         } finally {
             ui.runOnUiThread {
-                ui.model.keepFavourites(false)
+                ui.model.keepSet(AutoKeep.FAVOURITES, false)
                 ui.model.favourite(song)
                 ui.model.removeCopies(listOf(song))
             }

@@ -10,9 +10,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
-/** Stands among the kept playlists for the favourite songs, so it is per account and backed up like them. */
-const val KEPT_FAVOURITES = "crate:favourites"
-
 /** Something played lately, to jump back into. */
 @Serializable
 data class Recent(val kind: Kind, val id: String) {
@@ -54,6 +51,8 @@ data class Choices(
     val albumsAsList: Boolean = false,
     /** The player counts down to the end of a song, in place of showing how long it is. */
     val timeLeft: Boolean = false,
+    /** Which of the lyrics' text sizes is on. */
+    val lyricsSize: Int = 1,
     /** Black in place of the dark grey behind everything. */
     val black: Boolean = false,
     /** Where long recordings were left, by account and song. */
