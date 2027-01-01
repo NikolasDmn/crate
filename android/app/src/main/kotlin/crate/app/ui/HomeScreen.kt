@@ -54,7 +54,7 @@ import crate.core.Song
 
 /** The rows of the first page that can be turned off. */
 private enum class HomeRow(val label: String) {
-    JUMP("Jump back in"), PLAYLISTS("Playlists"), HEARTED("Favourite albums"), ADDED("Recently added"), MIXES("Mixes"),
+    JUMP("Jump back in"), PLAYLISTS("Playlists"), HEARTED("Favourite albums"), ADDED("Recently added"), MIXES("Mixes"), RELEASED("New releases"),
     FORGOTTEN("Not heard lately"), ARTISTS("Artists you play most"), UNHEARD("Never played"),
 }
 
@@ -143,6 +143,7 @@ fun HomeScreen(model: AppModel) {
         val rows = home ?: return@LazyColumn
         if (shows(HomeRow.HEARTED)) albums(model, "Favourite albums", rows.hearted)
         if (shows(HomeRow.ADDED)) albums(model, if (sync.noServer) "Downloaded albums" else "Recently added", rows.added)
+        if (shows(HomeRow.RELEASED)) albums(model, "New releases", rows.released)
         if (rows.mixes.isNotEmpty() && shows(HomeRow.MIXES)) {
             item { Heading("Mixes") }
             item { Tiles(rows.mixes.entries.toList(), { it.key }) { (mix, songs) -> MixTile(mix, songs) { model.open(Page.OfMix(mix)) } } }
