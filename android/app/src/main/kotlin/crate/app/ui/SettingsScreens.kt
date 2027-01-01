@@ -1,5 +1,8 @@
 package crate.app.ui
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.lazy.LazyRow
 import crate.core.AutoKeep
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -165,6 +168,13 @@ fun OptionsScreen(model: AppModel) {
         }
         item { Heading("Look") }
         item { Toggle("Pure black", "", choices.black) { on -> model.graph.settings.change { it.copy(black = on) } } }
+        item {
+            LazyRow(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(Tint.entries) { shade ->
+                    Chip(shade.label, tint == shade) { model.graph.settings.change { it.copy(accent = shade.name) } }
+                }
+            }
+        }
         item { Choice("Home screen", "") { model.open(Page.HomeRows) } }
         item { Heading("Library") }
         item {

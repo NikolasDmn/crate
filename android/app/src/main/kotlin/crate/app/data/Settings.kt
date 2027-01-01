@@ -56,6 +56,8 @@ data class Choices(
     val lyricsSize: Int = 1,
     /** Black in place of the dark grey behind everything. */
     val black: Boolean = false,
+    /** The highlight colour, by name. */
+    val accent: String = "CORAL",
     /** Where long recordings were left, by account and song. */
     val places: Map<String, Long> = emptyMap(),
     val speed: Float = 1f,
