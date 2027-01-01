@@ -105,6 +105,14 @@ class SubsonicServer(override val session: Session, private val http: OkHttpClie
         call(if (favourite) "star" else "unstar", "albumId" to albumId)
     }
 
+    override suspend fun favouriteArtists(): Set<String> =
+        call("getStarred2").obj("starred2").list("artist").mapNotNullTo(mutableSetOf()) { it.str("name") }
+
+    override suspend fun setArtistFavourite(name: String, albumId: String, favourite: Boolean) {
+        val artist = call("getAlbum", "id" to albumId).obj("album")?.str("artistId") ?: return
+        call(if (favourite) "star" else "unstar", "artistId" to artist)
+    }
+
     override suspend fun reportPlay(songId: String, atMs: Long) {
         call("scrobble", "id" to songId, "time" to "$atMs", "submission" to "true")
     }

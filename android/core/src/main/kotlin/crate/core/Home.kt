@@ -25,6 +25,7 @@ data class Home(
     val hearted: List<Album> = emptyList(),
     /** Albums that came out this year or last, newest year first. */
     val released: List<Album> = emptyList(),
+    val heartedArtists: List<Artist> = emptyList(),
 ) {
     companion object {
         private const val DAY = 24 * 3600_000L
@@ -62,6 +63,7 @@ data class Home(
             val byArtist = heard.groupBy { it.albumArtist.lowercase() }.mapValues { (_, mine) -> mine.sumOf { it.plays } }
             return Home(
                 mixes = mixes,
+                heartedArtists = library.artists.filter { it.name.lowercase() in library.favouriteArtists },
                 released = albums.map { it.album }.filter { (it.year ?: 0) in thisYear(now) - 1..thisYear(now) }
                     .sortedWith(compareByDescending<Album> { it.year }.thenByDescending { it.added }).take(ROW)
                     .takeIf { it.size >= FEWEST }.orEmpty(),

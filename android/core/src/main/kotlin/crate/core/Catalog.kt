@@ -13,6 +13,8 @@ data class Catalog(
     val songsReadAt: Long = 0,
     /** False for a library saved before play counts were read. */
     val playsRead: Boolean = false,
+    /** Names of the artists with a heart, in lower case. */
+    val favouriteArtists: Set<String> = emptySet(),
 ) {
     @Transient
     private val byId = lazy { songs.associateBy { it.id } }

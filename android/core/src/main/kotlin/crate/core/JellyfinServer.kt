@@ -79,6 +79,18 @@ class JellyfinServer(
     // Jellyfin hearts an album the same way as a song.
     override suspend fun setAlbumFavourite(albumId: String, favourite: Boolean) = setFavourite(albumId, favourite)
 
+    override suspend fun favouriteArtists(): Set<String> {
+        val answer = send("GET", url("Artists/AlbumArtists", "userId" to session.userId, "filters" to "IsFavorite", "recursive" to "true"))
+        return (answer?.jsonObject?.get("Items") as? JsonArray).orEmpty().mapNotNullTo(mutableSetOf()) { it.jsonObject.str("Name") }
+    }
+
+    override suspend fun setArtistFavourite(name: String, albumId: String, favourite: Boolean) {
+        val album = send("GET", url("Items/$albumId", "userId" to session.userId))?.jsonObject
+        val artists = (album?.get("AlbumArtists") as? JsonArray).orEmpty().map { it.jsonObject }
+        val artist = artists.firstOrNull { it.str("Name").equals(name, ignoreCase = true) } ?: artists.firstOrNull() ?: return
+        setFavourite(artist.str("Id") ?: return, favourite)
+    }
+
     override suspend fun reportPlay(songId: String, atMs: Long) {
         send("POST", url("UserPlayedItems/$songId", "userId" to session.userId, "datePlayed" to Instant.ofEpochMilli(atMs).toString()))
     }

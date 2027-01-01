@@ -35,6 +35,9 @@ data class Written(val before: List<String>, val after: List<String>, val at: Lo
 @Serializable
 data class Play(val songId: String, val at: Long)
 
+@Serializable
+data class ArtistHeart(val name: String, val albumId: String, val favourite: Boolean)
+
 /** Everything done on the phone that still has to reach the server. */
 @Serializable
 data class Outbox(
@@ -43,8 +46,10 @@ data class Outbox(
     val favourites: Map<String, Boolean> = emptyMap(),
     val plays: List<Play> = emptyList(),
     val albumFavourites: Map<String, Boolean> = emptyMap(),
+    /** By the artist's name in lower case. */
+    val artistFavourites: Map<String, ArtistHeart> = emptyMap(),
 ) {
-    val isEmpty get() = edits.isEmpty() && favourites.isEmpty() && albumFavourites.isEmpty() && plays.isEmpty()
+    val isEmpty get() = edits.isEmpty() && favourites.isEmpty() && albumFavourites.isEmpty() && artistFavourites.isEmpty() && plays.isEmpty()
 }
 
 /** How a playlist looked before a change replaced it. */
@@ -111,6 +116,9 @@ class LibraryStore(private val folder: File, private val now: () -> Long = Syste
     fun setAlbumFavourite(albumId: String, favourite: Boolean) =
         change { it.copy(albumFavourites = it.albumFavourites + (albumId to favourite)) }
 
+    fun setArtistFavourite(name: String, albumId: String, favourite: Boolean) =
+        change { it.copy(artistFavourites = it.artistFavourites + (name.lowercase() to ArtistHeart(name, albumId, favourite))) }
+
     fun addPlay(songId: String) = change { it.copy(plays = (it.plays + Play(songId, now())).takeLast(MAX_PLAYS)) }
 
     /** Newest first, from the last 30 days. */
@@ -165,6 +173,13 @@ class LibraryStore(private val folder: File, private val now: () -> Long = Syste
                 known = known.copy(albums = known.albums.map { if (it.id == albumId) it.copy(favourite = favourite) else it })
             }
             change { if (it.albumFavourites[albumId] == favourite) it.copy(albumFavourites = it.albumFavourites - albumId) else it }
+        }
+        for ((key, heart) in synchronized(lock) { outbox.artistFavourites.toMap() }) {
+            skipGone { server.setArtistFavourite(heart.name, heart.albumId, heart.favourite) }
+            synchronized(lock) {
+                known = known.copy(favouriteArtists = if (heart.favourite) known.favouriteArtists + key else known.favouriteArtists - key)
+            }
+            change { if (it.artistFavourites[key] == heart) it.copy(artistFavourites = it.artistFavourites - key) else it }
         }
         for (play in synchronized(lock) { outbox.plays.toList() }) {
             skipGone { server.reportPlay(play.songId, play.at) }
@@ -254,8 +269,16 @@ class LibraryStore(private val folder: File, private val now: () -> Long = Syste
             before.songs.map { if (it.favourite == it.id in favourites) it else it.copy(favourite = it.id in favourites) }
         }
         val lists = server.playlists(synchronized(lock) { known.playlists })
+        // A server that can't say leaves the hearts as they were: the rest of the library still counts.
+        val artists = try {
+            server.favouriteArtists().mapTo(mutableSetOf()) { it.lowercase() }
+        } catch (e: ServerError.Failed) {
+            before.favouriteArtists
+        } catch (e: ServerError.Gone) {
+            before.favouriteArtists
+        }
         synchronized(lock) {
-            known = Catalog(albums, songs, lists, if (stale) now() else before.songsReadAt, playsRead = true)
+            known = Catalog(albums, songs, lists, if (stale) now() else before.songsReadAt, playsRead = true, favouriteArtists = artists)
         }
         change { box -> recoverLost(box, lists) }
         save()
@@ -286,7 +309,9 @@ class LibraryStore(private val folder: File, private val now: () -> Long = Syste
         } + outbox.edits.filterValues { it.isNew }.map { (id, edit) -> Playlist(id, edit.name ?: "Playlist", edit.songs.orEmpty()) }
         val plays = outbox.plays.groupBy { it.songId }
         val hearted = outbox.albumFavourites
+        val (liked, unliked) = outbox.artistFavourites.entries.partition { it.value.favourite }
         _catalog.value = known.copy(
+            favouriteArtists = known.favouriteArtists + liked.map { it.key } - unliked.map { it.key }.toSet(),
             albums = if (hearted.isEmpty()) known.albums
             else known.albums.map { album -> hearted[album.id]?.let { album.copy(favourite = it) } ?: album },
             playlists = lists.sortedBy { Catalog.plain(it.name) },
