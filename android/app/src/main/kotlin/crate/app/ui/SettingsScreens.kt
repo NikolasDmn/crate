@@ -176,6 +176,7 @@ fun OptionsScreen(model: AppModel) {
             }
             Choice("Sync now", about) { model.sync(everything = true) }
         }
+        item { Choice("Library stats", "") { model.open(Page.Figures) } }
         item { Choice("Downloads", "") { model.open(Page.Downloads) } }
         if (choices.skipped.isNotEmpty()) item { Choice("Left out of shuffle", songs(choices.skipped.size)) { model.open(Page.Skipped) } }
         item {

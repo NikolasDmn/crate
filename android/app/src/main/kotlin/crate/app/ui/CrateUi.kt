@@ -141,6 +141,7 @@ private fun Shown(model: AppModel, place: Place) {
             is Page.OfAlbum -> AlbumScreen(model, page.album)
             is Page.OfPlaylist -> PlaylistScreen(model, page.id)
             is Page.OfArtist -> ArtistScreen(model, page.name)
+            Page.Figures -> FiguresScreen(model)
             Page.Skipped -> SkippedScreen(model)
             Page.HomeRows -> HomeRowsScreen(model)
             is Page.OfGenre -> GenreScreen(model, page.name)
