@@ -49,6 +49,8 @@ class Session:
         self.waiting: dict[str, asyncio.Future] = {}
         self.guests: dict[str, list[float]] = {}
         self.recent: list[float] = []
+        # What each guest was shown last, to show again after adding one of them.
+        self.shown: dict[str, tuple[str, Answer]] = {}
 
 
 _sessions: dict[str, Session] = {}
@@ -145,7 +147,8 @@ _SAID = {
 }
 _HEADERS = {
     "Cache-Control": "no-store",
-    "Referrer-Policy": "no-referrer",
+    # Not "no-referrer": browsers then send the form as if it came from nowhere.
+    "Referrer-Policy": "same-origin",
     "X-Content-Type-Options": "nosniff",
     "X-Robots-Tag": "noindex",
     "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'",
@@ -160,7 +163,7 @@ body{{font:16px system-ui,sans-serif;background:#161412;color:#f4f1ea;margin:0 a
 input,button{{font:inherit;border:0;border-radius:20px;padding:10px 16px}}
 button{{background:#f4f1ea;color:#161412;font-weight:600}}
 .find{{display:flex;gap:8px}}.find input{{flex:1;min-width:0;background:#2a2623;color:inherit}}
-ul{{list-style:none;padding:0}}li form{{display:flex;align-items:center;gap:12px;padding:8px 0}}li div{{flex:1;min-width:0}}span{{opacity:.7}}
+a{{color:inherit}}ul{{list-style:none;padding:0}}li form{{display:flex;align-items:center;gap:12px;padding:8px 0}}li div{{flex:1;min-width:0}}span{{opacity:.7}}
 </style></head><body><h1>Add a song</h1>{body}</body></html>""",
         status,
         headers=_HEADERS,
@@ -195,6 +198,7 @@ async def _ask(session: Session, guest: str, what: dict) -> Answer | None:
     session.recent.append(now)
     if len(session.guests) > 500:
         session.guests.clear()
+        session.shown.clear()
     session.guests[guest] = recent + [now]
     ident = secrets.token_hex(8)
     waiting = session.waiting[ident] = asyncio.get_running_loop().create_future()
@@ -219,7 +223,11 @@ async def guest_page(token: str, request: Request, q: str = "", said: str = ""):
     rows = ""
     guest = _guest(request)
     if q:
-        found = await _ask(session, guest, {"kind": "search", "q": q})
+        before, found = session.shown.get(guest, ("", None))
+        if not said or before != q or found is None:
+            found = await _ask(session, guest, {"kind": "search", "q": q})
+            if found is not None and found.songs:
+                session.shown[guest] = (q, found)
         if found is None:
             rows = _BUSY
         elif found.said in _SAID:
@@ -257,8 +265,8 @@ async def guest_adds(token: str, request: Request):
     wanted = form.get("id", [""])[0][:200]
     guest = _guest(request)
     answered = await _ask(session, guest, {"kind": "add", "song": wanted})
-    if answered is None:
-        return _page(_BUSY, 503)
     q = form.get("q", [""])[0][:80]
+    if answered is None:
+        return _named(_page(f'{_BUSY}<p><a href="{html.escape(token)}?q={quote_plus(q)}&amp;said=-">Back</a></p>', 503), guest)
     # Sent back to the results, so that reloading the page adds nothing.
     return _named(RedirectResponse(f"{token}?q={quote_plus(q)}&said={quote_plus(answered.said)}", status_code=303), guest)

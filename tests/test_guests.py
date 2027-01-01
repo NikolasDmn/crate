@@ -49,10 +49,14 @@ def test_a_guest_without_an_account_finds_and_adds_a_song(server):
         assert seen[0]["kind"] == "search" and seen[0]["q"] == "ada"
         assert "&lt;script&gt;" in page and "<script>" not in page and "(YouTube)" in page
         thread, seen = _phone_answers(phone, key, token, said="added")
-        sent = guest.post(f"/guest/{token}", data={"id": "7", "q": "ada"}, follow_redirects=False)
+        # Browsers may leave out where a form was sent from.
+        sent = guest.post(f"/guest/{token}", data={"id": "7", "q": "ada"}, headers={"origin": "null"}, follow_redirects=False)
         thread.join()
         assert seen[0]["song"] == "7"
         assert sent.status_code == 303 and sent.headers["location"].endswith("said=added")
+        # Back at the same results, without asking the phone again.
+        again = guest.get(f"/guest/{sent.headers['location']}").text
+        assert "Added to the queue" in again and "&lt;script&gt;" in again
 
 
 def test_only_the_phone_that_opened_a_page_can_serve_or_close_it(server):
