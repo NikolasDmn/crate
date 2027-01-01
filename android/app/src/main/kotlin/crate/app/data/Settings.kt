@@ -50,6 +50,8 @@ data class Choices(
     val artistOrder: String = "NAME",
     /** Albums one under another, in place of a wall of covers. */
     val albumsAsList: Boolean = false,
+    /** The screen doesn't sleep while the player is open. */
+    val screenOn: Boolean = false,
     /** The app opens on the library, in place of the home page. */
     val startOnLibrary: Boolean = false,
     /** The player counts down to the end of a song, in place of showing how long it is. */

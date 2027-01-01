@@ -1,5 +1,10 @@
 package crate.app.ui
 
+import crate.app.data.Recent
+import crate.core.Catalog
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.material3.OutlinedTextField
 import crate.app.data.PhoneCopy
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.background
@@ -208,6 +213,8 @@ private fun DetailsSheet(model: AppModel, song: Song) {
     }
 }
 
+private const val FIND_LISTS = 8
+
 @Composable
 private fun AddSheet(model: AppModel) {
     val songs = model.adding ?: return
@@ -224,8 +231,22 @@ private fun AddSheet(model: AppModel) {
     Sheet(close) {
         Label("Add to playlist", Modifier.padding(horizontal = 20.dp, vertical = 6.dp), 20.sp, FontWeight.Bold)
         SheetRow(R.drawable.ic_plus, "New playlist") { naming = true }
+        val own = catalog?.playlists.orEmpty().filter { it.editable }
+        var find by remember { mutableStateOf("") }
+        if (own.size > FIND_LISTS) OutlinedTextField(
+            find, { find = it },
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).semantics { contentDescription = "Find a playlist" },
+            placeholder = { Label("Find a playlist", color = Muted) }, singleLine = true,
+            textStyle = TextStyle(fontFamily = Grotesk, fontSize = 17.sp),
+        )
+        // The ones played lately are the likeliest to be added to.
+        val choices by model.graph.settings.choices.collectAsStateWithLifecycle()
+        val words = Catalog.plain(find)
+        val lately = choices.recent.filter { it.kind == Recent.Kind.PLAYLIST }.map { it.id }
+        val lists = own.filter { words.isEmpty() || words in Catalog.plain(it.name) }
+            .sortedBy { lately.indexOf(it.id).let { at -> if (at < 0) lately.size else at } }
         LazyColumn(Modifier.heightIn(max = 420.dp)) {
-            items(catalog?.playlists.orEmpty().filter { it.editable }, key = { it.id }) { list ->
+            items(lists, key = { it.id }) { list ->
                 val there = songs.size == 1 && songs[0].id in list.songIds
                 Line(list.name, if (there) "Already has this song" else songs(list.songIds.size), { close(); model.addTo(list, songs) }) {
                     Mosaic(catalog?.songsOf(list).orEmpty())
