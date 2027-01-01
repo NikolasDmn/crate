@@ -11,6 +11,15 @@
             android:targetPackage="io.github.nikolasdmn.crate" />
     </shortcut>
     <shortcut
+        android:shortcutId="album"
+        android:icon="@drawable/ic_shortcut_shuffle"
+        android:shortcutShortLabel="@string/shortcut_album">
+        <intent
+            android:action="crate.app.RANDOM_ALBUM"
+            android:targetClass="crate.app.MainActivity"
+            android:targetPackage="io.github.nikolasdmn.crate" />
+    </shortcut>
+    <shortcut
         android:shortcutId="shuffle"
         android:icon="@drawable/ic_shortcut_shuffle"
         android:shortcutShortLabel="@string/shortcut_shuffle">
