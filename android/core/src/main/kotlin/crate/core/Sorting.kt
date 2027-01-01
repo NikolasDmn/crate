@@ -87,7 +87,10 @@ fun Catalog.albums(order: AlbumOrder): List<Album> {
     }
 }
 
-fun Catalog.songs(order: SongOrder): List<Song> {
+fun Catalog.songs(order: SongOrder): List<Song> = songs.ordered(order)
+
+fun List<Song>.ordered(order: SongOrder): List<Song> {
+    val songs = this
     val titled = songs.map { Catalog.sortName(it.title) to it }.sortedBy { it.first }.map { it.second }
     return when (order) {
         SongOrder.TITLE -> titled
