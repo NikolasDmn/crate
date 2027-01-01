@@ -14,9 +14,9 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import IO
 
-from . import audiofile, db, downloader, media
+from . import audiofile, db, downloader, matching, media
 from .downloader import pool_lock
-from .tagging import is_crate_managed, spelling_key
+from .tagging import is_crate_managed
 
 COLUMNS = ("apply", "group", "video_id", "current_artist", "new_artist", "video_title", "why")
 
@@ -31,7 +31,7 @@ def _judge(video_id: str, current: str, recorded: str | None) -> tuple[str, str,
     "sure" needs YouTube itself to credit one artist who is not the one in the
     file. Everything less certain is "check"."""
     tidy = downloader.unique_names(current)
-    if not recorded or spelling_key(recorded) == spelling_key(current):
+    if not recorded or matching.normalize(recorded) == matching.normalize(current):
         return ("sure", tidy, "the same name is repeated") if tidy != current else None
     recorded = downloader.unique_names(recorded)
     try:
@@ -40,9 +40,9 @@ def _judge(video_id: str, current: str, recorded: str | None) -> tuple[str, str,
         return "check", recorded, "YouTube couldn't be asked; this is what crate recorded at download"
     if credit is None:
         return "check", recorded, "only the uploading channel's name was recorded, not a credited artist"
-    if spelling_key(credit) == spelling_key(current):
+    if matching.normalize(credit) == matching.normalize(current):
         return None
-    if spelling_key(credit) != spelling_key(recorded):
+    if matching.normalize(credit) != matching.normalize(recorded):
         return "check", credit, f"YouTube now credits this; crate recorded {recorded!r}"
     if "," in credit:
         return "check", credit, "YouTube credits several names, which can include writers or producers"

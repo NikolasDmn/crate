@@ -13,7 +13,7 @@ import time
 
 import httpx
 
-from . import db
+from . import db, integrations
 from .config import settings
 from .redact import redact
 
@@ -58,7 +58,7 @@ def record(job: str, ok: bool, detail: str = "", *, held: list[dict] | None = No
 
 
 def _tell(job: str, detail: str) -> bool:
-    if not (settings.failure_alerts and settings.discord_webhook_url):
+    if not (settings.failure_alerts and integrations.active(integrations.DISCORD)):
         return False
     text = f"crate: {LABELS.get(job, job)} failed. {detail}".strip()
     try:

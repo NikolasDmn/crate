@@ -10,16 +10,14 @@ from __future__ import annotations
 
 import logging
 import math
-import re
 import time
-import unicodedata
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
 
 import httpx
 
-from . import db, lidarr, maloja, matching, tagging
+from . import db, integrations, lidarr, maloja, matching, tagging
 from .config import settings
 
 log = logging.getLogger(__name__)
@@ -33,29 +31,13 @@ SNOOZE_GROWTH = 1.5
 # Statuses a person sets by hand (PR 2 adds the request statuses).
 CANDIDATE, SNOOZED, IGNORED = "candidate", "snoozed", "ignored"
 
-_PAREN = re.compile(r"\([^)]*\)|\[[^\]]*\]")
-_FEAT = re.compile(r"\b(feat|ft|featuring)\b.*", re.I)
-_NOT_WORD = re.compile(r"[\W_]+")
-
-
-def norm(s: Optional[str]) -> str:
-    """Comparison form of a title or artist. NFKC and unicode word characters,
-    so Japanese-only titles keep their text. The ASCII-only matching.normalize
-    turns them into an empty string, which would match everything."""
-    return _NOT_WORD.sub("", unicodedata.normalize("NFKC", s or "").casefold())
-
-
-def norm_title(s: Optional[str]) -> str:
-    text = _FEAT.sub(" ", _PAREN.sub(" ", unicodedata.normalize("NFKC", s or "")))
-    return norm(text)
-
 
 def _artist_match(pool_artist: Optional[str], names: list[str]) -> bool:
-    pool = norm(matching.strip_channel_suffix(pool_artist))
+    pool = matching.normalize(matching.strip_channel_suffix(pool_artist))
     if not pool:
         return False
     for name in [*names, " ".join(names)]:
-        n = norm(name)
+        n = matching.normalize(name)
         if not n:
             continue
         if n == pool:
@@ -67,8 +49,8 @@ def _artist_match(pool_artist: Optional[str], names: list[str]) -> bool:
 
 
 def _same_song(entry: maloja.ChartEntry, row: dict) -> bool:
-    title = norm_title(entry.title)
-    if not title or title != norm_title(row["title"]):
+    title = matching.normalize_title(entry.title)
+    if not title or title != matching.normalize_title(row["title"]):
         return False
     if matching.version_markers(entry.title) != matching.version_markers(row["title"]):
         return False
@@ -87,13 +69,13 @@ def match_plays(
     Several scrobble spellings of one song add up."""
     by_title: dict[str, list[dict]] = {}
     for row in pool:
-        by_title.setdefault(norm_title(row["title"]), []).append(row)
+        by_title.setdefault(matching.normalize_title(row["title"]), []).append(row)
 
     found: dict[str, dict] = {}
 
     def add(entries: list[maloja.ChartEntry], key: str) -> None:
         for e in entries:
-            for row in by_title.get(norm_title(e.title), []):
+            for row in by_title.get(matching.normalize_title(e.title), []):
                 if _same_song(e, row):
                     hit = found.setdefault(
                         row["video_id"],
@@ -116,8 +98,8 @@ def _owned_in_library(conn, row: dict) -> bool:
         # Own comparison, not matching.compare: that one drops non-ASCII
         # artist names, so a Japanese artist would never match.
         if (
-            norm_title(row["title"])
-            and norm_title(lib["title"]) == norm_title(row["title"])
+            matching.normalize_title(row["title"])
+            and matching.normalize_title(lib["title"]) == matching.normalize_title(row["title"])
             and matching.version_markers(lib["title"]) == matching.version_markers(row["title"])
             and _artist_match(row["artist"], [lib["artist"] or ""])
         ):
@@ -294,7 +276,7 @@ def restore(video_id: str) -> None:
 def digest(new: list[str], *, today: Optional[date] = None) -> bool:
     """One message a day, only when something new crossed the threshold.
     Returns whether one was sent."""
-    if not (settings.upgrades_digest and settings.discord_webhook_url and new):
+    if not (settings.upgrades_digest and integrations.active(integrations.DISCORD) and new):
         return False
     today_s = (today or date.today()).isoformat()
     with db.get_conn() as conn:

@@ -25,9 +25,7 @@ from . import (
     integrations,
     jobs,
     listen_api,
-    m3u,
     media,
-    migration,
     reconcile,
     scheduler,
     views,
@@ -47,28 +45,11 @@ async def lifespan(app: FastAPI):
     db.init_db()
     with db.get_conn() as conn:
         db.fail_interrupted_jobs(conn)
-    # Storage migration runs before anything can sync. On failure crate
-    # stays up (so the UI can explain itself) but refuses to sync, rather
-    # than serving empty playlists off an unmigrated pool and letting the
-    # scheduler re-download the whole library.
+    core.tidy_up()
     try:
-        result = migration.run()
-        if result["status"] == "migrated":
-            log.warning(
-                "storage migrated to the v3 pool: %d file(s), ledger at %s. "
-                "Jellyfin will re-index these as new items, so play counts and "
-                "favourites for them are reset.",
-                result["pool_files_written"],
-                result["ledger"],
-            )
-        core.backfill_pool_metadata()
-        core.fix_hidden_pool_files()
-        m3u.rewrite_missing_bom()
-        core.backfill_pool_markers()
         core.adopt_unrecorded_downloads()
-    except Exception as exc:  # noqa: BLE001 -- must not take the service down silently
-        log.exception("storage migration failed")
-        core.set_migration_error(str(exc))
+    except Exception:  # noqa: BLE001
+        log.exception("couldn't record downloads left over from a restart")
     events.bind_loop(asyncio.get_running_loop())
     scheduler.start()
     yield

@@ -12,14 +12,13 @@ from __future__ import annotations
 
 import logging
 import random
-import re
 import time
 from dataclasses import dataclass, field
 from datetime import date
 
 import httpx
 
-from . import media, ytmusic
+from . import matching, media, ytmusic
 from .config import settings
 
 log = logging.getLogger(__name__)
@@ -91,18 +90,8 @@ class Mix:
 # --- small helpers -------------------------------------------------------------
 
 
-def norm(text: str | None) -> str:
-    """Lowercase, no brackets, no feat., no punctuation: the same song from two
-    sources compares equal."""
-    t = (text or "").lower()
-    t = re.sub(r"[\(\[].*?[\)\]]", " ", t)
-    t = re.sub(r"\b(feat|ft|featuring)\b.*", " ", t)
-    t = re.sub(r"[^\w\s]", " ", t)
-    return " ".join(t.split())
-
-
 def key(artist: str | None, title: str | None) -> tuple[str, str]:
-    return norm(artist), norm(title)
+    return matching.normalize(artist), matching.normalize_title(title)
 
 
 def family_of(tags: list[str]) -> str | None:
@@ -326,7 +315,7 @@ def _take(songs: list[Song], n: int, per_artist: int, used: set, rng: random.Ran
     count: dict[str, int] = {}
     for s in pool:
         k = key(s.artist, s.title)
-        a = norm(s.artist)
+        a = matching.normalize(s.artist)
         if k in used or count.get(a, 0) >= per_artist:
             continue
         used.add(k)
@@ -361,7 +350,7 @@ def build_mixes(
     artist_family: dict[str, str] = {}
     for s in sorted(heard, key=lambda s: -s.plays):
         if s.family:
-            artist_family.setdefault(norm(s.artist), s.family)
+            artist_family.setdefault(matching.normalize(s.artist), s.family)
 
     new_budget = new_cap // len(families)
     mixes: list[Mix] = []
@@ -394,7 +383,7 @@ def build_mixes(
         lib_pool = [
             s
             for s in library
-            if artist_family.get(norm(s.artist)) == family and key(s.artist, s.title) not in heard_keys
+            if artist_family.get(matching.normalize(s.artist)) == family and key(s.artist, s.title) not in heard_keys
         ]
         lib = _take(lib_pool, want_lib, 2, used, rng)
 

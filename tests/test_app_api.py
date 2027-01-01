@@ -89,7 +89,7 @@ def test_a_new_install_starts_without_youtube_and_an_update_keeps_it(tmp_path, m
 
     monkeypatch.setattr(settings, "music_root", tmp_path / "new")
     db.init_db()
-    assert not integrations.youtube()
+    assert not integrations.youtube() and not integrations.on("swap")
 
     monkeypatch.setattr(settings, "music_root", tmp_path / "old")
     settings.ensure_dirs()
@@ -97,11 +97,31 @@ def test_a_new_install_starts_without_youtube_and_an_update_keeps_it(tmp_path, m
         conn.executescript(db.SCHEMA)
         conn.execute("DROP TABLE devices")
     db.init_db()
-    assert integrations.youtube()
+    assert integrations.youtube() and integrations.on("swap")
     assert (settings.state_dir / "state.db.pre-app").exists()
     integrations.switch("youtube", False)
     db.init_db()
     assert not integrations.youtube()
+
+
+def test_every_extra_that_is_set_up_has_a_switch(server, monkeypatch):
+    from crate import health, integrations, lidarr, maloja
+
+    client = _client()
+    url = "/listen/api/integrations"
+    assert [s["name"] for s in client.get(url).json()["switches"]] == ["youtube"]
+    monkeypatch.setattr(settings, "maloja_url", "http://maloja.test")
+    monkeypatch.setattr(settings, "discord_webhook_url", "http://discord.test/hook")
+    assert [(s["name"], s["on"]) for s in client.get(url).json()["switches"]] == [("youtube", True), ("maloja", True), ("discord", True)]
+    assert maloja.configured() and not lidarr.configured()
+    client.post(f"{url}/maloja", json={"on": False})
+    client.post(f"{url}/discord", json={"on": False})
+    assert not maloja.configured()
+    monkeypatch.setattr(health.httpx, "post", lambda *a, **k: pytest.fail("sent a message"))
+    assert health._tell("sync", "x") is False
+    assert client.post(f"{url}/nope", json={"on": True}).status_code == 404
+    client.post(f"{url}/maloja", json={"on": True})
+    assert integrations.active("maloja")
 
 
 def test_youtube_off_leaves_no_way_in(server, playlist, monkeypatch):
@@ -109,14 +129,13 @@ def test_youtube_off_leaves_no_way_in(server, playlist, monkeypatch):
     key = _pair(client)
     monkeypatch.setattr(listen.ytmusic, "search", lambda term: pytest.fail("asked YouTube"))
     monkeypatch.setattr(media, "search_listen", lambda term, limit=12: {"songs": [], "albums": [], "artists": []})
-    assert client.post("/listen/api/integrations/youtube", json={"on": False}).json() == {"youtube": False}
+    assert client.post("/listen/api/integrations/youtube", json={"on": False}).json()["youtube"] is False
     assert client.get("/app/api/about", headers=key).json()["youtube"] is False
     assert client.get("/app/api/youtube/search?q=song", headers=key).status_code == 404
     assert client.post(f"/app/api/youtube/{VID}/keep", json={}, headers=key).status_code == 404
     assert client.get("/listen/api/search?q=song").json()["unavailable"] == []
     assert client.post("/jobs", json={"url": "https://youtube.com/playlist?list=x"}).status_code == 404
     assert client.post("/playlists/mix/check").status_code == 404
-    assert client.post(f"/listen/api/fetch/{VID}").status_code == 404
     monkeypatch.setattr(scheduler, "_run_check", lambda *a: pytest.fail("synced"))
     with db.get_conn() as conn:
         db.set_synced(conn, "mix", True)

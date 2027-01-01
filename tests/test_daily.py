@@ -16,7 +16,7 @@ def song(artist, title, family=None, plays=0, score=0.0):
 
 def test_norm_makes_the_same_song_equal():
     assert daily.key("Artist", "Song (feat. X)") == daily.key("ARTIST", "song [Remastered]")
-    assert daily.norm("Don't Stop!") == "don t stop"
+    assert daily.key("A", "Don't Stop!") == daily.key("a", "Dont stop")
 
 
 def test_family_of_uses_first_matching_tag():

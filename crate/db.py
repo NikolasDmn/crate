@@ -323,6 +323,11 @@ def init_db() -> None:
             "INSERT OR IGNORE INTO meta (key, value) VALUES ('integration:youtube', ?)",
             ("1" if used_before else "0",),
         )
+        # The same goes for swapping downloads for library copies by itself.
+        conn.execute(
+            "INSERT OR IGNORE INTO meta (key, value) VALUES ('integration:swap', ?)",
+            ("1" if used_before else "0",),
+        )
         # Defensive migration for pre-existing dbs from before progress tracking.
         existing_cols = {row["name"] for row in conn.execute("PRAGMA table_info(jobs)")}
         for col in ("current", "total"):
@@ -345,9 +350,8 @@ def init_db() -> None:
 
 
 def legacy_tracks_present(conn: sqlite3.Connection) -> bool:
-    """Whether this DB still carries the pre-pool `tracks` table with rows in
-    it. v3's SCHEMA no longer creates it; migrate_to_pool reads it, then
-    drops it."""
+    """Whether this is the database of crate 0.2, which kept songs in a
+    `tracks` table. Versions 0.3 to 0.4 moved them to the pool and dropped it."""
     row = conn.execute(
         "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'tracks'"
     ).fetchone()
@@ -685,22 +689,13 @@ def delete_video_link(conn: sqlite3.Connection, video_id: str) -> None:
     conn.execute("DELETE FROM video_links WHERE video_id = ?", (video_id,))
 
 
+def videos_linked_to(conn: sqlite3.Connection, external_id: int) -> set[str]:
+    return {r["video_id"] for r in conn.execute("SELECT video_id FROM video_links WHERE external_id = ?", (external_id,))}
+
+
 def get_external_track(conn: sqlite3.Connection, external_id: int) -> Optional[dict]:
     row = conn.execute("SELECT * FROM external_tracks WHERE id = ?", (external_id,)).fetchone()
     return dict(row) if row else None
-
-
-def mark_external_missing(conn: sqlite3.Connection, external_id: int) -> None:
-    """Record that the server stopped resolving this item. Only stamps the
-    first sighting, so the caller can tell how long it's been gone."""
-    conn.execute(
-        "UPDATE external_tracks SET missing_since = COALESCE(missing_since, ?) WHERE id = ?",
-        (_now(), external_id),
-    )
-
-
-def clear_external_missing(conn: sqlite3.Connection, external_id: int) -> None:
-    conn.execute("UPDATE external_tracks SET missing_since = NULL WHERE id = ?", (external_id,))
 
 
 # --- playlist membership ------------------------------------------------------
@@ -772,7 +767,7 @@ def playlist_items_for(conn: sqlite3.Connection, slug: str) -> list[dict]:
     external rows -- callers must not assume the latter is stattable."""
     rows = conn.execute(
         """
-        SELECT pi.id, pi.slug, pi.position, pi.source, pi.video_id, pi.external_id, pi.manual,
+        SELECT pi.id, pi.slug, pi.position, pi.source, pi.video_id, pi.external_id, pi.manual, pi.added_at,
                COALESCE(p.path, e.server_path) AS path,
                COALESCE(p.title, e.title)      AS title,
                COALESCE(p.artist, e.artist)    AS artist,

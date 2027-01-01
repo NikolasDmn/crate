@@ -147,20 +147,6 @@ def is_configured() -> bool:
     return scan_configured() and bool(settings.jellyfin_user_id)
 
 
-def translate_path(raw: str) -> Path:
-    """Rewrite a Jellyfin-reported path through JELLYFIN_PATH_FROM/TO.
-
-    Diagnostics only. Nothing safety-critical may depend on this: v0.2's two
-    data-loss bugs were both prefix-math failures here. Ownership is decided
-    by library id (see the search in matching/reconcile), and m3u entries are
-    written either relative (pool) or verbatim as Jellyfin reported them
-    (external), so neither path needs translating.
-    """
-    if settings.jellyfin_path_from and raw.startswith(settings.jellyfin_path_from):
-        raw = settings.jellyfin_path_to + raw[len(settings.jellyfin_path_from):]
-    return Path(raw)
-
-
 def _parse_candidate(item: dict) -> Candidate | None:
     path = item.get("Path")
     if not path or not item.get("Id"):
@@ -634,35 +620,23 @@ def stream_request(item_id: str) -> tuple[str, dict, dict]:
     return url, _auth_headers(), {"static": "true"}
 
 
-async def open_stream(item_id: str, range_header: str | None):
-    return await _open_proxy(f"/Audio/{item_id}/stream", {"static": "true"}, range_header)
-
-
-async def open_art(item_id: str, range_header: str | None):
-    return await _open_proxy(
-        f"/Items/{item_id}/Images/Primary", {"maxWidth": 600, "quality": 85}, range_header
-    )
-
-
-async def _open_proxy(path: str, params: dict | None, range_header: str | None):
-    """Open a streaming GET to Jellyfin for the browser. Returns the
-    response and its client; the caller must close both. The browser never
-    sees Jellyfin's address or key -- both stay here."""
+def picture(item_id: str) -> tuple[bytes, str] | None:
+    """A cover and its type, for the web page, which never sees Jellyfin's
+    address or key. None when the song has none."""
     if not scan_configured():
         raise LookupFailed("Jellyfin not configured")
-    headers = _auth_headers()
-    if range_header:
-        headers["Range"] = range_header
-    client = httpx.AsyncClient(timeout=httpx.Timeout(15.0, read=None))
     try:
-        req = client.build_request(
-            "GET", f"{settings.jellyfin_url.rstrip('/')}{path}", headers=headers, params=params
-        )
-        resp = await client.send(req, stream=True)
+        with httpx.Client(timeout=15.0) as client:
+            resp = client.get(
+                f"{settings.jellyfin_url.rstrip('/')}/Items/{item_id}/Images/Primary",
+                headers=_auth_headers(), params={"maxWidth": 600, "quality": 85},
+            )
+        if resp.status_code == 404:
+            return None
+        resp.raise_for_status()
     except httpx.HTTPError as exc:
-        await client.aclose()
         raise LookupFailed(f"Jellyfin request failed: {exc}") from exc
-    return resp, client
+    return resp.content, resp.headers.get("content-type", "image/jpeg")
 
 
 # --- native playlists ---------------------------------------------------------

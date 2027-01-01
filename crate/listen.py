@@ -10,7 +10,6 @@ sync of a YouTube-backed playlist keeps it.
 from __future__ import annotations
 
 import logging
-import random
 import re
 import threading
 import time
@@ -39,7 +38,6 @@ log = logging.getLogger(__name__)
 
 VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
 ART = "/listen/api/art/"
-STREAM = "/listen/api/stream/"
 
 
 class AddError(Exception):
@@ -72,7 +70,6 @@ def library_song(t: media.Track) -> dict:
         "album": t.album,
         "duration_ms": t.duration_ms,
         "art": f"{ART}{t.art_id}",
-        "src": f"{STREAM}{t.item_id}",
         "owned": True,
     }
 
@@ -146,7 +143,6 @@ def _indexed_owner(song: dict) -> dict | None:
                 "duration_ms": row["duration_ms"],
                 # The YouTube art is what we have; the song's own is one tap away.
                 "art": song.get("art"),
-                "src": f"{STREAM}{row['item_id']}",
                 "owned": True,
             }
     return None
@@ -305,7 +301,6 @@ def playlist_tracks(slug: str) -> list[dict]:
                     "video_id": vid,
                     "title": row["title"] or "",
                     "artist": row["artist"],
-                    "src": f"/listen/api/file/{vid}",
                     "art": f"/listen/api/cover/{vid}",
                     "owned": True,
                     "removable": removable(playlist, row),
@@ -321,7 +316,6 @@ def playlist_tracks(slug: str) -> list[dict]:
                     "item_id": item_id,
                     "title": row["title"] or "",
                     "artist": row["artist"],
-                    "src": f"{STREAM}{item_id}",
                     "art": f"{ART}{item_id}",
                     "owned": True,
                     "removable": removable(playlist, row),
@@ -330,115 +324,22 @@ def playlist_tracks(slug: str) -> list[dict]:
     return tracks
 
 
-# --- recommendations ------------------------------------------------------------------
-
-REC_SEEDS = 6
-REC_LIMIT = 30
-REC_TTL = 600  # seconds a batch stays cached
-_rec_cache: dict[str, dict] = {}
-
-
-def _seed_ids(slug: str) -> tuple[list[str], set[str], list[dict]]:
-    """(video ids worth seeding a radio from, every video id already in the
-    playlist, the playlist's songs as title/artist). Library songs have no
-    video id, so they are only used for exclusion."""
-    with db.get_conn() as conn:
-        rows = db.playlist_items_for(conn, slug)
-    ids = [r["video_id"] for r in rows if r["source"] == "pool" and r["video_id"]]
-    have = set(ids)
-    named = [{"title": r["title"], "artist": r["artist"]} for r in rows]
-    return ids, have, named
-
-
-def _in_playlist(song: dict, named: list[dict]) -> bool:
-    return any(
-        matching.normalize_title(song["title"]) == matching.normalize_title(n["title"])
-        and matching.artists_overlap(song["artist"], n["artist"])
-        for n in named
-    )
-
-
-def recommend(slug: str, refresh: bool = False) -> dict:
-    """Songs that fit a playlist, from YouTube Music's radio for a sample of
-    its songs. A song several radios agree on ranks higher. Songs already in
-    the playlist are dropped; ones you own stay, marked "In library".
-    Batches are cached for ten minutes; `refresh` gives a new batch of songs
-    not shown before."""
-    with db.get_conn() as conn:
-        if db.get_playlist_by_slug(conn, slug) is None:
-            raise KeyError(slug)
-    entry = _rec_cache.get(slug)
-    if entry and not refresh and time.time() - entry["at"] < REC_TTL:
-        return {"songs": entry["songs"], "cached": True}
-
-    seeds, have, named = _seed_ids(slug)
-    if not named:
-        raise AddError("Add a few songs first, then crate can suggest more like them.")
-    if not seeds:
-        # A playlist of library songs: find each one's YouTube id by name.
-        try:
-            for n in random.sample(named, min(REC_SEEDS, len(named))):
-                vid = ytmusic.find_video(n["title"], n["artist"])
-                if vid:
-                    seeds.append(vid)
-        except ytmusic.SearchFailed as exc:
-            raise AddError("YouTube Music didn't answer. Try again in a moment.") from exc
-    seeds = random.sample(seeds, min(REC_SEEDS, len(seeds)))
-    if not seeds:
-        raise AddError("Couldn't find these songs on YouTube Music.")
-
-    def radio(seed: str):
-        try:
-            return ytmusic.related(seed)
-        except ytmusic.SearchFailed as exc:
-            log.warning("listen: radio for %s failed: %s", seed, exc)
-            return None
-
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        results = list(pool.map(radio, seeds))
-    if all(r is None for r in results):
-        raise AddError("YouTube Music didn't answer. Try again in a moment.")
-
-    score: dict[str, float] = {}
-    songs: dict[str, dict] = {}
-    for result in results:
-        for rank, song in enumerate(result or []):
-            vid = song["video_id"]
-            if vid in have or vid in seeds or _in_playlist(song, named):
-                continue
-            # Agreement between radios counts most; a high place breaks ties.
-            score[vid] = score.get(vid, 0) + 1 + (len(result) - rank) / (len(result) * 10)
-            songs.setdefault(vid, song)
-
-    shown = entry["shown"] if entry and refresh else set()
-    ranked = sorted(songs, key=lambda v: -score[v])
-    fresh = [v for v in ranked if v not in shown]
-    # Out of unseen songs: start over rather than show an empty list.
-    pick = (fresh or ranked)[:REC_LIMIT]
-    out = []
-    for vid in pick:
-        song = songs[vid]
-        owner = _indexed_owner(song)
-        out.append(owner if owner else {**song, "owned": False})
-    _rec_cache[slug] = {"at": time.time(), "songs": out, "shown": (shown if fresh else set()) | set(pick)}
-    return {"songs": out, "cached": False}
-
-
 # --- playing a YouTube song ---------------------------------------------------------
 
 
-def _ready_src(video_id: str) -> str | None:
-    """Where a song can be played from right now, if crate already has it."""
+def pool_path(video_id: str) -> Path | None:
     with db.get_conn() as conn:
         row = db.get_pool_track(conn, video_id)
-    if row is not None and Path(row["path"]).exists():
-        return f"/listen/api/file/{video_id}"
-    if downloader.cached_audio(video_id):
-        return f"/listen/api/cached/{video_id}"
-    return None
+    path = Path(row["path"]) if row else None
+    return path if path is not None and path.exists() else None
 
 
-FETCH_TIMEOUT = 150  # seconds before the page is told a fetch is stuck
+def playable(video_id: str) -> Path | None:
+    """The song's file, if crate has it right now."""
+    return downloader.cached_audio(video_id) or pool_path(video_id)
+
+
+FETCH_TIMEOUT = 150  # seconds before the app is told a fetch is stuck
 _fetches: dict[str, dict] = {}
 _fetch_lock = threading.Lock()
 _fetch_pool = ThreadPoolExecutor(max_workers=3, thread_name_prefix="fetch")
@@ -454,7 +355,7 @@ def _do_fetch(video_id: str, state: dict) -> None:
     began = time.time()
     try:
         downloader.fetch_audio(video_id)
-        state.update(status="ready", src=f"/listen/api/cached/{video_id}")
+        state.update(status="ready")
         log.info("play fetch for %s done in %.1fs", video_id, time.time() - began)
     except Exception as exc:  # noqa: BLE001 -- yt-dlp's errors are long; the log keeps them
         log.warning("play fetch for %s failed after %.1fs: %s", video_id, time.time() - began, exc)
@@ -462,17 +363,15 @@ def _do_fetch(video_id: str, state: dict) -> None:
 
 
 def start_fetch(video_id: str) -> dict:
-    """Make a YouTube song playable for the page's <audio> element, in the
-    background, and say where things stand: {"status": "ready", "src"},
-    "fetching" or "error". Starting again while one is running joins it, so
-    the page can poll without a long-held request that a proxy might cut."""
+    """Make a YouTube song playable for the app, in the background, and say
+    where things stand: {"status": "ready"}, "fetching" or "error". Starting
+    again while one is running joins it, so the app can poll without a long-held request that a proxy might cut."""
     if not VIDEO_ID_RE.match(video_id):
         raise AddError("That isn't a YouTube song id.")
     with _fetch_lock:
-        src = _ready_src(video_id)
-        if src:
-            state = _fetches[video_id] = {"status": "ready", "src": src}
-            return _fetch_view(state)
+        if playable(video_id):
+            _fetches.pop(video_id, None)
+            return {"status": "ready"}
         state = _fetches.get(video_id)
         running = state and state["status"] == "fetching" and time.time() - state["started"] < FETCH_TIMEOUT
         if not running:
@@ -485,9 +384,8 @@ def fetch_status(video_id: str) -> dict:
     if not VIDEO_ID_RE.match(video_id):
         raise AddError("That isn't a YouTube song id.")
     with _fetch_lock:
-        src = _ready_src(video_id)
-        if src:
-            return {"status": "ready", "src": src}
+        if playable(video_id):
+            return {"status": "ready"}
         state = _fetches.get(video_id)
         return _fetch_view(state) if state else {"status": "idle"}
 
@@ -604,7 +502,7 @@ def obtain(video_id: str, report: Report) -> dict:
     `how` it was found. Order of preference: already in the pool, the user's
     own copy found by name, a fresh download that the audio fingerprint then
     checks against the library."""
-    core._require_migrated()
+    core._require_current()
     if not VIDEO_ID_RE.match(video_id):
         raise AddError("That isn't a YouTube song id.")
     url = f"https://www.youtube.com/watch?v={video_id}"

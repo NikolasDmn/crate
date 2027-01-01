@@ -66,6 +66,8 @@ def _index_library() -> None:
 
 
 def _upgrade_picks() -> None:
+    if not maloja.configured():
+        return  # switched off
     try:
         problem = upgrades.run_daily()
     except Exception as exc:  # noqa: BLE001 -- a bad refresh must never take the scheduler down
@@ -76,6 +78,8 @@ def _upgrade_picks() -> None:
 
 
 def _follow_requests() -> None:
+    if not lidarr.configured():
+        return
     try:
         upgrade_requests.poll()
     except Exception as exc:  # noqa: BLE001
@@ -86,6 +90,8 @@ def _follow_requests() -> None:
 
 
 def _auto_swap() -> None:
+    if not integrations.active(integrations.SWAP):
+        return
     try:
         result = upgrade_requests.auto_swap()
     except Exception as exc:  # noqa: BLE001
@@ -129,7 +135,7 @@ DAILY_RETRY_HOURS = 2
 
 
 def _run_daily(retry: bool = True) -> None:
-    if not integrations.youtube():
+    if not (integrations.youtube() and integrations.active(integrations.LISTENBRAINZ)):
         return  # the mixes' new songs come from there
     try:
         daily.run()
@@ -198,7 +204,7 @@ def _add_fingerprints() -> None:
 
 
 def _add_upgrade_picks() -> None:
-    if maloja.configured():
+    if integrations.available(integrations.MALOJA):
         # Daily at the configured local hour, plus once on start so the page
         # isn't empty until tomorrow.
         _scheduler.add_job(
@@ -234,7 +240,7 @@ def _add_auto_swap() -> None:
 
 
 def _add_requests() -> None:
-    if lidarr.configured():
+    if integrations.available(integrations.LIDARR):
         _scheduler.add_job(
             _follow_requests, "interval", minutes=15, id="flac_requests",
             max_instances=1, coalesce=True,
@@ -242,7 +248,7 @@ def _add_requests() -> None:
 
 
 def _add_daily() -> None:
-    if settings.daily_enabled and settings.listenbrainz_user:
+    if integrations.available(integrations.LISTENBRAINZ):
         from apscheduler.triggers.cron import CronTrigger
 
         hour, _, minute = settings.daily_time.partition(":")

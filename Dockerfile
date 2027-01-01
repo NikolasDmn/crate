@@ -40,9 +40,9 @@ VOLUME /data/music-misc
 EXPOSE 8000
 
 # start-period covers the entrypoint's startup yt-dlp upgrade (bounded at
-# 120s there), during which nothing is listening on 8000 yet. A healthy
+# 200s there), during which nothing is listening on 8000 yet. A healthy
 # reply ends the period early, so this costs nothing on a fast pull.
-HEALTHCHECK --interval=30s --timeout=5s --start-period=150s \
+HEALTHCHECK --interval=30s --timeout=5s --start-period=240s \
     CMD curl -f http://localhost:8000/health || exit 1
 
 ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]

@@ -117,7 +117,8 @@ def test_added_in_jellyfin_survives_sync_and_prune(jf, playlist, pool_track):
     jf.playlists["pl1"] += ["s2", "s3"]  # someone adds two songs in the app
 
     assert core.adopt_server_additions("mix") == 2
-    core._sync_membership("mix", [])  # the source now lists nothing
+    for _ in range(2):
+        core._sync_membership("mix", [])  # the source now lists nothing
     m3u.regenerate("mix")
     with db.get_conn() as conn:
         rows = db.playlist_items_for(conn, "mix")

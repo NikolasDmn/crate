@@ -79,13 +79,41 @@ def test_membership_is_written_before_a_prune_can_run(source, monkeypatch):
     assert held == [True]
 
 
+def test_a_song_leaves_only_after_two_readings_miss_it(playlist, pool_track):
+    entries = [PlaylistEntry(video_id=f"v{n}", title=f"Song {n}", index=n) for n in (1, 2, 3)]
+    for e in entries:
+        pool_track(video_id=e.video_id, title=e.title)
+    core._sync_membership("mix", entries)
+    assert [r["video_id"] for r in _items()] == ["v1", "v2", "v3"]
+
+    core._sync_membership("mix", [entries[0], entries[2]])
+    assert [r["video_id"] for r in _items()] == ["v1", "v2", "v3"]  # once proves nothing
+    core._sync_membership("mix", entries)
+    core._sync_membership("mix", [entries[0], entries[2]])
+    assert [r["video_id"] for r in _items()] == ["v1", "v2", "v3"]  # it came back in between
+    core._sync_membership("mix", [entries[0], entries[2]])
+    assert [r["video_id"] for r in _items()] == ["v1", "v3"]
+
+
+def test_a_song_that_moves_to_a_library_copy_is_not_kept_twice(playlist, pool_track):
+    pool_track(video_id="v1")
+    core._sync_membership("mix", [ENTRY])
+    with db.get_conn() as conn:
+        ext = db.upsert_external_track(conn, server_item_id="i1", server_path="/m/a.flac", title="Song", artist="Artist", duration_ms=1)
+        db.set_video_link(conn, "v1", ext)
+        conn.execute("UPDATE playlist_items SET source = 'external', video_id = NULL, external_id = ?", (ext,))
+    core._sync_membership("mix", [ENTRY])
+    assert [r["source"] for r in _items()] == ["pool"]
+
+
 def test_a_hand_added_song_the_source_also_lists_stays_hand_added(playlist, pool_track):
     pool_track(video_id="v1")
     with db.get_conn() as conn:
         db.append_playlist_item(conn, "mix", {"source": "pool", "video_id": "v1"})
 
     core._sync_membership("mix", [ENTRY])  # the source lists it
-    core._sync_membership("mix", [])  # and later drops it
+    for _ in range(3):
+        core._sync_membership("mix", [])  # and later drops it
 
     assert [r["video_id"] for r in _items()] == ["v1"]
 

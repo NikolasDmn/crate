@@ -1,5 +1,5 @@
-"""HTTP surface of the listen page (see listen.py). The page itself lives at
-/listen; everything it calls is under /listen/api. Sign-in is handled in
+"""HTTP surface of crate's web page, which looks after playlists (see listen.py).
+Music is played in the app. What the page calls is under /listen/api. Sign-in is handled in
 front of every route (accounts.py); routes naming a playlist check its owner."""
 
 from __future__ import annotations
@@ -17,11 +17,10 @@ from fastapi.responses import (
     HTMLResponse,
     RedirectResponse,
     Response,
-    StreamingResponse,
 )
 from pydantic import BaseModel
 
-from . import __version__, accounts, audiofile, db, devices, downloader, health, integrations, listen, maloja, media, trash, upgrade_requests, upgrades, ytmusic
+from . import __version__, accounts, audiofile, db, devices, health, integrations, listen, maloja, media, trash, upgrade_actions, upgrades, ytmusic
 from .config import settings
 
 log = logging.getLogger(__name__)
@@ -80,7 +79,7 @@ def old_address():
 
 @router.get("/listen-sw.js")
 def service_worker():
-    # Served from the root (not /static/) so its scope can cover /listen.
+    # Only for browsers that still have the page's old worker: this one removes it.
     return FileResponse(
         WEB_DIR / "static" / "listen" / "sw.js",
         media_type="text/javascript",
@@ -143,17 +142,6 @@ def playlist_tracks(slug: str, request: Request):
         return listen.playlist_tracks(slug)
     except KeyError:
         raise HTTPException(404, "playlist not found")
-
-
-@router.get("/listen/api/playlists/{slug}/recommendations", dependencies=[Depends(integrations.require_youtube)])
-def recommendations(slug: str, request: Request, refresh: bool = False):
-    _own(request, slug)
-    try:
-        return listen.recommend(slug, refresh)
-    except KeyError:
-        raise HTTPException(404, "playlist not found")
-    except listen.AddError as exc:
-        raise HTTPException(502, str(exc))
 
 
 @router.post("/listen/api/playlists/{slug}/add")
@@ -239,69 +227,36 @@ def upgrade_refresh():
     return upgrades.overview()
 
 
-def _decide(action, video_id: str):
-    if not listen.VIDEO_ID_RE.match(video_id):
-        raise HTTPException(400, "bad video id")
-    try:
-        action(video_id)
-    except upgrades.UnknownSong:
-        raise HTTPException(404, "not an upgrade candidate")
-    except upgrades.Busy as exc:
-        raise HTTPException(409, str(exc))
-    return upgrades.overview()
-
-
 @router.post("/listen/api/upgrades/{video_id}/snooze", dependencies=_ADMIN)
 def upgrade_snooze(video_id: str):
-    return _decide(upgrades.snooze, video_id)
+    return upgrade_actions.decide(upgrades.snooze, video_id)
 
 
 @router.post("/listen/api/upgrades/{video_id}/ignore", dependencies=_ADMIN)
 def upgrade_ignore(video_id: str):
-    return _decide(upgrades.ignore, video_id)
+    return upgrade_actions.decide(upgrades.ignore, video_id)
 
 
 @router.post("/listen/api/upgrades/{video_id}/restore", dependencies=_ADMIN)
 def upgrade_restore(video_id: str):
-    return _decide(upgrades.restore, video_id)
-
-
-class Confirm(BaseModel):
-    accept: bool
-
-
-def _request_action(video_id: str, action):
-    if not listen.VIDEO_ID_RE.match(video_id):
-        raise HTTPException(400, "bad video id")
-    try:
-        action()
-    except upgrades.UnknownSong:
-        raise HTTPException(404, "not an upgrade candidate")
-    except upgrade_requests.RequestRefused as exc:
-        raise HTTPException(409, str(exc))
+    return upgrade_actions.decide(upgrades.restore, video_id)
 
 
 @router.post("/listen/api/upgrades/{video_id}/get", dependencies=_ADMIN)
 def upgrade_get(video_id: str, background_tasks: BackgroundTasks):
     """Get FLAC: ask Lidarr for the song's album. The lookup runs in the
     background; the page follows the song's status."""
-    _request_action(video_id, lambda: upgrade_requests.start(video_id))
-    background_tasks.add_task(upgrade_requests.run, video_id)
-    return upgrades.overview()
+    return upgrade_actions.get(video_id, background_tasks)
 
 
 @router.post("/listen/api/upgrades/{video_id}/confirm", dependencies=_ADMIN)
-def upgrade_confirm(video_id: str, body: Confirm, background_tasks: BackgroundTasks):
-    _request_action(video_id, lambda: upgrade_requests.confirm(video_id, body.accept))
-    if body.accept:
-        background_tasks.add_task(upgrade_requests.run, video_id, confirmed=True)
-    return upgrades.overview()
+def upgrade_confirm(video_id: str, body: upgrade_actions.Confirm, background_tasks: BackgroundTasks):
+    return upgrade_actions.confirm(video_id, body.accept, background_tasks)
 
 
 @router.post("/listen/api/upgrades/{video_id}/retry", dependencies=_ADMIN)
 def upgrade_retry(video_id: str):
-    _request_action(video_id, lambda: upgrade_requests.retry(video_id))
-    return upgrades.overview()
+    return upgrade_actions.retry(video_id)
 
 
 @router.get("/listen/api/adds")
@@ -315,111 +270,28 @@ def adds(request: Request):
         ]
 
 
-async def _proxy(request: Request, opener, item_id: str, *, cache: str | None = None):
+@router.get("/listen/api/art/{item_id}")
+def art(item_id: str):
+    """A cover from the music server, which a browser can't reach by itself."""
+    if not _ITEM_ID.match(item_id):
+        raise HTTPException(400, "bad item id")
     try:
-        resp, client = await opener(item_id, request.headers.get("range"))
+        found = media.picture(item_id)
     except media.LookupFailed as exc:
         log.warning("listen: music server unreachable for %s: %s", item_id, exc)
         raise HTTPException(502, "The music server isn't reachable")
-
-    async def close():
-        await resp.aclose()
-        await client.aclose()
-
-    async def body():
-        # Closing in finally: a listener who skips on mid-song drops the
-        # connection, and the upstream one must not be left open.
-        try:
-            async for chunk in resp.aiter_raw():
-                yield chunk
-        finally:
-            await close()
-
-    if resp.status_code >= 400:
-        log.warning("listen: Jellyfin answered %s for %s", resp.status_code, item_id)
-        await close()
-        raise HTTPException(404 if resp.status_code == 404 else 502, "not available")
-    headers = {
-        h: resp.headers[h]
-        for h in ("content-length", "content-range", "accept-ranges", "etag")
-        if h in resp.headers
-    }
-    if cache:
-        headers["cache-control"] = cache
-    return StreamingResponse(
-        body(),
-        status_code=resp.status_code,
-        media_type=resp.headers.get("content-type"),
-        headers=headers,
-    )
-
-
-@router.get("/listen/api/stream/{item_id}")
-async def stream(item_id: str, request: Request):
-    if not _ITEM_ID.match(item_id):
-        raise HTTPException(400, "bad item id")
-    return await _proxy(request, media.open_stream, item_id)
-
-
-@router.get("/listen/api/art/{item_id}")
-async def art(item_id: str, request: Request):
-    if not _ITEM_ID.match(item_id):
-        raise HTTPException(400, "bad item id")
-    return await _proxy(request, media.open_art, item_id, cache="public, max-age=86400")
-
-
-def _pool_path(video_id: str) -> Path:
-    if not listen.VIDEO_ID_RE.match(video_id):
-        raise HTTPException(400, "bad video id")
-    with db.get_conn() as conn:
-        row = db.get_pool_track(conn, video_id)
-    path = Path(row["path"]) if row else None
-    if path is None or not path.exists():
-        raise HTTPException(404, "not in the pool")
-    return path
-
-
-_AUDIO_TYPES = {".wav": "audio/wav", ".m4a": "audio/mp4", ".mp4": "audio/mp4", ".webm": "audio/webm",
-                ".opus": "audio/ogg", ".ogg": "audio/ogg", ".mp3": "audio/mpeg"}
-
-
-@router.post("/listen/api/fetch/{video_id}", dependencies=[Depends(integrations.require_youtube)])
-def fetch(video_id: str):
-    """Start making a YouTube song playable (or join a fetch already running)."""
-    try:
-        return listen.start_fetch(video_id)
-    except listen.AddError as exc:
-        raise HTTPException(400, str(exc))
-
-
-@router.get("/listen/api/fetch/{video_id}", dependencies=[Depends(integrations.require_youtube)])
-def fetch_status(video_id: str):
-    """Where a fetch stands: idle, fetching, ready (with `src`) or error."""
-    try:
-        return listen.fetch_status(video_id)
-    except listen.AddError as exc:
-        raise HTTPException(400, str(exc))
-
-
-@router.get("/listen/api/cached/{video_id}")
-def cached(video_id: str):
-    if not listen.VIDEO_ID_RE.match(video_id):
-        raise HTTPException(400, "bad video id")
-    path = downloader.cached_audio(video_id)
-    if path is None:
-        raise HTTPException(404, "not fetched yet")
-    return FileResponse(path, media_type=_AUDIO_TYPES.get(path.suffix, "application/octet-stream"))
-
-
-@router.get("/listen/api/file/{video_id}")
-def pool_file(video_id: str):
-    path = _pool_path(video_id)
-    return FileResponse(path, media_type=_AUDIO_TYPES.get(path.suffix, "application/octet-stream"))
+    if found is None:
+        raise HTTPException(404, "not available")
+    return Response(found[0], media_type=found[1], headers={"Cache-Control": "public, max-age=86400"})
 
 
 @router.get("/listen/api/cover/{video_id}")
 def pool_cover(video_id: str):
-    path = _pool_path(video_id)
+    if not listen.VIDEO_ID_RE.match(video_id):
+        raise HTTPException(400, "bad video id")
+    path = listen.pool_path(video_id)
+    if path is None:
+        raise HTTPException(404, "not in the pool")
     try:
         cover = audiofile.cover(path)
     except Exception:  # noqa: BLE001 -- no tags means no cover
@@ -472,10 +344,12 @@ class Switch(BaseModel):
 
 @router.get("/listen/api/integrations")
 def integration_list():
-    return {"youtube": integrations.youtube()}
+    return integrations.overview()
 
 
-@router.post("/listen/api/integrations/youtube", dependencies=_ADMIN)
-def switch_youtube(body: Switch):
-    integrations.switch(integrations.YOUTUBE, body.on)
+@router.post("/listen/api/integrations/{name}", dependencies=_ADMIN)
+def switch_integration(name: str, body: Switch):
+    if not integrations.known(name):
+        raise HTTPException(404, "no such extra")
+    integrations.switch(name, body.on)
     return integration_list()

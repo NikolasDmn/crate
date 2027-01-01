@@ -3,7 +3,6 @@ from __future__ import annotations
 import contextlib
 import logging
 import socket
-import unicodedata
 from pathlib import Path
 
 import musicbrainzngs
@@ -28,13 +27,6 @@ def split_title(raw: str) -> tuple[str | None, str]:
     return None, raw
 
 
-def spelling_key(name: str) -> str:
-    """A name without case, punctuation, spacing or Latin accents. Keeps every
-    script, unlike matching.normalize."""
-    decomposed = unicodedata.normalize("NFKD", name)
-    return "".join(c for c in decomposed.casefold() if c.isalnum() and not "\u0300" <= c <= "\u036f")
-
-
 def apply_basic_tags(track: DownloadedTrack) -> None:
     """Quick-and-dirty tag pass: title, artist, track number.
 
@@ -50,7 +42,7 @@ def apply_basic_tags(track: DownloadedTrack) -> None:
         # A dash is only an "Artist - " prefix if it names this artist;
         # otherwise it belongs to the title ("Song - Remastered").
         prefixed = parsed_artist and (
-            spelling_key(parsed_artist) == spelling_key(artist)
+            matching.normalize(parsed_artist) == matching.normalize(artist)
             or matching.artists_overlap(parsed_artist, artist)
         )
     else:
@@ -102,7 +94,7 @@ def enrich_with_musicbrainz(track: DownloadedTrack) -> None:
     if not credits:
         return
     mb_artist = credits[0].get("artist", {}).get("name")
-    if not mb_artist or spelling_key(mb_artist) != spelling_key(track.artist):
+    if not mb_artist or matching.normalize(mb_artist) != matching.normalize(track.artist):
         return
 
     try:

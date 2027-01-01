@@ -13,6 +13,7 @@ from typing import Optional
 
 import httpx
 
+from . import integrations
 from .config import settings
 from .redact import redact
 
@@ -35,7 +36,7 @@ class ChartEntry:
 
 
 def configured() -> bool:
-    return bool(settings.maloja_url.strip())
+    return integrations.active(integrations.MALOJA)
 
 
 def _get(path: str, params: dict) -> dict:
