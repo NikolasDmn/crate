@@ -21,6 +21,7 @@ import androidx.media3.session.MediaSession
 import androidx.media3.session.SessionToken
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.google.common.util.concurrent.ListenableFuture
+import crate.app.data.Recent
 import crate.app.play.PlaybackService
 import crate.app.play.PlayerWidget
 import org.junit.Assert.assertEquals
@@ -66,6 +67,30 @@ class OutsideTest {
             session.release()
             player.release()
         }
+    }
+
+    /** An album on the home screen: a tap plays it, and another one goes on with it instead of starting over. */
+    @Test
+    fun aTapOnTheHomeScreenPlaysTheAlbum() = ui.explaining {
+        ui.waitFor(hasTestTag("tab-Library"), 30_000)
+        ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.albums.orEmpty().any { it.name == "Continuous" } }
+        val library = ui.model.catalog.value!!
+        val album = library.albums.first { it.name == "Continuous" }
+        fun tap() = ui.runOnUiThread { ui.activity.startActivity(Pins.intent(ui.activity, Recent.Kind.ALBUM, album.id)) }
+        fun playing(title: String) = ui.model.player.now.value?.let { it.isPlaying && it.song.title == title } == true
+        val titles = library.songsOf(album).map { it.title }
+        // Something else is in the queue first.
+        main { ui.model.player.play(library.songs.filter { it.albumId != album.id }.take(1), 0, "Something else") }
+        ui.waitUntil("something else", 20_000) { ui.model.player.now.value?.song?.albumId.let { it != null && it != album.id } }
+        tap()
+        ui.waitUntil("its first song plays", 20_000) { playing(titles[0]) }
+        main { ui.model.player.next() }
+        ui.waitUntil("the second one plays", 20_000) { playing(titles[1]) }
+        main { ui.model.player.toggle() }
+        ui.waitUntil("paused", 10_000) { ui.model.player.now.value?.isPlaying == false }
+        tap()
+        ui.waitUntil("the second one goes on", 20_000) { playing(titles[1]) }
+        main { ui.model.player.toggle() }
     }
 
     @Test

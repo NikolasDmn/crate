@@ -8,6 +8,10 @@ All notable changes to this project are documented here. Format follows
 
 ### Added
 
+- When a song can't be played, the Android app goes on with the next one. Without
+  a connection it goes on with the next song that is on the phone.
+- An album or playlist can be put on the phone's home screen. A tap plays it, or
+  goes on with it if it played last.
 - Android Auto starts with "Shuffle all" and what was played last, groups its lists
   under headings, finds artists, has shuffle and repeat on the playing screen, and
   offers only what is on the phone when there is no connection.
@@ -164,6 +168,7 @@ All notable changes to this project are documented here. Format follows
 
 ### Fixed
 
+- A guest's search shows the songs of the library also when YouTube is slow.
 - A YouTube song could be handed to the phone while its file was still being
   written, and then did not start. It now counts as ready once it is complete.
 - Guests can add songs when accounts are on. Their browser was refused as if the

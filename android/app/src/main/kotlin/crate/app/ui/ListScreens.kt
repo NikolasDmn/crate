@@ -75,6 +75,7 @@ import crate.app.Page
 import crate.app.R
 import crate.app.SongMenu
 import crate.app.data.PhoneCopy
+import crate.app.data.Recent
 import crate.app.has
 import crate.core.Album
 import crate.core.Mix
@@ -355,7 +356,7 @@ private fun PlaylistSheet(
         SheetRow(R.drawable.ic_queue, "Add to queue") { close(); model.player.addToQueue(songs); model.say("Added to the queue") }
         if (list.editable) SheetRow(R.drawable.ic_plus, "Add songs") { close(); model.open(Page.AddSongs(list.id)) }
         if (songs.size > 1) SheetRow(R.drawable.ic_filter, "Sort") { close(); sort() }
-        if (list.editable) SheetRow(R.drawable.ic_grip, "Rename") { close(); rename() }
+        if (list.editable) SheetRow(R.drawable.ic_edit, "Rename") { close(); rename() }
         if (list.editable) SheetRow(R.drawable.ic_close, "Delete playlist") { close(); model.delete(list) }
         SheetRow(R.drawable.ic_more, "More") { more = true }
         return@Sheet
@@ -366,6 +367,10 @@ private fun PlaylistSheet(
     }
     SheetRow(R.drawable.ic_add_to_playlist, "Add to another playlist") { close(); model.adding = own }
     SheetRow(R.drawable.ic_library, "Make a copy") { close(); model.copy(list) }
+    if (own.isNotEmpty()) SheetRow(R.drawable.ic_home, "Put on home screen") {
+        close()
+        model.pin(Recent.Kind.PLAYLIST, list.id, list.name, own.firstNotNullOfOrNull { it.coverId })
+    }
     SheetRow(R.drawable.ic_share, "Share") { close(); model.sharePlaylist(list.name, own) }
     SheetRow(R.drawable.ic_download, "Export") { close(); export() }
 }

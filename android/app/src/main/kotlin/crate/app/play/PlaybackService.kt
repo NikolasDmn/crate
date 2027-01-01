@@ -84,6 +84,7 @@ class PlaybackService : MediaLibraryService() {
     private var session: MediaLibrarySession? = null
 
     private lateinit var queue: PlayQueue
+    private val recovery by lazy { Recovery(this, scope) { player } }
 
     private val shaper = Shaper()
     /** The same for the player that plays out a song's end while crossfading. */
@@ -326,6 +327,7 @@ class PlaybackService : MediaLibraryService() {
                 scope.launch { queue.goOn() }
             }
             heardMs += (passed * player.playbackParameters.speed).toLong()
+            if (heardMs > 5_000) recovery.heard()
             if (++ticks % 15 == 0) queue.save()
             // Not known for a song the server converts on the way.
             val length = player.duration.takeIf { it > 0 } ?: player.currentMediaItem?.queueEntry()?.song?.durationMs ?: 0
@@ -345,9 +347,6 @@ class PlaybackService : MediaLibraryService() {
         }
     }
 
-    private var retries = 0
-    private var again: Job? = null
-
     private inner class Listener : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
             PlayerWidget.show(this@PlaybackService, player.currentMediaItem?.queueEntry()?.song, player.isPlaying)
@@ -362,25 +361,13 @@ class PlaybackService : MediaLibraryService() {
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
-            if (playbackState == Player.STATE_READY) retries = 0
+            if (playbackState == Player.STATE_READY) recovery.loaded()
         }
 
-        // A connection lost mid-song: try again for a few minutes, so music goes on by itself. Not for longer,
-        // as music starting by itself much later would be a surprise.
-        override fun onPlayerError(error: PlaybackException) {
-            if (error.errorCode != PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED &&
-                error.errorCode != PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT
-            ) return
-            val wait = RETRY_AFTER_S.getOrNull(retries++) ?: return
-            again?.cancel()
-            again = scope.launch {
-                delay(wait * 1_000L)
-                if (player.playWhenReady && player.playerError != null) player.prepare()
-            }
-        }
+        override fun onPlayerError(error: PlaybackException) = recovery.on(error)
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-            retries = 0
+            recovery.moved()
             heardMs = 0
             counted = false
             queue.resume(reason)
@@ -701,8 +688,6 @@ class PlaybackService : MediaLibraryService() {
     }
 
     companion object {
-        private val RETRY_AFTER_S = listOf(2, 5, 10, 20, 30, 60, 60)
-
         private const val FADE_MS = 12_000L
         private const val FADE_STEPS = 24
         internal const val LONGEST_SHARED = 300

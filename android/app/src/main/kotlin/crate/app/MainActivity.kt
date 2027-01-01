@@ -57,6 +57,9 @@ class MainActivity : ComponentActivity() {
         val fresh = intent != null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0
         when (intent?.action) {
             RESUME -> return run { if (fresh && model.graph.session.value != null) model.player.resume() }
+            Pins.PLAY -> return run {
+                if (fresh) model.playPinned(intent.getStringExtra(Pins.KIND).orEmpty(), intent.getStringExtra(Pins.ID).orEmpty())
+            }
             RANDOM_ALBUM -> return run { if (fresh) model.playRandomAlbum() }
             SHUFFLE_ALL -> return run { if (fresh) model.shuffleEverything(favourites = false) }
             SHUFFLE_FAVOURITES -> return run { if (fresh) model.shuffleEverything(favourites = true) }

@@ -50,8 +50,10 @@ def encode(path, *args):
 
 
 def fetch_audio(video):
-    downloader.cache_dir().mkdir(parents=True, exist_ok=True)
-    return downloader.cached_audio(video) or encode(downloader.cache_dir() / f"{video}.m4a")
+    # Encoded elsewhere first: a file in the cache counts as ready.
+    work = downloader.cache_dir() / "fetching"
+    work.mkdir(parents=True, exist_ok=True)
+    return downloader.cached_audio(video) or encode(work / f"{video}.m4a").replace(downloader.cache_dir() / f"{video}.m4a")
 
 
 def entries(url):
