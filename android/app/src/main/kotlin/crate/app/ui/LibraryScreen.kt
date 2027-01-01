@@ -1,5 +1,8 @@
 package crate.app.ui
 
+import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
 import androidx.compose.foundation.layout.heightIn
 import crate.app.data.Recent
 import crate.core.Decade
@@ -293,11 +296,15 @@ fun ArtistLine(model: AppModel, artist: Artist) {
     }
 }
 
+private const val AT_ONCE = 5_000
+
 @Composable
 private fun Songs(model: AppModel, all: Catalog, copies: Map<String, PhoneCopy>, syncing: Boolean, order: SongOrder) {
     if (all.songs.isEmpty()) return if (syncing) Message("Loading") else Nothing(model, "songs")
     val now by model.player.now.collectAsStateWithLifecycle()
-    val songs = remember(all.songs, order) { all.songs(order) }
+    // Sorting tens of thousands of songs takes long enough to feel, so a large library is sorted off the screen's thread.
+    var songs by remember(order) { mutableStateOf(if (all.songs.size <= AT_ONCE) all.songs(order) else emptyList()) }
+    LaunchedEffect(all.songs, order) { songs = withContext(Dispatchers.Default) { all.songs(order) } }
     val state = key(order) { rememberLazyListState() }
     val scope = rememberCoroutineScope()
     val letters = remember(songs) {
@@ -308,6 +315,8 @@ private fun Songs(model: AppModel, all: Catalog, copies: Map<String, PhoneCopy>,
             else -> emptyMap()
         }
     }
+    // The list is left out until it has something in it, so that it keeps its place.
+    if (songs.isEmpty()) return Message("Loading")
     Box(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize(), state, contentPadding = PaddingValues(end = 26.dp, bottom = 20.dp)) {
             itemsIndexed(songs, key = { _, song -> song.id }) { index, song ->
