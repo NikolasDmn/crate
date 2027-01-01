@@ -24,7 +24,17 @@ val Ground: Color get() = if (pureBlack) Color.Black else Color(0xFF151413)
 val Raised = Color(0xFF23201E)
 val Paper = Color(0xFFF4F1EB)
 val Muted = Color(0xFFADA89F)
-val Accent = Color(0xFFEE6B53)
+/** The colour of switches, hearts and the one button that matters. The first is the app's own. */
+enum class Tint(val label: String, val color: Color) {
+    CORAL("Coral", Color(0xFFEE6B53)),
+    AMBER("Amber", Color(0xFFE0A13A)),
+    GREEN("Green", Color(0xFF5FB97C)),
+    BLUE("Blue", Color(0xFF5B9BE6)),
+    VIOLET("Violet", Color(0xFFA78BE8)),
+}
+
+var tint by mutableStateOf(Tint.CORAL)
+val Accent: Color get() = tint.color
 val Track = Color(0xFF34302D)
 
 val Grotesk = FontFamily(

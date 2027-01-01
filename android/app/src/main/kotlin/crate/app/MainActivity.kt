@@ -1,6 +1,8 @@
 package crate.app
 
 import crate.app.ui.pureBlack
+import crate.app.ui.Tint
+import crate.app.ui.tint
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.SideEffect
@@ -30,7 +32,10 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setContent {
             val choices by model.graph.settings.choices.collectAsStateWithLifecycle()
-            SideEffect { pureBlack = choices.black }
+            SideEffect {
+                pureBlack = choices.black
+                tint = Tint.entries.firstOrNull { it.name == choices.accent } ?: Tint.CORAL
+            }
             CrateTheme { CrateUi(model) }
         }
         if (savedInstanceState == null) take(intent)
