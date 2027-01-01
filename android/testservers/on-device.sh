@@ -12,6 +12,8 @@ adb logcat -G 32M
 adb logcat -c
 # A slow emulator's own launcher can stop answering, and its dialog then covers every screenshot.
 adb shell settings put global hide_error_dialogs 1
+# One that is up by now stays up until the launcher is gone. Android starts it again.
+adb shell am force-stop com.google.android.apps.nexuslauncher || true
 run() {
   timeout 900 adb shell am instrument -w -e class "crate.app.$1" "$app.test/androidx.test.runner.AndroidJUnitRunner" | tee "$out/$1.txt" || true
 }
