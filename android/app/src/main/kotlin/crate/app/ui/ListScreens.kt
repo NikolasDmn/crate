@@ -1,5 +1,8 @@
 package crate.app.ui
 
+import crate.core.Similar
+import crate.core.Decade
+import crate.core.Artist
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import crate.core.Catalog
@@ -408,7 +411,8 @@ fun ArtistScreen(model: AppModel, name: String) {
     if (top == null && songs.isNotEmpty()) {
         top = songs.filter { it.plays > 0 }.sortedByDescending { it.plays }.take(5)
     }
-    AlbumsPage(model, artist?.name ?: name, artist?.albums.orEmpty(), songs, top.orEmpty()) { it.year?.toString().orEmpty() }
+    val alike = remember(catalog, name) { catalog?.let { Similar.artists(it, name) }.orEmpty() }
+    AlbumsPage(model, artist?.name ?: name, artist?.albums.orEmpty(), songs, top.orEmpty(), alike) { it.year?.toString().orEmpty() }
 }
 
 @Composable
@@ -420,8 +424,16 @@ fun GenreScreen(model: AppModel, name: String) {
 }
 
 @Composable
+fun DecadeScreen(model: AppModel, start: Int) {
+    val catalog by model.catalog.collectAsStateWithLifecycle()
+    val decade = remember(catalog, start) { Decade.of(catalog?.albums.orEmpty()).firstOrNull { it.start == start } }
+    val songs = remember(decade) { decade?.albums?.flatMap { catalog?.songsOf(it).orEmpty() }.orEmpty() }
+    AlbumsPage(model, "${start}s", decade?.albums.orEmpty(), songs) { "${it.artist}, ${it.year}" }
+}
+
+@Composable
 private fun AlbumsPage(
-    model: AppModel, title: String, albums: List<Album>, songs: List<Song>, top: List<Song> = emptyList(), about: (Album) -> String,
+    model: AppModel, title: String, albums: List<Album>, songs: List<Song>, top: List<Song> = emptyList(), alike: List<Artist> = emptyList(), about: (Album) -> String,
 ) {
     val copies by model.graph.downloads.copies.collectAsStateWithLifecycle()
     val now by model.player.now.collectAsStateWithLifecycle()
@@ -456,6 +468,16 @@ private fun AlbumsPage(
                 }
             }
             items(albums, key = { it.id }) { album -> AlbumTile(album, about = about(album), onLongClick = { model.albumMenu(album) }) { model.open(Page.OfAlbum(album)) } }
+            if (alike.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
+                Column {
+                    Label("Similar artists", Modifier.padding(bottom = 6.dp), 18.sp, FontWeight.Bold)
+                    alike.forEach { artist ->
+                        Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { model.open(Page.OfArtist(artist.name)) }, Alignment.CenterStart) {
+                            Label(artist.name, size = 16.sp)
+                        }
+                    }
+                }
+            }
         }
     }
 }

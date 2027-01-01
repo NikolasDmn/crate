@@ -2,6 +2,7 @@ package crate.app.ui
 
 import androidx.compose.foundation.layout.heightIn
 import crate.app.data.Recent
+import crate.core.Decade
 import crate.core.playlists
 import crate.core.artists
 import crate.core.ArtistOrder
@@ -323,11 +324,19 @@ private fun Songs(model: AppModel, all: Catalog, copies: Map<String, PhoneCopy>,
 @Composable
 private fun Genres(model: AppModel, all: Catalog) {
     if (all.genres.isEmpty()) return Nothing(model, "genres")
+    val decades = remember(all) { Decade.of(all.albums) }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 20.dp)) {
         items(all.genres, key = { it.name }) { genre ->
             val count = genre.albums.size
             Line(genre.name, if (count == 1) "1 album" else "$count albums", { model.open(Page.OfGenre(genre.name)) }) {
                 CoverArt(genre.albums.firstNotNullOfOrNull { it.coverId })
+            }
+        }
+        if (decades.isNotEmpty()) item { Heading("Decades") }
+        items(decades, key = { "decade ${it.start}" }) { decade ->
+            val count = decade.albums.size
+            Line(decade.label, if (count == 1) "1 album" else "$count albums", { model.open(Page.OfDecade(decade.start)) }) {
+                CoverArt(decade.albums.firstNotNullOfOrNull { it.coverId })
             }
         }
     }

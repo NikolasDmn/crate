@@ -44,6 +44,17 @@ object Similar {
         return picked
     }
 
+    /** Artists tagged with the same genres as [name], closest first. */
+    fun artists(library: Catalog, name: String, count: Int = 8): List<Artist> {
+        val genres = library.songs.filter { it.genre != null }.groupBy { it.albumArtist.lowercase() }.mapValues { (_, songs) ->
+            songs.groupingBy { it.genre!!.lowercase() }.eachCount().mapValues { it.value.toDouble() / songs.size }
+        }
+        val mine = genres[name.lowercase()] ?: return emptyList()
+        return library.artists.filterNot { it.name.equals(name, ignoreCase = true) }
+            .map { artist -> artist to genres[artist.name.lowercase()].orEmpty().entries.sumOf { minOf(it.value, mine[it.key] ?: 0.0) } }
+            .filter { it.second > 0 }.sortedByDescending { it.second }.take(count).map { it.first }
+    }
+
     private fun name(song: Song) = Catalog.plain(song.title) + "\n" + song.artist.lowercase()
 
     private const val PER_ALBUM = 2

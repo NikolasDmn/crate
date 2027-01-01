@@ -58,6 +58,7 @@ sealed interface Page {
     data class OfPlaylist(val id: String) : Page
     data class OfArtist(val name: String) : Page
     data class OfGenre(val name: String) : Page
+    data class OfDecade(val start: Int) : Page
     data class AddSongs(val playlistId: String) : Page
     data object Sound : Page
     data class OfMix(val mix: Mix) : Page
