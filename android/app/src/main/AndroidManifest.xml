@@ -69,6 +69,11 @@
             </intent-filter>
         </service>
 
+        <service
+            android:name=".play.GuestService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
+
         <!-- Android Auto -->
         <meta-data
             android:name="com.google.android.gms.car.application"

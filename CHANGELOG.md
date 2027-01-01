@@ -8,6 +8,9 @@ All notable changes to this project are documented here. Format follows
 
 ### Added
 
+- The phone goes on answering guests while the music is paused and the screen is
+  off. A notification shows that the page is open and can close it. It closes by
+  itself after 12 hours.
 - Songs that were added to the queue by hand or by guests stay next when
   something else is played. Before, a new album or playlist threw them away.
 - The listening history shows the top songs, albums and artists of last month.
