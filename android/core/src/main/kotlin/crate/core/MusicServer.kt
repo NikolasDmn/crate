@@ -54,6 +54,8 @@ interface MusicServer {
 
     suspend fun setFavourite(songId: String, favourite: Boolean)
 
+    suspend fun setAlbumFavourite(albumId: String, favourite: Boolean)
+
     /** Counts a play that happened at [atMs], which can be long ago. */
     suspend fun reportPlay(songId: String, atMs: Long)
 

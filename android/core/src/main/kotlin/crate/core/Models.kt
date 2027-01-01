@@ -13,6 +13,7 @@ data class Album(
     val genre: String? = null,
     /** When the server first saw it, in milliseconds. */
     val added: Long = 0,
+    val favourite: Boolean = false,
 )
 
 @Serializable

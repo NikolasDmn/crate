@@ -2,6 +2,7 @@ package crate.core
 
 import kotlinx.coroutines.runBlocking
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -137,6 +138,25 @@ class LibraryStoreTest {
         assertTrue(store.catalog.value!!.song("a")!!.favourite)
     }
 
+    @Test fun `a heart on an album waits for the server and reads no songs again`() {
+        val store = store()
+        store.sync()
+        server.offline = true
+        store.setAlbumFavourite("one", true)
+        assertTrue(store.catalog.value!!.album("one")!!.favourite)
+        server.offline = false
+        store.sync()
+        store.sync()
+        assertEquals(setOf("one"), server.heartedAlbums)
+        assertTrue(store.waiting.value.isEmpty)
+        assertTrue(store.catalog.value!!.album("one")!!.favourite)
+        // Hearted elsewhere and taken back there.
+        server.heartedAlbums.clear()
+        store.sync()
+        assertFalse(store.catalog.value!!.album("one")!!.favourite)
+        assertEquals(1, server.fullReads)
+    }
+
     @Test fun `every song is only read again when albums changed or a day has passed`() {
         val store = store()
         repeat(3) { store.sync() }
@@ -169,7 +189,7 @@ class LibraryStoreTest {
 
         override val session = Session(ServerKind.SUBSONIC, "https://x/", "x", "x", token = "t", deviceId = "d")
         override val authHeader = null
-        override suspend fun albums() = online { listOf(Album("one", "One", "Artist", songCount = 6)) }
+        override suspend fun albums() = online { listOf(Album("one", "One", "Artist", songCount = 6, favourite = "one" in heartedAlbums)) }
         override suspend fun songs(album: Album) = allSongs()
         override suspend fun allSongs() = online { fullReads++; songs.map { it.copy(favourite = it.id in favourites) } }
         override suspend fun playlists(known: List<Playlist>) = online { lists.map { (id, list) -> Playlist(id, list.first, list.second) } }
@@ -181,6 +201,10 @@ class LibraryStoreTest {
         override suspend fun writePlaylist(id: String, songIds: List<String>) = online {
             lists[id] = lists.getValue(id).first to songIds
             onWrite()
+        }
+        val heartedAlbums = mutableSetOf<String>()
+        override suspend fun setAlbumFavourite(albumId: String, favourite: Boolean) {
+            online { if (favourite) heartedAlbums += albumId else heartedAlbums -= albumId }
         }
         override suspend fun favouriteSongs() = online { favourites.toSet() }
         override suspend fun setFavourite(songId: String, favourite: Boolean) {

@@ -101,6 +101,10 @@ class SubsonicServer(override val session: Session, private val http: OkHttpClie
         call(if (favourite) "star" else "unstar", "id" to songId)
     }
 
+    override suspend fun setAlbumFavourite(albumId: String, favourite: Boolean) {
+        call(if (favourite) "star" else "unstar", "albumId" to albumId)
+    }
+
     override suspend fun reportPlay(songId: String, atMs: Long) {
         call("scrobble", "id" to songId, "time" to "$atMs", "submission" to "true")
     }
@@ -149,6 +153,7 @@ class SubsonicServer(override val session: Session, private val http: OkHttpClie
         songCount = int("songCount") ?: 0,
         genre = str("genre"),
         added = time("created"),
+        favourite = str("starred") != null,
     )
 
     private fun JsonObject.toSong(album: Album?) = Song(

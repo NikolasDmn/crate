@@ -76,6 +76,9 @@ class JellyfinServer(
         send(if (favourite) "POST" else "DELETE", url("UserFavoriteItems/$songId", "userId" to session.userId))
     }
 
+    // Jellyfin hearts an album the same way as a song.
+    override suspend fun setAlbumFavourite(albumId: String, favourite: Boolean) = setFavourite(albumId, favourite)
+
     override suspend fun reportPlay(songId: String, atMs: Long) {
         send("POST", url("UserPlayedItems/$songId", "userId" to session.userId, "datePlayed" to Instant.ofEpochMilli(atMs).toString()))
     }
@@ -167,6 +170,7 @@ class JellyfinServer(
         songCount = int("ChildCount") ?: 0,
         genre = genre(),
         added = time("DateCreated"),
+        favourite = obj("UserData")?.bool("IsFavorite") ?: false,
     )
 
     private fun JsonObject.genre() = ((this["Genres"] as? JsonArray)?.firstOrNull() as? JsonPrimitive)?.content

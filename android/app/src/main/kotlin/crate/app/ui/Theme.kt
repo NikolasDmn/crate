@@ -1,5 +1,8 @@
 package crate.app.ui
 
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
@@ -15,7 +18,9 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.sp
 import crate.app.R
 
-val Ground = Color(0xFF151413)
+/** Set from the settings: a screen that is off where nothing is drawn. */
+var pureBlack by mutableStateOf(false)
+val Ground: Color get() = if (pureBlack) Color.Black else Color(0xFF151413)
 val Raised = Color(0xFF23201E)
 val Paper = Color(0xFFF4F1EB)
 val Muted = Color(0xFFADA89F)

@@ -9,6 +9,7 @@ enum class Mix(val label: String) {
     FORGOTTEN("Not heard lately"),
     UNHEARD("Never played"),
     EVERYTHING("Everything"),
+    NEWEST("Newest songs"),
 }
 
 /** What the first page can show, best first in every row. A row that would look empty is left out by [Home.of]. */
@@ -19,6 +20,7 @@ data class Home(
     val forgotten: List<Album> = emptyList(),
     val unheard: List<Album> = emptyList(),
     val artists: List<Artist> = emptyList(),
+    val hearted: List<Album> = emptyList(),
 ) {
     companion object {
         private const val DAY = 24 * 3600_000L
@@ -39,6 +41,7 @@ data class Home(
                 // Only worth telling apart once something was played.
                 if (heard.isNotEmpty()) put(Mix.UNHEARD, songs.filter { it.plays == 0 }.shuffled(chance()).take(MIX))
                 put(Mix.EVERYTHING, songs)
+                put(Mix.NEWEST, songs.filter { it.added > 0 }.sortedByDescending { it.added }.take(MIX))
             }.filterValues { it.size >= FEWEST }
 
             class Listened(val album: Album, songs: List<Song>) {
@@ -53,6 +56,7 @@ data class Home(
             val byArtist = heard.groupBy { it.albumArtist.lowercase() }.mapValues { (_, mine) -> mine.sumOf { it.plays } }
             return Home(
                 mixes = mixes,
+                hearted = albums.filter { it.album.favourite }.map { it.album }.sortedBy { Catalog.sortName(it.name) },
                 played = row(albums.filter { it.last > 0 }.sortedByDescending { it.last }),
                 // The songs of a new library may still be on their way.
                 added = if (library.songs.isEmpty()) library.albums.sortedByDescending { it.added }.take(ROW)

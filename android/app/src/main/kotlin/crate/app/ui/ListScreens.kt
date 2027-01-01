@@ -165,6 +165,14 @@ fun AlbumScreen(model: AppModel, album: Album) {
             Actions({ model.playAlbum(album, songs, shuffle = true) }, { model.playAlbum(album, songs) }, "Play album") {
                 DownloadButton(model, album.name, songs, copies)
                 IconButton(R.drawable.ic_add_to_playlist, "Add album to playlist", { model.adding = songs }, Modifier.padding(start = 4.dp))
+                val library by model.catalog.collectAsStateWithLifecycle()
+                library?.album(album.id)?.let {
+                    IconButton(
+                        if (it.favourite) R.drawable.ic_heart_full else R.drawable.ic_heart,
+                        if (it.favourite) "Remove album from favourites" else "Add album to favourites",
+                        { model.favouriteAlbum(album.id) }, Modifier.padding(start = 4.dp),
+                    )
+                }
             }
         } else {
             item {
@@ -265,6 +273,7 @@ fun PlaylistScreen(model: AppModel, id: String) {
                         if (list.editable && list.songIds.size > list.songIds.toSet().size) {
                             DropdownMenuItem({ Label("Remove duplicates") }, { menu = false; model.removeDuplicates(list) })
                         }
+                        DropdownMenuItem({ Label("Make a copy") }, { menu = false; model.copy(list) })
                         DropdownMenuItem({ Label("Export") }, { menu = false; export.launch("${list.name}.m3u8") })
                         DropdownMenuItem({ Label("Earlier versions") }, { menu = false; history = true })
                     }
