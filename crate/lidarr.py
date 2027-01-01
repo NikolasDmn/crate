@@ -11,6 +11,7 @@ from typing import Optional
 
 import httpx
 
+from . import integrations
 from .config import settings
 
 log = logging.getLogger(__name__)
@@ -23,7 +24,7 @@ class LidarrError(Exception):
 
 
 def configured() -> bool:
-    return bool(settings.lidarr_url.strip() and settings.lidarr_api_key.strip())
+    return integrations.active(integrations.LIDARR)
 
 
 def _call(method: str, path: str, *, params: Optional[dict] = None, body=None):

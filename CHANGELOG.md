@@ -8,6 +8,9 @@ All notable changes to this project are documented here. Format follows
 
 ### Added
 
+- Every extra has a switch on the web page: YouTube, swapping for library copies,
+  Maloja, Lidarr, daily mixes and Discord. What a server already uses stays on.
+- `python3 -m crate.ytdlp_update undo` takes a yt-dlp update back.
 - Guests can add songs to the queue of the Android app. They scan a code and use
   a page on crate, without an account and on any network that reaches it. The
   phone searches and decides, and crate keeps nothing of it. A login page in
@@ -124,6 +127,11 @@ All notable changes to this project are documented here. Format follows
 
 ### Removed
 
+- The player and the recommendations on the web page. The page is for looking
+  after the library; the Android app plays it.
+- `JELLYFIN_PATH_FROM` and `JELLYFIN_PATH_TO`, which nothing used any more.
+- The migration from 0.2 and `crate migrate`. A folder from 0.2 needs version
+  0.4.0 to run once first. Until then crate starts but doesn't sync.
 - The classic page. `/classic` now leads to the main page, which has everything
   it did except the shelf's filter and sort: swapping downloads for library copies
   (its `reconcile` button) is **Library copies** on the Playlists tab, and the
@@ -131,6 +139,12 @@ All notable changes to this project are documented here. Format follows
 
 ### Changed
 
+- A song that left a YouTube playlist is taken off only when two readings in a row
+  agree that it is gone.
+- A new yt-dlp has to fetch a song before it is used, and the one before is kept.
+- Swapping downloads for library copies starts off on a new install.
+- Titles and artists are compared the same way everywhere, in any script. Greek,
+  Cyrillic and Japanese names used to count as empty in some places.
 - The Android app is tidier. Sound has one button in the player, settings are in
   five groups, menus start short with "More" for the rest, and Home begins with
   four rows that can be changed. Phones with their own choice of rows keep it.

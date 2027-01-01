@@ -20,7 +20,7 @@ from typing import Optional
 
 import musicbrainzngs
 
-from . import db, fingerprint, lidarr, media, reconcile, trash, upgrades
+from . import db, fingerprint, lidarr, matching, media, reconcile, trash, upgrades
 from .config import settings
 
 log = logging.getLogger(__name__)
@@ -107,7 +107,7 @@ def resolve(title: str, artist: str, duration_ms: Optional[int]) -> Resolution:
     for rec in result.get("recording-list") or []:
         if int(rec.get("ext:score", 0)) < MB_SCORE_MIN:
             continue
-        if upgrades.norm_title(rec.get("title")) != upgrades.norm_title(title):
+        if matching.normalize_title(rec.get("title")) != matching.normalize_title(title):
             continue
         credits = _credit_names(rec)
         if not credits or not upgrades._artist_match(artist, [n for _, n in credits]):
@@ -170,7 +170,7 @@ def _library_has_lossless(row: dict) -> bool:
         for lib in db.library_fingerprints_near(conn, row["duration_ms"], settings.match_duration_tolerance_ms):
             if (
                 (lib["container"] or "").lower() in reconcile.LOSSLESS
-                and upgrades.norm_title(lib["title"]) == upgrades.norm_title(row["title"])
+                and matching.normalize_title(lib["title"]) == matching.normalize_title(row["title"])
                 and upgrades._artist_match(row["artist"], [lib["artist"] or ""])
             ):
                 return True

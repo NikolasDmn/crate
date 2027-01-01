@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import logging
 import re
 import sqlite3
@@ -43,28 +44,14 @@ _POOL_ID_RE = re.compile(r"\[([^\[\]]+)\]$")
 
 log = logging.getLogger(__name__)
 
-# Set when the startup migration fails. While this is set, crate refuses to
-# sync: an unmigrated install has an empty pool_tracks, so syncing would
-# serve empty playlists and then re-download the entire library into the
-# pool while the old folders sit orphaned. Failing loudly beats that.
-_migration_error: str | None = None
-
-
-def set_migration_error(message: str | None) -> None:
-    global _migration_error
-    _migration_error = message
-
-
-def migration_error() -> str | None:
-    return _migration_error
-
-
-def _require_migrated() -> None:
-    if _migration_error:
-        raise RuntimeError(
-            f"refusing to sync: storage migration did not complete ({_migration_error}). "
-            "Fix the underlying problem and restart, or run 'crate migrate --rollback'."
-        )
+def _require_current() -> None:
+    """Crate 0.2 kept its songs in another way, which 0.3 and 0.4 knew how to
+    move. Syncing on top of it would empty playlists and download everything again."""
+    with db.get_conn() as conn:
+        if db.legacy_tracks_present(conn):
+            raise RuntimeError(
+                "this music folder is from crate 0.2. Run version 0.4.0 once to bring it up to date, then this one."
+            )
 
 
 # Guards against two overlapping pulls for the same playlist (e.g. a manual
@@ -312,6 +299,20 @@ def _resolve_from_library(entries: list) -> dict[str, int]:
     return resolved
 
 
+def tidy_up() -> None:
+    """Small repairs to what earlier versions left, before anything syncs."""
+    try:
+        _require_current()
+    except RuntimeError as exc:
+        log.error("nothing will sync: %s", exc)
+        return
+    for step in (backfill_pool_metadata, fix_hidden_pool_files, m3u.rewrite_missing_bom, backfill_pool_markers):
+        try:
+            step()
+        except Exception:  # noqa: BLE001 -- one that fails must not stop crate, or the others
+            log.exception("start-up repair %s failed", step.__name__)
+
+
 def backfill_pool_metadata() -> int:
     """Fill in artist/duration for pool rows that lack them, from the files.
 
@@ -547,16 +548,38 @@ def _keep_manual(conn, slug: str, items: list[dict]) -> None:
             items.append(kept)
 
 
+def _gone_twice(conn, slug: str, items: list[dict], entries: list) -> list[dict]:
+    """`items`, with the songs back in that the source listed before and doesn't
+    now, unless the reading before this one missed them too. YouTube sometimes
+    answers with part of a playlist, and that must not take songs off it."""
+    def key(i: dict) -> str:
+        return i.get("video_id") or f"external {i['external_id']}"
+
+    listed = {e.video_id for e in entries if e.video_id}
+    have = {key(i) for i in items}
+    missed = set(json.loads(db.get_meta(conn, f"missed:{slug}") or "[]"))
+    now_missing = []
+    for place, row in enumerate(db.playlist_items_for(conn, slug)):
+        if row["manual"] or key(row) in have:
+            continue
+        # The same song may have moved to a library copy, or back.
+        videos = {row["video_id"]} if row["video_id"] else db.videos_linked_to(conn, row["external_id"])
+        if videos & listed:
+            continue
+        if key(row) not in missed:
+            now_missing.append(key(row))
+            items.insert(min(place, len(items)), {k: row[k] for k in ("source", "video_id", "external_id", "added_at")})
+    db.set_meta(conn, f"missed:{slug}", json.dumps(now_missing))
+    return items
+
+
 def _sync_membership(slug: str, entries: list, external: dict[str, int] | None = None) -> int:
     """Rebuild a playlist's membership from the live source playlist order.
 
     Membership is derived from the source playlist, not from what happened
     to download this run -- that's what lets a song already sitting in the
     pool (fetched for some other playlist) join this one with no download
-    at all.
-
-    Entries crate can't resolve to anything are dropped from the playlist
-    but leave the pool untouched.
+    at all. A song leaves once two readings in a row don't list it.
     """
     external = external or {}
     with db.get_conn() as conn:
@@ -568,8 +591,7 @@ def _sync_membership(slug: str, entries: list, external: dict[str, int] | None =
                 items.append({"source": "pool", "video_id": entry.video_id})
             elif entry.video_id in external:
                 items.append({"source": "external", "external_id": external[entry.video_id]})
-        # Songs added by hand survive a sync, after what the source lists.
-        # A song the source now lists itself is not kept twice.
+        items = _gone_twice(conn, slug, items, entries)
         _keep_manual(conn, slug, items)
         db.replace_playlist_items(conn, slug, items)
     return len(items)
@@ -649,6 +671,59 @@ class GeneratedItem:
     server_path: str | None = None
 
 
+def _fill(
+    slug: str,
+    title: str,
+    *,
+    read: Callable[[], list],
+    download: Callable[[list, dict[str, int]], BatchResult],
+    arrange: Callable[[list, dict[str, int]], object],
+    followed: bool,
+) -> RunResult:
+    """One run of a playlist, whoever decides what is on it: `read` what it
+    should hold, `download` what neither the pool nor the user's own library
+    has, `arrange` its songs, and tell the media server. The outcome goes to
+    the run log, a failure too."""
+    with _lock_for(slug):
+        with db.get_conn() as conn:
+            run_id = db.start_run(conn, slug)
+        batch, error = BatchResult(tracks=[], skipped=0, failed=0), None
+        try:
+            entries = read()
+            # Ask the user's own library first. Anything it already has is
+            # marked in the download archive so yt-dlp skips it entirely --
+            # the playlist then points at their copy instead.
+            external = _resolve_from_library(entries)
+            with pool_lock():
+                for video_id in external:
+                    add_to_archive(video_id)
+                batch = download(entries, external)
+                finish_downloads(batch)
+                # Still locked, so no prune sees the new files as unused.
+                adopt_server_additions(slug)
+                arrange(entries, external)
+            if followed and settings.prune_removed:
+                _gc_orphan_pool_tracks()
+            with db.get_conn() as conn:
+                paths = [Path(r["path"]) for r in db.playlist_items_for(conn, slug) if r["path"]]
+            write_playlist_cover(slug, paths)
+            m3u.regenerate(slug)
+            media.trigger_scan()
+        except Exception as exc:  # noqa: BLE001 -- surfaced via run log / job status
+            log.exception("filling playlist %s failed", slug)
+            batch, error = BatchResult(tracks=[], skipped=0, failed=0), str(exc)
+        with db.get_conn() as conn:
+            if error:
+                db.finish_run(conn, run_id, error=error)
+            else:
+                db.finish_run(conn, run_id, added=len(batch.tracks), skipped=batch.skipped, failed=batch.failed)
+            if followed:
+                db.touch_last_checked(conn, slug)
+    return RunResult(
+        slug=slug, title=title, added=len(batch.tracks), skipped=batch.skipped, failed=batch.failed, error=error
+    )
+
+
 def pull_generated(
     slug: str, title: str, items: list[GeneratedItem], *, on_progress: Optional[ProgressCallback] = None
 ) -> RunResult:
@@ -660,7 +735,7 @@ def pull_generated(
     library has it, and downloaded otherwise. Pruning is left to the caller,
     so a song moving between two generated playlists isn't deleted on the way.
     """
-    _require_migrated()
+    _require_current()
     with db.get_conn() as conn:
         existing = db.get_playlist_by_slug(conn, slug)
         if existing is None:
@@ -668,72 +743,44 @@ def pull_generated(
         elif existing.title != title:
             conn.execute("UPDATE playlists SET title = ? WHERE slug = ?", (title, slug))
 
-    with _lock_for(slug):
+    def read() -> list:
+        return [
+            PlaylistEntry(video_id=i.video_id, title=i.title, index=n, duration_ms=i.duration_ms, artist=i.artist)
+            for n, i in enumerate(items, start=1)
+            if i.video_id
+        ]
+
+    def download(entries: list, external: dict[str, int]) -> BatchResult:
         with db.get_conn() as conn:
-            run_id = db.start_run(conn, slug)
-        batch = BatchResult(tracks=[], skipped=0, failed=0)
-        try:
-            entries = [
-                PlaylistEntry(
-                    video_id=i.video_id,
-                    title=i.title,
-                    index=n,
-                    duration_ms=i.duration_ms,
-                    artist=i.artist,
-                )
-                for n, i in enumerate(items, start=1)
-                if i.video_id
+            wanted = [
+                e.video_id
+                for e in entries
+                if e.video_id not in external and db.get_pool_track(conn, e.video_id) is None
             ]
-            # Same rule as a synced playlist: the user's own copy wins.
-            external = _resolve_from_library(entries)
-            with pool_lock():
-                for video_id in external:
-                    add_to_archive(video_id)
-                with db.get_conn() as conn:
-                    wanted = [
-                        e.video_id
-                        for e in entries
-                        if e.video_id not in external and db.get_pool_track(conn, e.video_id) is None
-                    ]
-                batch = download_videos(wanted, on_progress=on_progress)
-                finish_downloads(batch)
-                # Still locked, so no prune sees the new files as unused.
-                adopt_server_additions(slug)
-                with db.get_conn() as conn:
-                    members = []
-                    for i in items:
-                        if i.item_id:
-                            external_id = db.upsert_external_track(
-                                conn,
-                                server_item_id=i.item_id,
-                                server_path=i.server_path or "",
-                                title=i.title,
-                                artist=i.artist,
-                                duration_ms=i.duration_ms,
-                            )
-                            members.append({"source": "external", "external_id": external_id})
-                        elif i.video_id and db.get_pool_track(conn, i.video_id) is not None:
-                            members.append({"source": "pool", "video_id": i.video_id})
-                        elif i.video_id and i.video_id in external:
-                            members.append({"source": "external", "external_id": external[i.video_id]})
-                    _keep_manual(conn, slug, members)
-                    db.replace_playlist_items(conn, slug, members)
-                    paths = [Path(r["path"]) for r in db.playlist_items_for(conn, slug) if r["path"]]
-            write_playlist_cover(slug, paths)
-            m3u.regenerate(slug)
-            media.trigger_scan()
-        except Exception as exc:  # noqa: BLE001 -- surfaced via run log
-            log.exception("generated playlist %s failed", slug)
-            with db.get_conn() as conn:
-                db.finish_run(conn, run_id, error=str(exc))
-            return RunResult(slug=slug, title=title, added=0, error=str(exc))
+        return download_videos(wanted, on_progress=on_progress)
+
+    def arrange(entries: list, external: dict[str, int]) -> None:
         with db.get_conn() as conn:
-            db.finish_run(
-                conn, run_id, added=len(batch.tracks), skipped=batch.skipped, failed=batch.failed
-            )
-    return RunResult(
-        slug=slug, title=title, added=len(batch.tracks), skipped=batch.skipped, failed=batch.failed
-    )
+            members = []
+            for i in items:
+                if i.item_id:
+                    external_id = db.upsert_external_track(
+                        conn,
+                        server_item_id=i.item_id,
+                        server_path=i.server_path or "",
+                        title=i.title,
+                        artist=i.artist,
+                        duration_ms=i.duration_ms,
+                    )
+                    members.append({"source": "external", "external_id": external_id})
+                elif i.video_id and db.get_pool_track(conn, i.video_id) is not None:
+                    members.append({"source": "pool", "video_id": i.video_id})
+                elif i.video_id and i.video_id in external:
+                    members.append({"source": "external", "external_id": external[i.video_id]})
+            _keep_manual(conn, slug, members)
+            db.replace_playlist_items(conn, slug, members)
+
+    return _fill(slug, title, read=read, download=download, arrange=arrange, followed=False)
 
 
 def _resolve_slug(conn, yt_id: str, title: str, owner: str = "") -> str:
@@ -765,7 +812,7 @@ def pull_playlist(
     exists (an ad-hoc pull from a pasted url) use this to attach the job to
     its playlist right away, so a page reload mid-download can find it.
     """
-    _require_migrated()
+    _require_current()
     info = probe_playlist(url)
 
     with db.get_conn() as conn:
@@ -779,67 +826,25 @@ def pull_playlist(
     if on_slug_resolved:
         on_slug_resolved(slug)
 
-    with _lock_for(slug):
+    def read() -> list:
+        entries = list_playlist_entries(url)
+        # Membership is rebuilt wholesale from this listing, so an empty
+        # response would silently empty the playlist. A transient YouTube
+        # failure must never look like "the user deleted everything".
         with db.get_conn() as conn:
-            run_id = db.start_run(conn, slug)
-
-        try:
-            entries = list_playlist_entries(url)
-
-            # Membership is rebuilt wholesale from this listing, so an empty
-            # or truncated response would silently empty the playlist. A
-            # transient YouTube failure must never look like "the user
-            # deleted everything".
-            with db.get_conn() as conn:
-                existing_count = len(db.playlist_items_for(conn, slug))
-            if not entries and existing_count:
-                raise ValueError(
-                    f"source playlist listed 0 entries but {slug!r} currently has "
-                    f"{existing_count} -- refusing to empty it on a possibly transient failure"
-                )
-
-            # Ask the user's own library first. Anything it already has is
-            # marked in the download archive so yt-dlp skips it entirely --
-            # the playlist then points at their copy instead.
-            backfill_video_links(slug, entries)
-            external = _resolve_from_library(entries)
-
-            with pool_lock():
-                for video_id in external:
-                    add_to_archive(video_id)
-                batch = download_new_tracks(url, on_progress=on_progress)
-                finish_downloads(batch)
-                # Still locked, so no prune sees the new files as unused.
-                adopt_server_additions(slug)
-                _sync_membership(slug, entries, external)
-
-            if settings.prune_removed:
-                _gc_orphan_pool_tracks()
-
-            with db.get_conn() as conn:
-                paths = [Path(r["path"]) for r in db.playlist_items_for(conn, slug) if r["path"]]
-            write_playlist_cover(slug, paths)
-            m3u.regenerate(slug)
-            media.trigger_scan()
-        except Exception as exc:  # noqa: BLE001 -- surfaced via run log / job status
-            log.exception("pull failed for playlist %s", slug)
-            with db.get_conn() as conn:
-                db.finish_run(conn, run_id, error=str(exc))
-                db.touch_last_checked(conn, slug)
-            return RunResult(slug=slug, title=info.title, added=0, error=str(exc))
-
-        with db.get_conn() as conn:
-            db.finish_run(
-                conn, run_id, added=len(batch.tracks), skipped=batch.skipped, failed=batch.failed
+            existing_count = len(db.playlist_items_for(conn, slug))
+        if not entries and existing_count:
+            raise ValueError(
+                f"source playlist listed 0 entries but {slug!r} currently has "
+                f"{existing_count} -- refusing to empty it on a possibly transient failure"
             )
-            db.touch_last_checked(conn, slug)
+        backfill_video_links(slug, entries)
+        return entries
 
-    return RunResult(
-        slug=slug,
-        title=info.title,
-        added=len(batch.tracks),
-        skipped=batch.skipped,
-        failed=batch.failed,
+    return _fill(
+        slug, info.title, read=read, followed=True,
+        download=lambda entries, external: download_new_tracks(url, on_progress=on_progress),
+        arrange=lambda entries, external: _sync_membership(slug, entries, external),
     )
 
 

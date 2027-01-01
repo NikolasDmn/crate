@@ -151,12 +151,8 @@ class MediaServer(Protocol):
     def album_detail(self, album_id: str) -> tuple[Album, list[Track]]:
         """An album and its songs in disc and track order."""
 
-    async def open_stream(self, item_id: str, range_header: str | None):
-        """Open the original audio for the browser. Returns (response,
-        client); the caller closes both."""
-
-    async def open_art(self, item_id: str, range_header: str | None):
-        """Same, for cover art, sized for the listen page."""
+    def picture(self, item_id: str) -> tuple[bytes, str] | None:
+        """A cover and its type, sized for the web page. None without one."""
 
     def stream_request(self, item_id: str) -> tuple[str, dict, dict]:
         """(url, headers, params) for a plain GET of the original audio,
@@ -267,12 +263,8 @@ def album_detail(album_id: str) -> tuple[Album, list[Track]]:
     return backend().album_detail(album_id)
 
 
-async def open_stream(item_id: str, range_header: str | None):
-    return await backend().open_stream(item_id, range_header)
-
-
-async def open_art(item_id: str, range_header: str | None):
-    return await backend().open_art(item_id, range_header)
+def picture(item_id: str) -> tuple[bytes, str] | None:
+    return backend().picture(item_id)
 
 
 def stream_request(item_id: str) -> tuple[str, dict, dict]:

@@ -12,20 +12,12 @@
 </head>
 <body>
   <main id="views">
-    <section id="view-search" class="view">
+    <section id="view-playlists" class="view">
       <header class="brand">
         <img src="/static/icon.svg" alt="" width="18" height="18">
         <span class="wordmark">CRATE</span>
-        <span class="tagline">search, play, keep<span class="cursor">_</span></span>
+        <span class="tagline">your playlists<span class="cursor">_</span></span>
       </header>
-      <form id="search-form" role="search">
-        <div class="slot"><input id="q" type="search" placeholder="songs, albums, artists" autocomplete="off" autocapitalize="off" enterkeyhint="search" aria-label="Search"></div>
-      </form>
-      <div id="results"><p class="hint">Search your library.</p></div>
-    </section>
-
-    <section id="view-playlists" class="view" hidden>
-      <header class="top"><h1>Playlists</h1></header>
       <button id="upgrades-alert" class="hint warn alert" hidden></button>
       <form id="import-form" class="slot import" hidden>
         <input id="import-url" type="text" inputmode="url" autocapitalize="off" placeholder="paste a youtube playlist link&hellip;" autocomplete="off" aria-label="YouTube playlist link">
@@ -37,6 +29,14 @@
       <p class="foot" id="account" hidden>Signed in as <span id="account-name"></span> <button type="button" class="ghost" id="sign-out">Sign out</button></p>
     </section>
 
+    <section id="view-search" class="view" hidden>
+      <header class="top"><h1>Add songs</h1></header>
+      <form id="search-form" role="search">
+        <div class="slot"><input id="q" type="search" placeholder="songs, albums, artists" autocomplete="off" autocapitalize="off" enterkeyhint="search" aria-label="Search"></div>
+      </form>
+      <div id="results"><p class="hint">Search your library.</p></div>
+    </section>
+
     <section id="view-activity" class="view" hidden>
       <header class="top"><h1>Activity</h1></header>
       <div id="queue"></div>
@@ -45,54 +45,18 @@
 
   <section id="detail" class="detail" hidden></section>
 
-  <div id="mini" class="mini" hidden>
-    <button class="mini-open" id="mini-open" aria-label="Open player">
-      <img id="mini-art" alt="" class="art">
-      <span class="mini-text"><b id="mini-title"></b><span id="mini-artist"></span></span>
-    </button>
-    <button class="icon-btn desk" id="mini-prev" aria-label="Previous"><svg viewBox="0 0 24 24"><path d="M6 6h2v12H6V6Zm3.5 6L18 6v12l-8.5-6Z"/></svg></button>
-    <button class="icon-btn" id="mini-toggle" aria-label="Play or pause"></button>
-    <button class="icon-btn desk" id="mini-next" aria-label="Next"><svg viewBox="0 0 24 24"><path d="M16 6h2v12h-2V6ZM6 6l8.5 6L6 18V6Z"/></svg></button>
-    <div class="mini-progress"><i id="mini-bar"></i></div>
-  </div>
-
   <nav id="nav" class="nav">
     <div class="nav-brand"><img src="/static/icon.svg" alt="" width="18" height="18"><span class="wordmark">CRATE</span></div>
-    <button data-view="search" class="on" aria-current="page"><svg viewBox="0 0 24 24"><path d="M10 4a6 6 0 1 0 3.7 10.7l4.8 4.8 1.4-1.4-4.8-4.8A6 6 0 0 0 10 4Zm0 2a4 4 0 1 1 0 8 4 4 0 0 1 0-8Z"/></svg><span>Search</span></button>
-    <button data-view="playlists"><svg viewBox="0 0 24 24"><path d="M4 6h12v2H4V6Zm0 5h12v2H4v-2Zm0 5h8v2H4v-2Zm13-5v6.3a3 3 0 1 0 2 2.7V8h3V6h-5v5Z"/></svg><span>Playlists</span></button>
+    <button data-view="playlists" class="on" aria-current="page"><svg viewBox="0 0 24 24"><path d="M4 6h12v2H4V6Zm0 5h12v2H4v-2Zm0 5h8v2H4v-2Zm13-5v6.3a3 3 0 1 0 2 2.7V8h3V6h-5v5Z"/></svg><span>Playlists</span></button>
+    <button data-view="search"><svg viewBox="0 0 24 24"><path d="M10 4a6 6 0 1 0 3.7 10.7l4.8 4.8 1.4-1.4-4.8-4.8A6 6 0 0 0 10 4Zm0 2a4 4 0 1 1 0 8 4 4 0 0 1 0-8Z"/></svg><span>Add songs</span></button>
     <button data-view="activity"><svg viewBox="0 0 24 24"><path d="M4 6h16v2H4V6Zm0 5h16v2H4v-2Zm0 5h10v2H4v-2Zm13 0 5 3-5 3v-6Z"/></svg><span>Activity</span><em id="queue-badge" hidden></em></button>
   </nav>
 
-  <section id="player" class="player" hidden aria-label="Now playing">
-    <header>
-      <button class="icon-btn" id="player-close" aria-label="Close player"><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
-      <span>Now playing</span>
-      <button class="icon-btn" id="player-add" aria-label="Add to playlist"><svg viewBox="0 0 24 24"><path d="M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6V5Z"/></svg></button>
-    </header>
-    <div class="player-stage" id="player-stage"><img id="player-art" alt="" class="art"></div>
-    <div class="player-meta"><h2 id="player-title"></h2><p id="player-artist"></p><p id="player-note" class="note"></p></div>
-    <div class="seek"><span id="t-pos">0:00</span><input id="seek" type="range" min="0" max="1000" value="0" aria-label="Seek"><span id="t-dur">0:00</span></div>
-    <div class="controls">
-      <button class="icon-btn mode" id="shuffle" aria-label="Shuffle" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M16 4h5v5l-2-2-4.6 4.6-1.4-1.4L17.6 5.6 16 4ZM3 7h4.6l9 10H21v2h-5.4L6.7 9H3V7Zm13.4 6.6 1.4-1.4L19 13.4 21 11.4V17l-2-2-1.6 1.6-1.4-1.4 1.6-1.6Z"/></svg></button>
-      <button class="icon-btn" id="prev" aria-label="Previous"><svg viewBox="0 0 24 24"><path d="M6 6h2v12H6V6Zm3.5 6L18 6v12l-8.5-6Z"/></svg></button>
-      <button class="big" id="toggle" aria-label="Play or pause"></button>
-      <button class="icon-btn" id="next" aria-label="Next"><svg viewBox="0 0 24 24"><path d="M16 6h2v12h-2V6ZM6 6l8.5 6L6 18V6Z"/></svg></button>
-      <button class="icon-btn mode" id="repeat" aria-label="Repeat: off"><svg viewBox="0 0 24 24"><path d="M7 7h10v3l4-4-4-4v3H5v6h2V7Zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2v4Z"/></svg><b id="repeat-one" hidden>1</b></button>
-    </div>
-    <div class="extras">
-      <button class="chipbtn" id="player-playlist"><svg viewBox="0 0 24 24"><path d="M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6V5Z"/></svg>Playlist</button>
-      <button class="chipbtn" id="player-queue"><svg viewBox="0 0 24 24"><path d="M4 6h16v2H4V6Zm0 5h16v2H4v-2Zm0 5h10v2H4v-2Z"/></svg>Queue</button>
-      <button class="chipbtn" id="player-sleep" aria-label="Sleep timer: off"><svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 9 9 7 7 0 0 1-9-9Z"/></svg><span>Sleep</span></button>
-      <label class="vol" aria-label="Volume"><svg viewBox="0 0 24 24"><path d="M3 10v4h4l5 4V6L7 10H3Zm13.5 2a4.5 4.5 0 0 0-2.5-4v8a4.5 4.5 0 0 0 2.5-4Z"/></svg><input id="volume" type="range" min="0" max="100" value="100"></label>
-    </div>
-  </section>
-
   <div id="sheet" class="sheet" hidden>
     <div class="sheet-back" id="sheet-back"></div>
-    <div class="sheet-body" role="dialog" aria-label="Add to playlist">
+    <div class="sheet-body" role="dialog" aria-label="Song options">
       <h3 id="sheet-title">Song</h3>
       <p id="sheet-song" class="sheet-song"></p>
-      <div class="sheet-actions"><button id="act-next">Play next</button><button id="act-queue">Add to queue</button></div>
       <button id="act-remove" class="ghost" hidden>Remove from this playlist</button>
       <h4>Add to playlist</h4>
       <ul id="sheet-list"></ul>
@@ -101,7 +65,6 @@
   </div>
 
   <div id="toast" class="toast" role="status" hidden></div>
-  <audio id="audio" preload="auto"></audio>
   <script type="module" src="/static/listen/app.js?v={{ version }}"></script>
 </body>
 </html>

@@ -1,33 +1,22 @@
 #!/bin/sh
-# Keeps yt-dlp current inside a long-lived container.
+# Keeps yt-dlp current inside a long-lived container: once before the app
+# starts, then every YTDLP_UPDATE_INTERVAL_HOURS while it runs. How a version is
+# tried first, and taken back, is in crate/ytdlp_update.py.
 #
-# YouTube breaks yt-dlp's extractors far more often than crate itself
-# changes, so a yt-dlp pinned to whatever was current at image build time
-# starts failing downloads weeks before the next crate release. This
-# upgrades it in place: once before the app starts, then every
-# YTDLP_UPDATE_INTERVAL_HOURS while it runs.
+# The running app has loaded its yt-dlp already, so what the loop finds is used
+# from the next start. All of it lives in the container, and is fetched again
+# after the container is recreated.
 #
-# Two things worth knowing about that:
-#
-#   * The upgrade lands in the container's own filesystem, not the image,
-#     so it is lost when the container is recreated and re-applied on the
-#     next start. That is fine -- the startup pass covers it.
-#   * crate imports yt_dlp as a library (crate/downloader.py), so a
-#     periodic upgrade does NOT reach the already-running process; it takes
-#     effect on the next restart. Only the startup pass changes what this
-#     process actually uses, which is why the loop logs loudly when it
-#     installs a version the running app isn't using yet.
-#
-# Nothing here may stop the app from booting: every failure is logged and
-# the already-installed yt-dlp keeps serving.
+# Nothing here may stop the app from booting: every failure is logged and the
+# yt-dlp in use keeps serving.
 
 set -eu
 
 # Upper bound on any single upgrade. At startup it caps how long an
 # unreachable PyPI can delay boot (keep the Dockerfile's HEALTHCHECK
 # --start-period comfortably above this); in the loop it stops one wedged
-# pip from silently ending all further updates for the container's life.
-UPDATE_TIMEOUT_SECONDS=120
+# update from silently ending all further updates for the container's life.
+UPDATE_TIMEOUT_SECONDS=200
 
 log() {
     echo "[entrypoint] $(date '+%Y-%m-%d %H:%M:%S') $*"
@@ -43,7 +32,7 @@ is_disabled() {
 }
 
 ytdlp_version() {
-    yt-dlp --version 2>/dev/null || echo "unknown"
+    python3 -m yt_dlp --version 2>/dev/null || echo "unknown"
 }
 
 # Hours -> "<seconds> <label>", falling back to the default for anything
@@ -69,9 +58,12 @@ print(f"{int(hours * 3600)} {hours:g}h")
 PY
 }
 
+export YTDLP_DIR="${YTDLP_DIR:-/opt/yt-dlp}"
+export PYTHONPATH="$YTDLP_DIR/current${PYTHONPATH:+:$PYTHONPATH}"
+
 update_ytdlp() {
-    timeout "$UPDATE_TIMEOUT_SECONDS" pip install --no-cache-dir --upgrade \
-        --disable-pip-version-check --no-input yt-dlp
+    timeout "$UPDATE_TIMEOUT_SECONDS" python3 -m crate.ytdlp_update ||
+        log "yt-dlp was not updated; continuing on $(ytdlp_version)"
 }
 
 YTDLP_AUTO_UPDATE="${YTDLP_AUTO_UPDATE:-true}"
@@ -80,13 +72,8 @@ YTDLP_UPDATE_INTERVAL_HOURS="${YTDLP_UPDATE_INTERVAL_HOURS:-24}"
 if is_disabled "$YTDLP_AUTO_UPDATE"; then
     log "yt-dlp auto-update off (YTDLP_AUTO_UPDATE=$YTDLP_AUTO_UPDATE), staying on $(ytdlp_version)"
 else
-    installed="$(ytdlp_version)"
-    log "updating yt-dlp (currently $installed)..."
-    if update_ytdlp; then
-        log "yt-dlp is now $(ytdlp_version)"
-    else
-        log "yt-dlp update failed or timed out; continuing on $installed"
-    fi
+    log "looking for a newer yt-dlp (now $(ytdlp_version))..."
+    update_ytdlp
 
     interval="$(parse_interval "$YTDLP_UPDATE_INTERVAL_HOURS")"
     sleep_seconds="${interval% *}"
@@ -94,19 +81,7 @@ else
     (
         while true; do
             sleep "$sleep_seconds"
-            installed="$(ytdlp_version)"
-            if update_ytdlp; then
-                current="$(ytdlp_version)"
-                if [ "$current" != "$installed" ]; then
-                    log "yt-dlp $installed -> $current on disk. The running crate" \
-                        "process imported $installed at startup and keeps using it;" \
-                        "restart the container to pick $current up."
-                else
-                    log "yt-dlp already up to date ($current)"
-                fi
-            else
-                log "yt-dlp update failed; keeping $installed"
-            fi
+            update_ytdlp
         done
     ) &
 fi

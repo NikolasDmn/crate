@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass
 
-_STRIP_RE = re.compile(r"[^a-z0-9]+")
 # Parenthetical/bracketed suffixes and feature credits carry the difference
 # between versions ("(Live)", "(Radio Edit)") but also plenty of noise
 # ("(Official Video)"). They are stripped for the loose comparison only --
@@ -42,9 +42,14 @@ def strip_channel_suffix(s: str | None) -> str | None:
 
 
 def normalize(s: str | None) -> str:
-    """Lowercase + strip all punctuation/whitespace, for equality comparison
-    only (e.g. "The Weeknd" -> "theweeknd"). Not for display."""
-    return _STRIP_RE.sub("", (s or "").lower())
+    """A name or title without case, punctuation, spacing or accents, in any
+    script, for telling whether two spellings are the same one ("The Weeknd"
+    and "the-weeknd", "Beyoncé" and "Beyonce"). Not for display."""
+    text = unicodedata.normalize("NFKD", s or "").casefold()
+    # Accents on Latin, Greek and Cyrillic letters go. Marks that make another
+    # letter, as in Japanese, go back to where they belong and stay.
+    text = unicodedata.normalize("NFC", "".join(c for c in text if not "\u0300" <= c <= "\u036f"))
+    return "".join(c for c in text if c.isalnum() or unicodedata.category(c)[0] == "M")
 
 
 def normalize_title(s: str | None) -> str:
@@ -53,7 +58,8 @@ def normalize_title(s: str | None) -> str:
     deliberately preserved -- a remix is a different recording."""
     text = _PAREN_RE.sub(" ", s or "")
     text = _FEAT_RE.sub(" ", text)
-    return normalize(text)
+    # "With or Without You" is all credit to the pattern above.
+    return normalize(text) or normalize(s)
 
 
 def version_markers(s: str | None) -> set[str]:

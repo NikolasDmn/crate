@@ -17,7 +17,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, R
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from . import __version__, accounts, auth_api, devices, downloader, integrations, keep, listen, listen_api, maloja, media, upgrades
+from . import __version__, accounts, auth_api, devices, downloader, integrations, keep, listen, maloja, media, upgrade_actions, upgrades
 from .config import settings
 
 log = logging.getLogger(__name__)
@@ -132,9 +132,11 @@ def youtube_search(q: str = ""):
 @router.post("/youtube/{video_id}/fetch", dependencies=_YOUTUBE)
 def youtube_fetch(video_id: str):
     """Make a song playable. Ask again until it says ready."""
-    state = listen.start_fetch(_video(video_id))
-    return {k: v for k, v in state.items() if k != "src"}
+    return listen.start_fetch(_video(video_id))
 
+
+_AUDIO_TYPES = {".wav": "audio/wav", ".m4a": "audio/mp4", ".mp4": "audio/mp4", ".webm": "audio/webm",
+                ".opus": "audio/ogg", ".ogg": "audio/ogg", ".mp3": "audio/mpeg"}
 
 # How long a speaker is kept waiting for a song that is not here yet.
 CAST_WAIT_SECONDS = 45
@@ -152,9 +154,10 @@ def youtube_audio(video_id: str, request: Request, phone_id: str = Query("", ali
         _fetch_and_wait(video_id)
     else:
         phone(request)
-    cached = downloader.cached_audio(video_id)
-    path = cached or listen_api._pool_path(video_id)
-    return FileResponse(path, media_type=listen_api._AUDIO_TYPES.get(path.suffix, "application/octet-stream"))
+    path = listen.playable(video_id)
+    if path is None:
+        raise HTTPException(404, "not fetched yet")
+    return FileResponse(path, media_type=_AUDIO_TYPES.get(path.suffix, "application/octet-stream"))
 
 
 def _fetch_and_wait(video_id: str) -> None:
@@ -214,24 +217,24 @@ def upgrade_list():
 @router.post("/upgrades/{video_id}/get", dependencies=_UPGRADES)
 def upgrade_get(video_id: str, background_tasks: BackgroundTasks):
     """Ask for the FLAC. How it goes shows in the song's `status`."""
-    return _upgrades(listen_api.upgrade_get(video_id, background_tasks))
+    return _upgrades(upgrade_actions.get(video_id, background_tasks))
 
 
 @router.post("/upgrades/{video_id}/confirm", dependencies=_UPGRADES)
-def upgrade_confirm(video_id: str, body: listen_api.Confirm, background_tasks: BackgroundTasks):
-    return _upgrades(listen_api.upgrade_confirm(video_id, body, background_tasks))
+def upgrade_confirm(video_id: str, body: upgrade_actions.Confirm, background_tasks: BackgroundTasks):
+    return _upgrades(upgrade_actions.confirm(video_id, body.accept, background_tasks))
 
 
 @router.post("/upgrades/{video_id}/retry", dependencies=_UPGRADES)
 def upgrade_back_to_list(video_id: str):
-    return _upgrades(listen_api.upgrade_retry(video_id))
+    return _upgrades(upgrade_actions.retry(video_id))
 
 
 @router.post("/upgrades/{video_id}/snooze", dependencies=_UPGRADES)
 def upgrade_snooze(video_id: str):
-    return _upgrades(listen_api.upgrade_snooze(video_id))
+    return _upgrades(upgrade_actions.decide(upgrades.snooze, video_id))
 
 
 @router.post("/upgrades/{video_id}/restore", dependencies=_UPGRADES)
 def upgrade_restore(video_id: str):
-    return _upgrades(listen_api.upgrade_restore(video_id))
+    return _upgrades(upgrade_actions.decide(upgrades.restore, video_id))

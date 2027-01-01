@@ -31,23 +31,12 @@ class TestSelfMatchIsStructurallyImpossible:
     including ones where crate cannot resolve paths at all.
     """
 
-    @pytest.mark.parametrize(
-        "path_from,path_to",
-        [
-            ("", ""),  # no translation configured
-            ("/media/music-misc", "/data/music-misc"),  # correct mapping
-            ("/wrong/prefix", "/also/wrong"),  # misconfigured
-            ("/media", ""),  # degenerate
-        ],
-    )
-    def test_no_library_allowlist_means_no_matching(self, music_root, monkeypatch, path_from, path_to):
+    def test_no_library_allowlist_means_no_matching(self, music_root, monkeypatch):
         """With no allowlist, crate refuses to search at all -- it cannot
-        match anything, its own files included, regardless of path config."""
+        match anything, its own files included."""
         monkeypatch.setattr(settings, "jellyfin_url", "http://jf.example")
         monkeypatch.setattr(settings, "jellyfin_api_key", "k")
         monkeypatch.setattr(settings, "jellyfin_user_id", "u")
-        monkeypatch.setattr(settings, "jellyfin_path_from", path_from)
-        monkeypatch.setattr(settings, "jellyfin_path_to", path_to)
         monkeypatch.setattr(settings, "external_library_ids", "")
 
         with pytest.raises(jellyfin.LookupFailed):

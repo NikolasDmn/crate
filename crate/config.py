@@ -47,14 +47,6 @@ class Settings(BaseSettings):
     # through the API) instead of .m3u files. Jellyfin can't edit an .m3u
     # playlist, so this is what lets songs be added to one from the app.
     jellyfin_native_playlists: bool = True
-    # Remote-path-mapping pair (same idea as Sonarr/Radarr), for when
-    # Jellyfin mounts the same storage at a different in-container path than
-    # crate's MUSIC_ROOT. DIAGNOSTICS ONLY as of v3 -- both v0.2 data-loss
-    # bugs were prefix-math failures here, so nothing safety-critical is
-    # allowed to depend on it. See jellyfin.translate_path.
-    jellyfin_path_from: str = ""
-    jellyfin_path_to: str = ""
-
     sync_interval_hours: float = 12.0
     # How often the scheduler wakes up to check which synced playlists are due.
     scheduler_poll_minutes: float = 15.0

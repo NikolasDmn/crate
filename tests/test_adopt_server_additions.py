@@ -51,6 +51,7 @@ def test_server_addition_survives_sync(music_root, playlist, pool_track, server)
     assert core.adopt_server_additions("mix") == 1
     # source now lists nothing; the extra stays, the YouTube-only song goes
     core._sync_membership("mix", [])
+    core._sync_membership("mix", [])
     with db.get_conn() as conn:
         rows = db.playlist_items_for(conn, "mix")
     assert [r["path"] for r in rows] == ["/media/music/X/extra.flac"]

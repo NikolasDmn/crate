@@ -5,7 +5,7 @@ import sys
 
 import typer
 
-from . import __version__, artist_repair, core, daily, db, m3u, media, migration
+from . import __version__, artist_repair, core, daily, db, m3u, media
 from .config import settings
 
 logging.basicConfig(level=settings.log_level)
@@ -34,20 +34,7 @@ def _init(
 ) -> None:
     settings.ensure_dirs()
     db.init_db()
-    # `crate migrate` inspects and recovers the migration, so it must not
-    # have already been migrated out from under it by this callback --
-    # otherwise --dry-run and --rollback can never actually be used.
-    if ctx.invoked_subcommand == "migrate":
-        return
-    try:
-        migration.run()
-        core.backfill_pool_metadata()
-        core.fix_hidden_pool_files()
-        m3u.rewrite_missing_bom()
-        core.backfill_pool_markers()
-    except Exception as exc:  # noqa: BLE001
-        core.set_migration_error(str(exc))
-        typer.secho(f"Storage migration failed: {exc}", fg=typer.colors.RED, err=True)
+    core.tidy_up()
 
 
 def _summarize(result: core.RunResult) -> str:
@@ -256,48 +243,6 @@ def fingerprint_index_cmd(
     result = fingerprint.index_library(delay_seconds=delay)
     typer.echo(result)
     typer.echo(fingerprint.index_status())
-
-
-@app.command("migrate")
-def migrate_cmd(
-    dry_run: bool = typer.Option(False, "--dry-run", help="Report what would happen, change nothing"),
-    rollback: bool = typer.Option(False, "--rollback", help="Restore the pre-migration database"),
-    ledger: str = typer.Option(None, "--ledger", help="Ledger dir to roll back to (default: newest)"),
-) -> None:
-    """Inspect or recover the storage migration.
-
-    The migration itself runs automatically at startup; these are the
-    inspection and recovery handles.
-    """
-    if rollback:
-        result = migration.rollback(ledger)
-        typer.secho(f"Rolled back from {result['ledger']}", fg=typer.colors.GREEN)
-        return
-
-    if dry_run:
-        p = migration.plan()
-        if p.get("already_migrated"):
-            typer.echo("Already migrated to the v3 pool; nothing to do.")
-            return
-        if not p["legacy_rows"]:
-            typer.echo("No legacy layout found; nothing to migrate.")
-            return
-        typer.echo(f"legacy rows        : {p['legacy_rows']}")
-        typer.echo(f"distinct videos    : {p['distinct_videos']}")
-        typer.echo(f"pool files to write: {p['pool_files']}")
-        typer.echo(f"playlists          : {', '.join(p['playlists']) or '(none)'}")
-        if p["collapsed_videos"]:
-            typer.echo(f"collapsed duplicates ({len(p['collapsed_videos'])}):")
-            for vid, paths in p["collapsed_videos"].items():
-                typer.echo(f"  {vid}")
-                for path in paths:
-                    typer.echo(f"    {path}")
-        if p["external_rows_dropped"]:
-            typer.echo(f"legacy external rows dropped: {p['external_rows_dropped']}")
-        return
-
-    result = migration.run()
-    typer.echo(f"status: {result['status']}")
 
 
 @app.command()

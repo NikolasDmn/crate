@@ -488,27 +488,21 @@ def stream_request(item_id: str) -> tuple[str, dict, dict]:
     return _url("stream.view"), dict(_HEADERS), {**_auth_params(), "id": item_id, "format": "raw"}
 
 
-async def _open(endpoint: str, params: dict, range_header: str | None):
-    """A streaming GET for the browser. Returns (response, client); the
-    caller closes both. The browser never sees Navidrome's address or login."""
+def picture(item_id: str) -> tuple[bytes, str] | None:
+    """A cover and its type, for the web page, which never sees Navidrome's
+    address or key. None when the song has none."""
     if not scan_configured():
         raise LookupFailed("Navidrome not configured")
-    headers = {**_HEADERS, "Range": range_header} if range_header else dict(_HEADERS)
-    client = httpx.AsyncClient(timeout=httpx.Timeout(15.0, read=None))
     try:
-        req = client.build_request(
-            "GET", _url(endpoint), headers=headers, params={**_auth_params(), **params}
-        )
-        resp = await client.send(req, stream=True)
+        with httpx.Client(timeout=15.0) as client:
+            resp = client.get(
+                _url("getCoverArt.view"), headers=_HEADERS, params={**_auth_params(), "id": item_id, "size": 600},
+            )
+        if resp.status_code == 404:
+            return None
+        resp.raise_for_status()
     except httpx.HTTPError as exc:
-        await client.aclose()
         raise LookupFailed(f"Navidrome request failed: {redact(exc)}") from None
-    return resp, client
-
-
-async def open_stream(item_id: str, range_header: str | None):
-    return await _open("stream.view", {"id": item_id, "format": "raw"}, range_header)
-
-
-async def open_art(item_id: str, range_header: str | None):
-    return await _open("getCoverArt.view", {"id": item_id, "size": 600}, range_header)
+    kind = resp.headers.get("content-type", "")
+    # An id it doesn't know gets an answer in JSON or XML, with status 200.
+    return (resp.content, kind) if kind.startswith("image/") else None

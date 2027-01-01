@@ -81,6 +81,7 @@ def test_failed_daily_mixes_are_tried_again_later(music_root, monkeypatch):
     def fail():
         raise scheduler.daily.DailyFailed("nope")
 
+    monkeypatch.setattr(scheduler.settings, "listenbrainz_user", "someone")
     monkeypatch.setattr(scheduler, "_scheduler", Fake())
     monkeypatch.setattr(scheduler.daily, "run", fail)
 
