@@ -16,6 +16,7 @@ from . import (
     __version__,
     accounts,
     app_api,
+    guests,
     auth_api,
     core,
     db,
@@ -80,6 +81,7 @@ templates = Jinja2Templates(directory=WEB_DIR / "templates")
 app.include_router(listen_api.router)
 app.include_router(auth_api.router)
 app.include_router(app_api.router)
+app.include_router(guests.router)
 app.add_middleware(accounts.AccountsMiddleware)
 
 
