@@ -77,7 +77,7 @@ fun CrateUi(model: AppModel) {
                 val covered = with(LocalDensity.current) { below.toDp() }
                 Box(Modifier.weight(1f).consumeWindowInsets(PaddingValues(bottom = covered))) { Pages(model) }
                 Column(Modifier.onSizeChanged { below = it.height }) {
-                    val small = now?.takeIf { room != Room.WIDE && (it.isPlaying || model.tab != Tab.HOME || model.pages.isNotEmpty()) }
+                    val small = now?.takeIf { room != Room.WIDE }
                     AnimatedVisibility(small != null, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
                         now?.let { MiniPlayer(model, it) }
                     }
@@ -154,6 +154,9 @@ private fun Shown(model: AppModel, place: Place) {
             Page.Downloads -> DownloadsScreen(model)
             Page.History -> HistoryScreen(model)
             Page.Options -> OptionsScreen(model)
+            is Page.OfSettings -> SettingsPartScreen(model, page.part)
+            Page.Gestures -> GesturesScreen(model)
+            Page.Deleted -> DeletedScreen(model)
             Page.Sound -> SoundScreen(model)
             Page.Crate -> CrateScreen(model)
             Page.Diary -> DiaryScreen(model)

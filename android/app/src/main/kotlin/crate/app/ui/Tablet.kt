@@ -140,6 +140,7 @@ fun NowPane(model: AppModel, now: NowPlaying) {
                 Transport(model, now)
                 Row(Modifier.fillMaxWidth().padding(top = 8.dp), Arrangement.SpaceBetween) {
                     IconButton(R.drawable.ic_lyrics, "Lyrics", { model.playerOpen = true; model.lyricsOpen = true })
+                    IconButton(R.drawable.ic_sound, "Sound", { model.playerOpen = true; model.soundOpen = true })
                     if (!song.isVideo) IconButton(
                         if (song.favourite) R.drawable.ic_heart_full else R.drawable.ic_heart,
                         if (song.favourite) "Remove from favourites" else "Add to favourites", { model.favourite(song) },

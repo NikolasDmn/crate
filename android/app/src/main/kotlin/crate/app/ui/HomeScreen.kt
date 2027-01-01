@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -42,6 +43,7 @@ import crate.app.AppModel
 import crate.app.Wall
 import crate.app.Page
 import crate.app.R
+import crate.app.data.Choices
 import crate.app.data.Recent
 import crate.app.data.Updates
 import crate.app.has
@@ -53,11 +55,17 @@ import crate.core.Mix
 import crate.core.Playlist
 import crate.core.Song
 
-/** The rows of the first page that can be turned off. */
-private enum class HomeRow(val label: String) {
-    JUMP("Jump back in"), PLAYLISTS("Playlists"), HEARTED("Favourite albums"), HEARTED_ARTISTS("Favourite artists"), ADDED("Recently added"), MIXES("Mixes"), RELEASED("New releases"),
+/** The rows of the first page, in their order. [usual] ones are there until someone picks. */
+private enum class HomeRow(val label: String, val usual: Boolean = false) {
+    JUMP("Jump back in", true), PLAYLISTS("Playlists", true), ADDED("Recently added", true), MIXES("Mixes", true), PLAYED("Recently played"),
+    HEARTED("Favourite albums"), HEARTED_ARTISTS("Favourite artists"), RELEASED("New releases"),
     FORGOTTEN("Not heard lately"), ARTISTS("Artists you play most"), UNHEARD("Never played"),
 }
+
+/** Whoever turned rows off before there was a short list keeps exactly what they had. */
+private fun Choices.homeRows(): Set<String> = rows
+    ?: if (hiddenRows.isEmpty()) HomeRow.entries.filter { it.usual }.mapTo(mutableSetOf()) { it.name }
+    else HomeRow.entries.mapTo(mutableSetOf()) { it.name } - hiddenRows
 
 @Composable
 fun HomeRowsScreen(model: AppModel) {
@@ -65,8 +73,8 @@ fun HomeRowsScreen(model: AppModel) {
     LazyColumn(Modifier.fillMaxSize().statusBarsPadding(), contentPadding = PaddingValues(bottom = 24.dp)) {
         item { TopBar("Home screen", model::back) }
         items(HomeRow.entries) { row ->
-            Toggle(row.label, "", row.name !in choices.hiddenRows) { on ->
-                model.graph.settings.change { it.copy(hiddenRows = if (on) it.hiddenRows - row.name else it.hiddenRows + row.name) }
+            Toggle(row.label, "", row.name in choices.homeRows()) { on ->
+                model.graph.settings.change { it.copy(rows = if (on) it.homeRows() + row.name else it.homeRows() - row.name) }
             }
         }
     }
@@ -121,7 +129,8 @@ fun HomeScreen(model: AppModel) {
             item { Message(if (sync.problem == null) "Loading" else "Library not loaded") }
             return@LazyColumn
         }
-        fun shows(row: HomeRow) = row.name !in choices.hiddenRows
+        val picked = choices.homeRows()
+        fun shows(row: HomeRow) = row.name in picked
         val here = { album: Album -> !sync.noServer || all.songsOf(album).any { copies.has(it) } }
         val hereList = { list: Playlist -> !sync.noServer || all.songsOf(list).any { copies.has(it) } }
         val jump = jumpBackIn(all, choices.recent, here, hereList)
@@ -142,18 +151,12 @@ fun HomeScreen(model: AppModel) {
             item { Tiles(shown, { it.id }) { PlaylistTile(model, all, it) } }
         }
         val rows = home ?: return@LazyColumn
-        if (shows(HomeRow.HEARTED)) albums(model, "Favourite albums", rows.hearted, Wall.HEARTED)
-        if (rows.heartedArtists.isNotEmpty() && shows(HomeRow.HEARTED_ARTISTS)) {
-            item { Heading("Favourite artists") }
-            item { Tiles(rows.heartedArtists, { it.name }) { ArtistTile(it) { model.open(Page.OfArtist(it.name)) } } }
-        }
         if (shows(HomeRow.ADDED)) albums(model, if (sync.noServer) "Downloaded albums" else "Recently added", rows.added, Wall.ADDED.takeUnless { sync.noServer })
-        if (shows(HomeRow.RELEASED)) albums(model, "New releases", rows.released, Wall.RELEASED)
         if (rows.mixes.isNotEmpty() && shows(HomeRow.MIXES)) {
             item { Heading("Mixes") }
             item { Tiles(rows.mixes.entries.toList(), { it.key }) { (mix, songs) -> MixTile(mix, songs) { model.open(Page.OfMix(mix)) } } }
         }
-        if (rows.played.isNotEmpty()) {
+        if (rows.played.isNotEmpty() && shows(HomeRow.PLAYED)) {
             item {
                 Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.Bottom) {
                     Heading("Recently played")
@@ -166,12 +169,21 @@ fun HomeScreen(model: AppModel) {
             }
             item { AlbumRow(model, rows.played) }
         }
+        if (shows(HomeRow.HEARTED)) albums(model, "Favourite albums", rows.hearted, Wall.HEARTED)
+        if (rows.heartedArtists.isNotEmpty() && shows(HomeRow.HEARTED_ARTISTS)) {
+            item { Heading("Favourite artists") }
+            item { Tiles(rows.heartedArtists, { it.name }) { ArtistTile(it) { model.open(Page.OfArtist(it.name)) } } }
+        }
+        if (shows(HomeRow.RELEASED)) albums(model, "New releases", rows.released, Wall.RELEASED)
         if (shows(HomeRow.FORGOTTEN)) albums(model, "Not heard lately", rows.forgotten)
         if (rows.artists.isNotEmpty() && shows(HomeRow.ARTISTS)) {
             item { Heading("Artists you play most") }
             item { Tiles(rows.artists, { it.name }) { ArtistTile(it) { model.open(Page.OfArtist(it.name)) } } }
         }
         if (shows(HomeRow.UNHEARD)) albums(model, "Never played", rows.unheard, Wall.UNPLAYED)
+        item {
+            TextButton({ model.open(Page.HomeRows) }, Modifier.padding(start = 4.dp, top = 16.dp)) { Label("Choose rows", size = 14.5.sp, weight = FontWeight.SemiBold, color = Muted) }
+        }
     }
 }
 

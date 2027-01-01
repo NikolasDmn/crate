@@ -5,7 +5,7 @@ import android.os.ParcelFileDescriptor
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasContentDescription
-import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.AndroidComposeTestRule
@@ -40,12 +40,19 @@ fun Ui.tapText(text: String) = tap(hasText(text))
 fun Ui.tapButton(name: String) = tap(hasContentDescription(name))
 fun Ui.tapTab(name: String) = tap(hasTestTag("tab-$name"))
 
-/** Opens Settings and brings a row into view. */
-fun Ui.findSetting(row: String) {
+/** Brings a row of a long page into view. */
+fun Ui.scrollTo(row: String) {
+    waitFor(hasScrollToNodeAction())
+    onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToNode(hasText(row, substring = true))
+}
+
+/** Opens one of the pages of Settings and brings a row into view. */
+fun Ui.findSetting(part: SettingsPart, row: String) {
     tapTab("Home")
-    tapButton("Settings")
-    waitFor(hasScrollAction())
-    onAllNodes(hasScrollAction()).onFirst().performScrollToNode(hasText(row, substring = true))
+    runOnUiThread { model.open(Page.OfSettings(part)) }
+    waitFor(hasText(part.title))
+    waitUntil("its rows", 10_000) { onAllNodes(hasScrollToNodeAction()).fetchSemanticsNodes().size == 1 }
+    scrollTo(row)
 }
 
 val Ui.model get() = ViewModelProvider(activity)[AppModel::class.java]
@@ -82,5 +89,6 @@ fun Ui.explaining(steps: () -> Unit) = try {
         }
     }.getOrElse { listOf("$it") }
     android.util.Log.i("crate-test", "SCREEN ${texts.joinToString(" | ").take(3_000)}")
+    android.util.Log.i("crate-test", "PLAYER ${runCatching { model.player.now.value?.let { "${it.song.title}: playing=${it.isPlaying} loading=${it.isLoading}" } }}")
     throw e
 }

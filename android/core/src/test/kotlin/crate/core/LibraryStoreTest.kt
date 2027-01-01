@@ -162,6 +162,73 @@ class LibraryStoreTest {
         assertTrue(store.catalog.value!!.playlists.isEmpty())
     }
 
+    @Test fun `a deleted playlist can be brought back before the server hears of it`() {
+        val store = store()
+        store.sync()
+        store.editPlaylist("mix") { it + "d" }
+        store.deletePlaylist("mix")
+        assertTrue(store.catalog.value!!.playlists.isEmpty())
+        val reopened = store()
+        reopened.sync()
+        assertTrue("still gone after a restart", reopened.catalog.value!!.playlists.isEmpty())
+        assertEquals("the server keeps it for now", 1, server.lists.size)
+        reopened.restorePlaylist(reopened.deletedPlaylists().single())
+        reopened.sync()
+        assertEquals("abcd", reopened.list("mix"))
+        assertEquals(listOf("a", "b", "c", "d"), server.lists.getValue("mix").second)
+        assertTrue(reopened.deletedPlaylists().isEmpty())
+    }
+
+    @Test fun `a deleted playlist can be made again once it left the server`() {
+        val store = store()
+        store.sync()
+        store.deletePlaylist("mix")
+        time += LibraryStore.UNDO_TIME
+        server.lists["mix"] = "Mix" to listOf("a", "b", "c", "e")
+        store.sync()
+        assertTrue(server.lists.isEmpty())
+        val copy = store.deletedPlaylists().single()
+        assertEquals("with what was added elsewhere", listOf("a", "b", "c", "e"), copy.songIds)
+        store.restorePlaylist(copy)
+        store.sync()
+        assertEquals("Mix" to copy.songIds, server.lists.values.single())
+        assertTrue(store.deletedPlaylists().isEmpty())
+        assertTrue("its earlier versions came along", store.versionsOf(server.lists.keys.single()).isNotEmpty())
+    }
+
+    @Test fun `a playlist brought back while it is being deleted is made again`() {
+        val store = store()
+        store.sync()
+        store.deletePlaylist("mix")
+        time += LibraryStore.UNDO_TIME
+        server.onDelete = { store.restorePlaylist(store.deletedPlaylists().single()) }
+        store.sync()
+        assertEquals("Mix" to listOf("a", "b", "c"), server.lists.values.single())
+        assertEquals(1, store.catalog.value!!.playlists.size)
+    }
+
+    @Test fun `a playlist the server will not delete shows again`() {
+        val store = store()
+        store.sync()
+        store.deletePlaylist("mix")
+        time += LibraryStore.UNDO_TIME
+        server.onDelete = { throw ServerError.Failed("HTTP 403") }
+        store.sync()
+        assertEquals("abc", store.list("mix"))
+        assertTrue(store.waiting.value.isEmpty)
+    }
+
+    @Test fun `a playlist that never reached the server is deleted on the phone alone`() {
+        val store = store()
+        store.sync()
+        val id = store.createPlaylist("New", listOf("a"))
+        store.deletePlaylist(id)
+        assertTrue(store.waiting.value.isEmpty)
+        store.restorePlaylist(store.deletedPlaylists().single())
+        store.sync()
+        assertEquals(listOf("Mix", "New"), server.lists.values.map { it.first })
+    }
+
     @Test fun `a write the server forgets is sent again, but not for ever`() {
         val store = store()
         store.sync()
@@ -298,6 +365,8 @@ class LibraryStoreTest {
             "made-${lists.size}".also { lists[it] = name to songIds }
         }
         override suspend fun renamePlaylist(id: String, name: String) = online { lists[id] = name to lists.getValue(id).second }
+        var onDelete = {}
+        override suspend fun deletePlaylist(id: String) = online { onDelete(); lists.remove(id); Unit }
         override suspend fun writePlaylist(id: String, songIds: List<String>, before: List<String>) = online {
             halfway?.let { lists[id] = lists.getValue(id).first to it; halfway = null; throw ServerError.Unreachable(IOException()) }
             lists[id] = lists.getValue(id).first to songIds

@@ -45,7 +45,7 @@ class DiaryTest {
         ui.waitUntil("the library", 30_000) { ui.model.catalog.value?.albums?.isNotEmpty() == true }
         assertTrue(diaries.connected.value.isEmpty())
 
-        ui.findSetting("Scrobbling")
+        ui.findSetting(SettingsPart.CONNECTIONS, "Scrobbling")
         ui.tapText("Scrobbling")
         ui.waitFor(hasContentDescription("ListenBrainz token"))
         ui.shot("26-share-plays")

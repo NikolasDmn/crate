@@ -52,8 +52,10 @@ data class Outbox(
     val sending: Map<String, Written> = emptyMap(),
     /** True once every playlist was copied to the earlier versions, before crate began to change them in small steps. */
     val copied: Boolean = false,
+    /** Playlists to delete, with the time that was asked for. */
+    val deleted: Map<String, Long> = emptyMap(),
 ) {
-    val isEmpty get() = edits.isEmpty() && favourites.isEmpty() && albumFavourites.isEmpty() && artistFavourites.isEmpty() && plays.isEmpty()
+    val isEmpty get() = edits.isEmpty() && deleted.isEmpty() && favourites.isEmpty() && albumFavourites.isEmpty() && artistFavourites.isEmpty() && plays.isEmpty()
 }
 
 /** How a playlist looked before a change replaced it. */
@@ -121,6 +123,41 @@ class LibraryStore(private val folder: File, private val now: () -> Long = Syste
         box.copy(edits = box.edits + (key to how(box.edits[key] ?: PlaylistEdit(base = base))))
     }
 
+    /** Takes a playlist away. The songs stay, and so does a copy of the list: see [deletedPlaylists]. */
+    fun deletePlaylist(id: String) {
+        val key = settled(id)
+        val list = _catalog.value?.playlists?.firstOrNull { it.id == key } ?: return
+        remember(listOf(list))
+        change { box ->
+            val rest = box.copy(edits = box.edits - key, sending = box.sending - key, written = box.written - key)
+            if (box.edits[key]?.isNew == true) rest else rest.copy(deleted = box.deleted + (key to now()))
+        }
+    }
+
+    /** Brings back a deleted playlist as it was. When it has already left the server, it is made there again. */
+    fun restorePlaylist(copy: PlaylistVersion) {
+        val waiting = synchronized(lock) { copy.playlistId in outbox.deleted && known.playlists.any { it.id == copy.playlistId } }
+        if (waiting) {
+            change { it.copy(deleted = it.deleted - copy.playlistId) }
+            editPlaylist(copy.playlistId) { copy.songIds }
+            if (_catalog.value?.playlists?.firstOrNull { it.id == copy.playlistId }?.name != copy.name) renamePlaylist(copy.playlistId, copy.name)
+        } else renumber(copy.playlistId, createPlaylist(copy.name, copy.songIds))
+    }
+
+    /** The last copy of every playlist that is gone, the latest first. Kept for 30 days. */
+    fun deletedPlaylists(): List<PlaylistVersion> = synchronized(lock) {
+        val here = _catalog.value?.playlists.orEmpty().mapTo(mutableSetOf()) { it.id }
+        versions.filter { it.playlistId !in here && it.songIds.isNotEmpty() && now() - it.at < KEEP_VERSIONS }
+            .groupBy { it.playlistId }.values.map { all -> all.asReversed().maxBy { it.at } }.sortedByDescending { it.at }
+    }
+
+    /** Earlier versions follow a playlist to its new id. */
+    private fun renumber(from: String, to: String) {
+        if (synchronized(lock) { versions.none { it.playlistId == from } }) return
+        synchronized(lock) { versions = versions.map { if (it.playlistId == from) it.copy(playlistId = to) else it } }
+        write(VERSIONS, ListSerializer(PlaylistVersion.serializer())) { versions }
+    }
+
     fun setFavourite(songId: String, favourite: Boolean) = change { it.copy(favourites = it.favourites + (songId to favourite)) }
 
     fun setAlbumFavourite(albumId: String, favourite: Boolean) =
@@ -168,13 +205,14 @@ class LibraryStore(private val folder: File, private val now: () -> Long = Syste
     }
 
     private fun copyOnce() {
-        val lists = synchronized(lock) { if (outbox.copied) emptyList() else known.playlists.filter { it.songIds.isNotEmpty() } }
+        val lists = synchronized(lock) { if (outbox.copied) emptyList() else known.playlists.filter { it.songIds.isNotEmpty() && it.id !in outbox.deleted } }
         if (lists.isEmpty()) return
         remember(lists)
         if (!_unsaved.value) change { it.copy(copied = true) }
     }
 
     private suspend fun send(server: MusicServer) {
+        for ((id, at) in synchronized(lock) { outbox.deleted.toMap() }) if (now() - at >= UNDO_TIME) delete(server, id)
         for (id in synchronized(lock) { outbox.edits.keys.toList() }) {
             val edit = synchronized(lock) { outbox.edits[id] } ?: continue
             if (edit.isNew) create(server, id, edit) else update(server, id, edit)
@@ -214,6 +252,29 @@ class LibraryStore(private val folder: File, private val now: () -> Long = Syste
         Unit
     }
 
+    private suspend fun delete(server: MusicServer, id: String) {
+        // Someone may have added songs to it since this phone last looked.
+        server.playlist(id)?.let { remember(listOf(it)) }
+        try {
+            skipGone { server.deletePlaylist(id) }
+        } catch (e: ServerError.Failed) {
+            // This server won't have it. The playlist shows again, and everything else still gets through.
+            return change { it.copy(deleted = it.deleted - id) }
+        }
+        val gone = synchronized(lock) {
+            known.playlists.firstOrNull { it.id == id }.also { known = known.copy(playlists = known.playlists.filter { it.id != id }) }
+        }
+        change { box ->
+            // Brought back while the request was on its way: it is made again.
+            val back = id !in box.deleted && gone != null
+            val edit = box.edits[id]
+            val made = PlaylistEdit(songs = edit?.songs ?: gone?.songIds, name = edit?.name ?: gone?.name, isNew = true)
+            box.copy(deleted = box.deleted - id, edits = if (back) box.edits - id + (NEW + id to made) else box.edits)
+        }
+        if (synchronized(lock) { NEW + id in outbox.edits }) renumber(id, NEW + id)
+        save()
+    }
+
     private suspend fun create(server: MusicServer, id: String, edit: PlaylistEdit) {
         val songs = edit.songs.orEmpty()
         val newId = server.createPlaylist(edit.name ?: "Playlist", songs)
@@ -229,6 +290,7 @@ class LibraryStore(private val folder: File, private val now: () -> Long = Syste
             if (latest == null || latest == edit) box.copy(edits = rest)
             else box.copy(edits = rest + (newId to PlaylistEdit(made.songIds, latest.songs, latest.name.takeIf { it != edit.name })))
         }
+        renumber(id, newId)
         save()
     }
 
@@ -327,7 +389,7 @@ class LibraryStore(private val folder: File, private val now: () -> Long = Syste
     private fun recoverLost(box: Outbox, lists: List<Playlist>): Outbox {
         val fresh = box.written.filterValues { now() - it.at < WATCH_WRITES }
         val lost = fresh.filter { (id, write) ->
-            id !in box.edits && write.tries < MAX_TRIES && lists.firstOrNull { it.id == id }?.songIds == write.before
+            id !in box.edits && id !in box.deleted && write.tries < MAX_TRIES && lists.firstOrNull { it.id == id }?.songIds == write.before
         }
         return box.copy(written = fresh, edits = box.edits + lost.mapValues { (_, write) -> PlaylistEdit(write.before, write.after) })
     }
@@ -343,7 +405,7 @@ class LibraryStore(private val folder: File, private val now: () -> Long = Syste
     // Must hold the lock.
     private fun show() {
         val favourites = outbox.favourites
-        val lists = known.playlists.map { list ->
+        val lists = known.playlists.filter { it.id !in outbox.deleted }.map { list ->
             val edit = outbox.edits[list.id] ?: return@map list
             list.copy(name = edit.name ?: list.name, songIds = edit.songs ?: list.songIds)
         } + outbox.edits.filterValues { it.isNew }.map { (id, edit) -> Playlist(id, edit.name ?: "Playlist", edit.songs.orEmpty()) }
@@ -417,15 +479,18 @@ class LibraryStore(private val folder: File, private val now: () -> Long = Syste
             done
         }
 
-    private companion object {
-        const val CATALOG = "catalog"
-        const val OUTBOX = "outbox"
-        const val VERSIONS = "versions"
-        const val NEW = "new-"
-        const val MAX_PLAYS = 5000
-        const val MAX_TRIES = 4
-        const val WATCH_WRITES = 10 * 60_000L
-        const val SONGS_MAX_AGE = 24 * 3600_000L
-        const val KEEP_VERSIONS = 30L * 24 * 3600_000
+    companion object {
+        /** A deleted playlist stays on the server this long, so that changing your mind costs nothing. */
+        const val UNDO_TIME = 8_000L
+
+        private const val CATALOG = "catalog"
+        private const val OUTBOX = "outbox"
+        private const val VERSIONS = "versions"
+        private const val NEW = "new-"
+        private const val MAX_PLAYS = 5000
+        private const val MAX_TRIES = 4
+        private const val WATCH_WRITES = 10 * 60_000L
+        private const val SONGS_MAX_AGE = 24 * 3600_000L
+        private const val KEEP_VERSIONS = 30L * 24 * 3600_000
     }
 }

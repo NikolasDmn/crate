@@ -7,8 +7,9 @@ object Similar {
     /**
      * [suggested] are ids the server thinks fit, best first. They come first; the library's own tags fill the rest.
      * Never repeats what is in [heard], and at most two songs of one album or [PER_ARTIST] of one artist, so it stays a mix.
+     * Songs in [skipped] were left out by hand and never come up.
      */
-    fun pick(library: Catalog, heard: List<Song>, suggested: List<String>, count: Int, chance: Random = Random, here: (Song) -> Boolean = { true }): List<Song> {
+    fun pick(library: Catalog, heard: List<Song>, suggested: List<String>, count: Int, skipped: Set<String>, chance: Random = Random, here: (Song) -> Boolean = { true }): List<Song> {
         if (heard.isEmpty()) return emptyList()
         val recent = heard.takeLast(20)
         val not = heard.mapTo(mutableSetOf()) { it.id }
@@ -33,7 +34,7 @@ object Similar {
         for (song in fromServer + own) {
             if (picked.size == count) break
             val artist = song.albumArtist.lowercase()
-            if (song.id in not || !here(song) || (perAlbum[song.albumId] ?: 0) >= PER_ALBUM || (perArtist[artist] ?: 0) >= PER_ARTIST) continue
+            if (song.id in not || song.id in skipped || !here(song) || (perAlbum[song.albumId] ?: 0) >= PER_ALBUM || (perArtist[artist] ?: 0) >= PER_ARTIST) continue
             // The same song from another album counts as heard.
             if (!same.add(name(song))) continue
             not += song.id

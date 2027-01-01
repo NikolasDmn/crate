@@ -8,6 +8,8 @@ All notable changes to this project are documented here. Format follows
 
 ### Added
 
+- Playlists can be deleted in the Android app, with Undo right after and a list
+  of deleted playlists to bring one back from for 30 days.
 - The Android app writes a backup to Downloads/crate every week, and keeps the
   last four. Backups now hold the listening history too.
 - A favourite follows a song when crate swaps it for a library copy, and pruning
@@ -123,6 +125,10 @@ All notable changes to this project are documented here. Format follows
 
 ### Changed
 
+- The Android app is tidier. Sound has one button in the player, settings are in
+  five groups, menus start short with "More" for the rest, and Home begins with
+  four rows that can be changed. Phones with their own choice of rows keep it.
+- Shuffled albums, mixes and similar songs never pick songs left out of shuffle.
 - Signing out of the Android app keeps smart playlists, favourite playlists,
   history and unsent changes for the next sign-in. Erasing them is a choice.
 - Listening history on the phone is no longer cut at 5,000 plays.

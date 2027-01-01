@@ -35,7 +35,7 @@ fun AddSongsScreen(model: AppModel, id: String) {
     var typed by rememberSaveable(id) { mutableStateOf("") }
     val there = remember(list) { list.songIds.toSet() }
     // Worked out once, so the rows stay where they are while songs are added from them.
-    val suggested = remember(id, all.songs.size) { Similar.pick(all, list.songIds.mapNotNull(all::song).shuffled(), emptyList(), 30) }
+    val suggested = remember(id, all.songs.size) { Similar.pick(all, list.songIds.mapNotNull(all::song).shuffled(), emptyList(), 30, emptySet()) }
     val found = remember(all, typed) { if (typed.isBlank()) null else all.search(typed, 50).songs }
 
     LazyColumn(Modifier.fillMaxSize().statusBarsPadding()) {

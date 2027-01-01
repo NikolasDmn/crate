@@ -3,7 +3,11 @@ package crate.app.ui
 import androidx.compose.material3.TextButton
 import android.view.WindowManager
 import androidx.activity.compose.LocalActivity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.platform.LocalView
@@ -95,11 +99,12 @@ fun PlayerScreen(model: AppModel, now: NowPlaying) {
             // Taps between the buttons must not reach the page underneath.
             .pointerInput(Unit) {},
     ) {
-        val face = if (model.queueOpen) Face.QUEUE else if (model.lyricsOpen) Face.LYRICS else Face.SONG
+        val face = if (model.soundOpen) Face.SOUND else if (model.queueOpen) Face.QUEUE else if (model.lyricsOpen) Face.LYRICS else Face.SONG
         AnimatedContent(face, Modifier.fillMaxSize(), { overlay(opening = targetState != Face.SONG) }, label = "player") {
             when (it) {
                 Face.QUEUE -> QueuePage(model, now, tone)
                 Face.LYRICS -> LyricsPage(model, now)
+                Face.SOUND -> Box(Modifier.fillMaxSize().background(Ground)) { SoundScreen(model) { model.soundOpen = false } }
                 Face.SONG -> NowPage(model, now, pull) { sleeping = true }
             }
         }
@@ -107,7 +112,7 @@ fun PlayerScreen(model: AppModel, now: NowPlaying) {
     }
 }
 
-private enum class Face { SONG, QUEUE, LYRICS }
+private enum class Face { SONG, QUEUE, LYRICS, SOUND }
 
 @Composable
 private fun Top(name: String, close: () -> Unit, title: @Composable (Modifier) -> Unit, end: @Composable () -> Unit) =
@@ -199,13 +204,13 @@ private fun NowPage(model: AppModel, now: NowPlaying, pull: PullDown, sleep: () 
                 Notice("Couldn’t play this song", Modifier.fillMaxWidth().padding(top = 8.dp))
             }
             Transport(model, now)
-            Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), Arrangement.SpaceBetween) {
+            Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
                 IconButton(R.drawable.ic_lyrics, "Lyrics", { model.lyricsOpen = true })
+                SoundButton(model, Modifier.weight(1f).padding(horizontal = 8.dp))
                 IconButton(
                     R.drawable.ic_moon, if (timer == null) "Sleep timer" else "Sleep timer, on", sleep,
                     fill = if (timer != null) Paper.copy(alpha = 0.2f) else Color.Transparent,
                 )
-                IconButton(R.drawable.ic_add_to_playlist, "Add to playlist", { model.adding = listOf(song) })
                 IconButton(R.drawable.ic_queue, "Queue", { model.queueOpen = true })
             }
         }
@@ -223,6 +228,26 @@ private fun NowPage(model: AppModel, now: NowPlaying, pull: PullDown, sleep: () 
                 }
             }
         }
+    }
+}
+
+/** Opens what changes the sound, and says what does so now. */
+@Composable
+private fun SoundButton(model: AppModel, modifier: Modifier) {
+    val state = soundState(model)
+    Row(
+        modifier.height(44.dp).clip(RoundedCornerShape(22.dp)).background(Paper.copy(alpha = if (state.isEmpty()) 0.08f else 0.2f))
+            .clickable(role = Role.Button) { model.soundOpen = true }
+            .clearAndSetSemantics {
+                contentDescription = (listOf("Sound") + state).joinToString(", ")
+                role = Role.Button
+                onClick { model.soundOpen = true; true }
+            }.padding(horizontal = 12.dp),
+        Arrangement.Center, Alignment.CenterVertically,
+    ) {
+        Icon(R.drawable.ic_sound, null, size = 20.dp)
+        val more = if (state.size > 1) " +${state.size - 1}" else ""
+        Label((state.firstOrNull() ?: "Sound").replace("crossfade", "fade") + more, Modifier.padding(start = 8.dp), 14.5.sp, FontWeight.SemiBold)
     }
 }
 
@@ -412,7 +437,7 @@ private fun LyricsPage(model: AppModel, now: NowPlaying) {
     val choices by model.graph.settings.choices.collectAsStateWithLifecycle()
     var lines by remember(now.song.id) { mutableStateOf<List<LyricLine>?>(null) }
     var problem by remember(now.song.id) { mutableStateOf(false) }
-    LaunchedEffect(now.song.id) {
+    LaunchedEffect(now.song.id, choices.findLyrics) {
         try {
             lines = model.graph.lyricsOf(now.song.id)
         } catch (e: ServerError) {
@@ -457,7 +482,15 @@ private fun LyricsPage(model: AppModel, now: NowPlaying) {
         when {
             problem -> Message("Lyrics unavailable offline")
             found == null -> Message("Loading")
-            found.isEmpty() -> Message("No lyrics")
+            found.isEmpty() -> Column {
+                Message("No lyrics")
+                if (!choices.findLyrics && !now.song.isVideo) {
+                    TextButton({ model.graph.settings.change { it.copy(findLyrics = true) } }, Modifier.padding(horizontal = 4.dp)) {
+                        Label("Find missing lyrics online", weight = FontWeight.Bold)
+                    }
+                    Label("Sends song and artist names to lrclib.net", Modifier.padding(horizontal = 16.dp), 14.sp, color = Paper.copy(alpha = 0.82f))
+                }
+            }
             else -> LazyColumn(Modifier.fillMaxSize(), state, contentPadding = PaddingValues(horizontal = 22.dp, vertical = 16.dp)) {
                 itemsIndexed(found) { index, line ->
                     val dim = timed && index != current

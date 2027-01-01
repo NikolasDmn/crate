@@ -30,7 +30,9 @@ class UpdateTest {
         assertTrue("another app is refused: $other", other is Updates.State.Foreign)
         val missing = offer(97, "nothing.apk")
         assertTrue("$missing", missing is Updates.State.Failed)
-        ui.findSetting("Check for updates")
+        ui.tapTab("Home")
+        ui.tapButton("Settings")
+        ui.scrollTo("Daily update check")
         ui.waitFor(hasText("Download stopped", substring = true))
 
         val mine = offer(99, "debug/app-debug.apk")

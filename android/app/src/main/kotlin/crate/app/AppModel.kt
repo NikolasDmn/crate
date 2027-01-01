@@ -10,6 +10,8 @@ import kotlinx.coroutines.flow.first
 import crate.core.Shuffle
 import kotlinx.coroutines.withTimeoutOrNull
 import crate.core.Similar
+import crate.core.LibraryStore
+import crate.core.PlaylistVersion
 import kotlinx.coroutines.withContext
 import android.net.Uri
 import android.app.Application
@@ -79,6 +81,9 @@ sealed interface Page {
     /** What was listened to on this phone. */
     data object History : Page
     data object Options : Page
+    data class OfSettings(val part: SettingsPart) : Page
+    data object Gestures : Page
+    data object Deleted : Page
     data object Crate : Page
     data object Diary : Page
     data object Upgrades : Page
@@ -86,7 +91,12 @@ sealed interface Page {
 }
 
 enum class Shelf(val label: String) {
-    PLAYLISTS("Playlists"), ALBUMS("Albums"), ARTISTS("Artists"), SONGS("Songs"), GENRES("Genres")
+    PLAYLISTS("Playlists"), ALBUMS("Albums"), ARTISTS("Artists"), SONGS("Songs"), GENRES("Genres"), DECADES("Decades")
+}
+
+/** The pages that the settings are divided into. */
+enum class SettingsPart(val title: String) {
+    PLAYING("Playing and sound"), LOOK("Look"), CONNECTIONS("Connections"), ACCOUNT("Account and backup")
 }
 
 
@@ -100,6 +110,8 @@ data class Batch(
     val coverId: String? = songs.firstNotNullOfOrNull { it.coverId },
     /** Picked one by one. The picking ends once something was done with them. */
     val picked: Boolean = false,
+    /** Opened from the album's own page, which already has buttons for half of it. */
+    val onPage: Boolean = false,
 )
 
 /** A short message at the bottom, with a way back when there is one. */
@@ -120,6 +132,7 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
     var playerOpen by mutableStateOf(false)
     var queueOpen by mutableStateOf(false)
     var lyricsOpen by mutableStateOf(false)
+    var soundOpen by mutableStateOf(false)
     var menu by mutableStateOf<SongMenu?>(null)
 
     var batch by mutableStateOf<Batch?>(null)
@@ -140,10 +153,11 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
 
     /** Whether the choice of orders is on screen. */
     var ordering by mutableStateOf(false)
+    /** Whether the library's own menu is on screen. */
+    var libraryMenu by mutableStateOf(false)
     var onlyOnPhone by mutableStateOf(false)
     /** Which albums the library shows, until the app is closed. */
     var albumFilter by mutableStateOf<AlbumFilter>(AlbumFilter.All)
-    var filtering by mutableStateOf(false)
     var typed by mutableStateOf("")
 
     var note by mutableStateOf<Note?>(null)
@@ -241,6 +255,7 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
         playerOpen = false
         queueOpen = false
         lyricsOpen = false
+        soundOpen = false
     }
 
     /** False when there is nothing left to go back from. */
@@ -248,6 +263,7 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
 
     fun back() {
         when {
+            soundOpen -> soundOpen = false
             lyricsOpen -> lyricsOpen = false
             queueOpen -> queueOpen = false
             playerOpen -> playerOpen = false
@@ -327,7 +343,7 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
             val suggested = if (offline) emptyList() else suggestions(song.id)
             val copies = graph.downloads.copies.value
             val more = withContext(Dispatchers.Default) {
-                Similar.pick(library, listOf(song), suggested, 40) { !offline || copies.has(it) }
+                Similar.pick(library, listOf(song), suggested, 40, graph.settings.choices.value.skipped) { !offline || copies.has(it) }
             }
             val from = "Like ${song.title}"
             if (more.isEmpty()) say("No similar songs")
@@ -380,10 +396,7 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
         val only = onlyOnPhone
         viewModelScope.launch {
             val songs = withContext(Dispatchers.Default) {
-                val albums = library.albums.mapNotNull { album ->
-                    library.songsOf(album).filter { !only || copies.has(it) }.ifEmpty { null }
-                }
-                Shuffle.spread(albums, { it.first() }).flatten()
+                Shuffle.albums(library, graph.settings.choices.value.skipped) { !only || copies.has(it) }
             }
             if (songs.isEmpty()) say("No albums")
             else player.play(songs, 0, "Albums, shuffled")
@@ -416,8 +429,7 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
             val copies = graph.downloads.copies.value
             val more = withContext(Dispatchers.Default) {
                 // The last of what was heard counts most, so these are mixed up first.
-                val skipped = graph.settings.choices.value.skipped
-                Similar.pick(library, songs.shuffled(), suggested, 40) { it.id !in skipped && (!offline || copies.has(it)) }
+                Similar.pick(library, songs.shuffled(), suggested, 40, graph.settings.choices.value.skipped) { !offline || copies.has(it) }
             }
             if (more.isEmpty()) say("No similar songs")
             else player.play(more, 0, "Like $name")
@@ -599,6 +611,26 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
         graph.sync.soon()
         videos.forEach { graph.crate.keep(it, id) }
         say(if (songs.isEmpty()) "Made $name" else if (videos.isEmpty()) "Added to $name" else ON_THE_WAY)
+    }
+
+    /** The songs stay where they are, and a copy of the list is kept for 30 days. */
+    fun delete(list: Playlist) {
+        val store = graph.store.value ?: return
+        val id = store.settled(list.id)
+        store.deletePlaylist(id)
+        pages.removeAll { it == Page.OfPlaylist(list.id) || it == Page.OfPlaylist(id) || it == Page.AddSongs(id) }
+        // The server hears of it once there is no changing your mind.
+        graph.scope.launch {
+            delay(LibraryStore.UNDO_TIME)
+            graph.sync.soon()
+        }
+        say("Deleted ${list.name}") { store.deletedPlaylists().firstOrNull { it.playlistId == id }?.let(::bringBack) }
+    }
+
+    fun bringBack(copy: PlaylistVersion) {
+        graph.store.value?.restorePlaylist(copy)
+        graph.sync.soon()
+        say("${copy.name} is back")
     }
 
     fun rename(list: Playlist, name: String) {

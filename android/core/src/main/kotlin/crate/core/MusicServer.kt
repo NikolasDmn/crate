@@ -47,6 +47,9 @@ interface MusicServer {
 
     suspend fun renamePlaylist(id: String, name: String)
 
+    /** The songs stay. */
+    suspend fun deletePlaylist(id: String)
+
     /**
      * Makes the playlist, which holds [before] now, hold exactly these songs. A server that can't do
      * that in one step is asked for small ones, so that failing halfway loses nothing.
