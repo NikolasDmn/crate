@@ -27,6 +27,10 @@ data class Mine(
     val skipped: Set<String> = emptySet(),
 )
 
+/** [volume] is a share of the loudest, or null to leave it as it is. */
+@Serializable
+data class Habit(val play: Boolean = false, val volume: Float? = null)
+
 @Serializable
 data class Choices(
     val wifiOnly: Boolean = true,
@@ -43,6 +47,8 @@ data class Choices(
     val goOn: Boolean = false,
     /** How each output sounds, by its key. */
     val tones: Map<String, Tone> = emptyMap(),
+    /** What to do when a pair of headphones or a speaker connects, by [crate.app.play.Output.key]. */
+    val habits: Map<String, Habit> = emptyMap(),
     /** How the library lists albums and songs, by name. Kept as text, so that an unknown one costs only itself. */
     val albumOrder: String = "NAME",
     val songOrder: String = "TITLE",

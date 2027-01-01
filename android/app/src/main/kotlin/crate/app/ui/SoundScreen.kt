@@ -1,5 +1,8 @@
 package crate.app.ui
 
+import crate.app.play.Output
+import crate.app.data.Habit
+import android.media.AudioManager
 import crate.core.Crossfade
 import android.content.ActivityNotFoundException
 import android.content.Intent
@@ -103,6 +106,10 @@ fun SoundScreen(model: AppModel) {
             }
         }
         item { PhoneEqualiser(model) }
+        if (output.key != "speaker") {
+            item { Heading("When ${output.name} connects") }
+            item { Habits(model, output, choices.habits[output.key] ?: Habit()) }
+        }
         item { Heading("Speed") }
         item {
             LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -133,6 +140,22 @@ fun SoundScreen(model: AppModel) {
             }
         }
         item { Label(if (choices.crossfade == Crossfade.SMART) "Fits each pair of songs. Albums stay gapless" else "Albums stay gapless", Modifier.padding(horizontal = 16.dp, vertical = 10.dp), 14.sp, color = Muted) }
+    }
+}
+
+@Composable
+private fun Habits(model: AppModel, output: Output, habit: Habit) {
+    val audio = LocalContext.current.getSystemService(AudioManager::class.java)
+    fun set(next: Habit) = model.graph.settings.change {
+        it.copy(habits = if (next == Habit()) it.habits - output.key else it.habits + (output.key to next))
+    }
+    Column {
+        Toggle("Start playing", "While crate is running", habit.play) { on -> set(habit.copy(play = on)) }
+        val at = habit.volume?.let { "At ${(it * 100).roundToInt()}%" } ?: "Use the volume as it is now"
+        Toggle("Set the volume", at, habit.volume != null) { on ->
+            val now = audio.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+            set(habit.copy(volume = now.takeIf { on }))
+        }
     }
 }
 

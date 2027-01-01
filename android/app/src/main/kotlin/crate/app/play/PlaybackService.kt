@@ -1,5 +1,8 @@
 package crate.app.play
 
+import kotlinx.coroutines.flow.drop
+import kotlin.math.roundToInt
+import android.media.AudioManager
 import android.net.ConnectivityManager
 import androidx.media3.common.PlaybackException
 import crate.app.data.Listen
@@ -131,6 +134,8 @@ class PlaybackService : MediaLibraryService() {
         audioSession = phone.audioSessionId
         // The heart follows changes made in the app or brought in by a sync.
         scope.launch { graph.store.collectLatest { store -> store?.catalog?.collect { buttons() } } }
+        // What is connected now was there before; only what arrives from here on counts.
+        scope.launch { graph.outputs.now.drop(1).collectLatest { arrived(it) } }
         crossfader = Crossfader(
             phone, ::tailPlayer, { graph.settings.choices.value.crossfade }, { graph.waveforms.of(it) },
             { !casting && !stopsHere() }, ::setVolume,
@@ -285,6 +290,26 @@ class PlaybackService : MediaLibraryService() {
     private fun favouriteNow(): Pair<String, Boolean>? {
         val song = player.currentMediaItem?.queueEntry()?.song?.takeIf { !it.isVideo } ?: return null
         return song.id to (graph.store.value?.catalog?.value?.song(song.id)?.favourite ?: song.favourite)
+    }
+
+    /** Does what was asked for when these headphones or this speaker connect. */
+    private suspend fun arrived(output: Output) {
+        val habit = graph.settings.choices.value.habits[output.key] ?: return
+        // The phone brings back its own volume for the new output first.
+        delay(1_000)
+        if (casting) return
+        habit.volume?.let { share ->
+            val audio = getSystemService(AudioManager::class.java)
+            // Refused by some phones while they are set to do not disturb.
+            runCatching {
+                audio.setStreamVolume(AudioManager.STREAM_MUSIC, (share * audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)).roundToInt(), 0)
+            }
+        }
+        if (habit.play && player.mediaItemCount > 0 && !player.isPlaying) {
+            if (player.playbackState == Player.STATE_IDLE) player.prepare()
+            if (player.playbackState == Player.STATE_ENDED) player.seekToDefaultPosition(0)
+            player.play()
+        }
     }
 
     private val cars = mutableSetOf<MediaSession.ControllerInfo>()
