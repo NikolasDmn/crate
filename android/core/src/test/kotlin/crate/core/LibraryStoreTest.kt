@@ -27,6 +27,18 @@ class LibraryStoreTest {
         assertEquals("abc", again.list("mix"))
     }
 
+    @Test fun `a library that did not change is not written again`() {
+        val store = store()
+        store.sync()
+        val file = java.io.File(folder.root, "catalog")
+        file.delete()
+        store.sync()
+        assertFalse(file.exists())
+        store.editPlaylist("mix") { it + "d" }
+        store.sync()
+        assertTrue(file.exists())
+    }
+
     @Test fun `an edit made offline survives a restart and is merged later`() {
         store().sync()
         server.offline = true
