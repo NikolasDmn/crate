@@ -1,5 +1,7 @@
 package crate.app.ui
 
+import crate.core.ordered
+import crate.core.SongOrder
 import crate.core.Similar
 import crate.core.Decade
 import crate.core.Artist
@@ -247,22 +249,34 @@ fun PlaylistScreen(model: AppModel, id: String) {
     }
     // Places in the playlist, kept with each song: one the library lacks must not shift the rest.
     val rows = remember(all, list) { list.songIds.mapIndexedNotNull { i, songId -> all.song(songId)?.let { i to it } } }
-    val songs = remember(rows) { rows.map { it.second } }
+    // Only a way of looking: the playlist itself keeps its order. Null is that order.
+    var sort by rememberSaveable(id) { mutableStateOf<SongOrder?>(null) }
+    var sorting by remember { mutableStateOf(false) }
+    val sorted = remember(rows, sort) {
+        val order = sort ?: return@remember rows
+        // The same song can be in a playlist twice, so places are handed out one by one.
+        val places = rows.groupByTo(mutableMapOf(), { it.second.id }, { it.first }).mapValues { it.value.toMutableList() }
+        rows.map { it.second }.ordered(order).map { places.getValue(it.id).removeAt(0) to it }
+    }
+    val songs = remember(sorted) { sorted.map { it.second } }
+    // As the playlist has them, whatever the page shows: what is shared, saved and pictured.
+    val own = remember(rows) { rows.map { it.second } }
     // In a long playlist, a few letters find a song. It still plays on through the whole list.
     var find by rememberSaveable(id) { mutableStateOf("") }
     val words = Catalog.plain(find)
-    val shown = remember(rows, words) {
-        rows.withIndex().filter { words.isEmpty() || words in Catalog.plain("${it.value.second.title} ${it.value.second.artist}") }
+    val shown = remember(sorted, words) {
+        sorted.withIndex().filter { words.isEmpty() || words in Catalog.plain("${it.value.second.title} ${it.value.second.artist}") }
     }
 
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("audio/x-mpegurl")) { to ->
-        to?.let { model.export(songs, it) }
+        to?.let { model.export(own, it) }
     }
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
         item {
-            Header(list.name, songs.firstNotNullOfOrNull { it.coverId }, model::back, lines = {
+            Header(list.name, own.firstNotNullOfOrNull { it.coverId }, model::back, lines = {
                 Label("${songs(songs.size)}, ${length(songs)}", Modifier.padding(top = 8.dp), 14.5.sp, color = soft, lines = 2)
+                sort?.let { Label("Sorted ${it.label.replaceFirstChar(Char::lowercase)}", size = 14.5.sp, color = soft) }
                 val missing = list.songIds.size - songs.size
                 if (missing > 0) Label("$missing not in your library", size = 14.5.sp, color = soft)
             }, menu = {
@@ -272,18 +286,19 @@ fun PlaylistScreen(model: AppModel, id: String) {
                         if (list.editable) DropdownMenuItem({ Label("Rename") }, { menu = false; renaming = true })
                         if (list.editable) DropdownMenuItem({ Label("Add songs") }, { menu = false; model.open(Page.AddSongs(list.id)) })
                         if (list.editable) DropdownMenuItem({ Label("Change the order") }, { menu = false; editing = true })
+                        if (songs.size > 1) DropdownMenuItem({ Label("Sort") }, { menu = false; sorting = true })
                         DropdownMenuItem({ Label("Play next") }, { menu = false; model.player.playNext(songs); model.say("Plays next") })
                         DropdownMenuItem({ Label("Add to the queue") }, { menu = false; model.player.addToQueue(songs); model.say("Added to the queue") })
                         if (list.editable && list.songIds.size > list.songIds.toSet().size) {
                             DropdownMenuItem({ Label("Remove duplicates") }, { menu = false; model.removeDuplicates(list) })
                         }
                         DropdownMenuItem({ Label("Make a copy") }, { menu = false; model.copy(list) })
-                        DropdownMenuItem({ Label("Share") }, { menu = false; model.sharePlaylist(list.name, songs) })
+                        DropdownMenuItem({ Label("Share") }, { menu = false; model.sharePlaylist(list.name, own) })
                         DropdownMenuItem({ Label("Export") }, { menu = false; export.launch("${list.name}.m3u8") })
                         DropdownMenuItem({ Label("Earlier versions") }, { menu = false; history = true })
                     }
                 }
-            }) { Mosaic(songs, corner = 10.dp) }
+            }) { Mosaic(own, corner = 10.dp) }
         }
         if (songs.isNotEmpty()) item {
             Actions({ model.playPlaylist(list, songs, shuffle = true) }, { model.playPlaylist(list, songs) }, "Play playlist") {
@@ -324,6 +339,10 @@ fun PlaylistScreen(model: AppModel, id: String) {
         if (name != null) model.rename(list, name)
     }
     if (history) Versions(model, list) { history = false }
+    if (sorting) Sheet({ sorting = false }) {
+        OrderRow("Playlist order", sort == null) { sort = null; sorting = false }
+        SongOrder.entries.forEach { order -> OrderRow(order.label, sort == order) { sort = order; sorting = false } }
+    }
 }
 
 private const val FIND_FROM = 12
