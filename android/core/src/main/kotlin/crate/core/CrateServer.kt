@@ -3,6 +3,7 @@ package crate.core
 import java.security.MessageDigest
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.delay
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonArray
@@ -26,7 +27,7 @@ data class CrateLink(val baseUrl: String, val key: String) {
 
 /** What the crate server has switched on. */
 @Serializable
-data class Extras(val youtube: Boolean = false, val upgrades: Boolean = false, val cast: Boolean = false) {
+data class Extras(val youtube: Boolean = false, val upgrades: Boolean = false, val cast: Boolean = false, val guests: Boolean = false) {
     /** A speaker can be given a link to a YouTube song. Older servers can't. */
     val speakersPlayVideos get() = youtube && cast
 }
@@ -66,6 +67,9 @@ sealed interface Keeping {
     data class Failed(val why: String) : Keeping
 }
 
+/** What a guest asked on the page crate shows them: to [search] for something, or to add the [song]. */
+data class GuestAsk(val id: String, val guest: String, val search: String?, val song: String?)
+
 /** The optional crate server. The player works the same without one. */
 class CrateServer(val link: CrateLink, private val http: OkHttpClient) {
     private val base = link.baseUrl.toHttpUrl()
@@ -75,7 +79,53 @@ class CrateServer(val link: CrateLink, private val http: OkHttpClient) {
     fun owns(url: HttpUrl) = url.scheme == base.scheme && url.host == base.host && url.port == base.port &&
         url.encodedPath.startsWith(base.encodedPath + API)
 
-    suspend fun extras(): Extras = get("about").let { Extras(youtube = it.bool("youtube") == true, upgrades = it.bool("upgrades") == true, cast = it.bool("cast") == true) }
+    suspend fun extras(): Extras = get("about").let { Extras(youtube = it.bool("youtube") == true, upgrades = it.bool("upgrades") == true, cast = it.bool("cast") == true, guests = it.bool("guests") == true) }
+
+    // --- Guests ---
+
+    /** Opens a guest page on crate and returns the secret in its address: [token], when that page existed before. */
+    suspend fun openGuests(token: String = ""): String =
+        post("guests") { put("token", token) }.str("token") ?: throw ServerError.Failed("Unexpected reply")
+
+    fun guestPage(token: String): String = base.newBuilder().addPathSegments("guest/$token").build().toString()
+
+    /** Waits a while for guests to ask something. Empty when none did. */
+    suspend fun guestAsks(token: String): List<GuestAsk> {
+        val patient = http.newBuilder().readTimeout(GUEST_WAIT_SECONDS, TimeUnit.SECONDS).build()
+        val answer = send(request("guests/$token/next").build(), patient)
+        return (answer["asks"] as? JsonArray).orEmpty().map { it.jsonObject }.mapNotNull { ask ->
+            GuestAsk(
+                id = ask.str("id") ?: return@mapNotNull null, guest = ask.str("guest").orEmpty(),
+                search = ask.str("q").takeIf { ask.str("kind") == "search" },
+                song = ask.str("song").takeIf { ask.str("kind") == "add" },
+            )
+        }
+    }
+
+    /** What the guest is shown: the [songs] found, or what became of the one they [said] to add. */
+    suspend fun answerGuest(token: String, id: String, songs: List<Song> = emptyList(), said: String = "") {
+        post("guests/$token/answer") {
+            put("id", id)
+            put("said", said)
+            put(
+                "songs",
+                JsonArray(
+                    songs.map { song ->
+                        buildJsonObject {
+                            put("id", song.id)
+                            put("title", song.title.take(300))
+                            put("artist", song.artist.take(300))
+                            put("youtube", song.isVideo)
+                        }
+                    },
+                ),
+            )
+        }
+    }
+
+    suspend fun closeGuests(token: String) {
+        http.ask(request("guests/$token").delete().build()) { _, _ -> }
+    }
 
     suspend fun upgrades(): Upgrades = read(get("upgrades"))
 
@@ -174,7 +224,7 @@ class CrateServer(val link: CrateLink, private val http: OkHttpClient) {
     private fun request(path: String, vararg query: Pair<String, String>) =
         Request.Builder().url(url(path, *query)).header("Authorization", authHeader)
 
-    private suspend fun send(request: Request) = http.ask(request) { response, body ->
+    private suspend fun send(request: Request, with: OkHttpClient = http) = with.ask(request) { response, body ->
         when (response.code) {
             401 -> throw ServerError.WrongLogin()
             404 -> throw ServerError.Gone()
@@ -184,6 +234,7 @@ class CrateServer(val link: CrateLink, private val http: OkHttpClient) {
 
     companion object {
         private const val API = "app/api/"
+        private const val GUEST_WAIT_SECONDS = 40L
         private const val FETCH_PAUSE_MS = 700L
         private const val FETCH_TRIES = 200
         private const val NOT_HERE = "No crate server there, or it needs an update"

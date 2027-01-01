@@ -11,9 +11,11 @@ import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.net.HttpURLConnection
 import java.net.URL
 
 /** Runs signed in: the optional crate server from testservers/crate_server.py, from first link to disconnecting. */
@@ -62,6 +64,29 @@ class ExtrasTest {
         ui.waitUntil("the song in the library", 30_000) {
             ui.model.catalog.value!!.songs.any { it.title == "lantern two" } && ui.model.graph.crate.tasks.value.isEmpty()
         }
+
+        // A guest scans the code, looks for a song and puts it on the queue, with a browser and nothing else.
+        ui.runOnUiThread { ui.model.playerOpen = true; ui.model.queueOpen = true }
+        ui.tapButton("Let guests add songs")
+        ui.tapText("Start")
+        ui.waitFor(hasText("Scan to add songs"), 20_000)
+        ui.shot("40-guests")
+        val page = ui.model.graph.guests.open.value!!.page
+        val wanted = ui.model.catalog.value!!.songs.first { it.title != "lantern two" }
+        val shown = URL("$page?q=${Uri.encode(wanted.title)}").readText()
+        assertTrue("the guest sees the song: $shown", wanted.title in shown)
+        val adding = URL(page).openConnection() as HttpURLConnection
+        adding.doOutput = true
+        adding.outputStream.use { it.write("id=${Uri.encode(wanted.id)}&q=".toByteArray()) }
+        val said = adding.inputStream.bufferedReader().readText()
+        assertTrue("the guest is told: $said", "Added to the queue" in said)
+        ui.waitFor(hasText("1 song added"))
+        ui.runOnUiThread { ui.model.playerOpen = true; ui.model.queueOpen = true }
+        ui.waitFor(hasText("Added by guests"))
+        ui.shot("41-added-by-guests")
+        ui.runOnUiThread { ui.model.queueOpen = false; ui.model.playerOpen = false }
+        ui.tapText("Stop")
+        ui.waitFor(hasText("Start"))
 
         // A song from YouTube that is played a lot by now. Asking for its FLAC ends at the stand-in for Lidarr.
         URL("http://10.0.2.2:8124/test/upgrade?video=video000002").readText()

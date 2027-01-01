@@ -31,7 +31,9 @@ data class QueueEntry(
     val from: String,
     /** True when it was added to the queue by hand. */
     val added: Boolean,
-)
+) {
+    val byGuest get() = added && from == PlayQueue.GUESTS
+}
 
 fun Song.toMediaItem(
     place: Double = 0.0,
