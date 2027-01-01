@@ -382,6 +382,16 @@ private fun QueuePage(model: AppModel, now: NowPlaying, tone: Color) {
                 Label("${now.song.artist}, ${clock(now.durationMs - position(model, now))} left", size = 14.sp, color = Paper.copy(alpha = 0.82f))
             }
         }
+        val earlier by model.player.earlier.collectAsStateWithLifecycle()
+        earlier?.takeIf { !now.casting && it.account == model.graph.accountKey }?.let { kept ->
+            Row(
+                Modifier.fillMaxWidth().clickable { model.player.goBack() }.padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(R.drawable.ic_back, null, size = 20.dp)
+                Label("Back to ${kept.name.ifEmpty { kept.song.title }}", Modifier.weight(1f).padding(start = 12.dp), 14.5.sp, FontWeight.SemiBold)
+            }
+        }
         if (upcoming.isEmpty()) Message("Queue is empty")
         else Row(verticalAlignment = Alignment.CenterVertically) {
             Label(

@@ -36,6 +36,24 @@ data class Queue(val entries: List<QueueEntry> = emptyList(), val index: Int = 0
     val upcoming get() = entries.drop(index + 1)
 }
 
+/** A queue that something else was played over, to go back to. */
+data class Earlier(
+    val account: String,
+    val entries: List<QueueEntry>,
+    val index: Int,
+    val positionMs: Long,
+    val shuffle: Boolean,
+) {
+    val song get() = entries[index].song
+
+    /** The album or playlist it was. What was added by hand says nothing about that. */
+    val name get() = nameOf(entries)
+
+    companion object {
+        fun nameOf(entries: List<QueueEntry>) = entries.firstOrNull { !it.added }?.from.orEmpty()
+    }
+}
+
 /** The interface's end of the connection to [PlaybackService]. */
 class PlayerLink(private val context: Context) {
     private var pending: ListenableFuture<MediaController>? = null
@@ -47,6 +65,9 @@ class PlayerLink(private val context: Context) {
 
     private val _queue = MutableStateFlow(Queue())
     val queue: StateFlow<Queue> = _queue.asStateFlow()
+
+    private val _earlier = MutableStateFlow<Earlier?>(null)
+    val earlier: StateFlow<Earlier?> = _earlier.asStateFlow()
 
     private val _problem = MutableStateFlow<PlaybackException?>(null)
     val problem: StateFlow<PlaybackException?> = _problem.asStateFlow()
@@ -134,8 +155,42 @@ class PlayerLink(private val context: Context) {
         }
     }
 
+    /** Keeps the queue before another takes its place. One song, or more of the same album or playlist, is no loss. */
+    private fun remember(player: MediaController, from: String) {
+        val kept = leaving(player) ?: return
+        if (kept.entries.size > 1 && kept.name != from) _earlier.value = kept
+    }
+
+    private fun leaving(player: MediaController): Earlier? {
+        // A speaker holds only a part of the queue.
+        if (casting(player) || player.playbackState == Player.STATE_ENDED) return null
+        val queue = _queue.value
+        if (queue.index !in queue.entries.indices) return null
+        // What was added by hand and not heard yet moves to the new queue, and comes back with it.
+        val entries = queue.entries.filterIndexed { i, entry -> i <= queue.index || !entry.added }
+        return Earlier(context.graph.accountKey, entries, queue.index, player.currentPosition, player.shuffleModeEnabled)
+    }
+
+    /** Back to the queue that was replaced, at the same second. The one playing now can be gone back to in turn. */
+    fun goBack() = act {
+        val to = _earlier.value?.takeIf { kept -> kept.account == context.graph.accountKey } ?: return@act
+        if (casting(it)) return@act
+        _earlier.value = leaving(it)
+        // Told first that the songs are in their order already, so that the switch doesn't mix them again.
+        val inOrder = Bundle().apply {
+            putBoolean(PlaybackService.SHUFFLED, to.shuffle)
+            putBoolean(PlaybackService.REORDER, false)
+        }
+        it.sendCustomCommand(PlaybackService.SHUFFLE, inOrder)
+        it.shuffleModeEnabled = to.shuffle
+        it.setMediaItems(to.entries.map { e -> e.song.toMediaItem(e.place, e.from, e.added) }, to.index, to.positionMs)
+        it.prepare()
+        it.play()
+    }
+
     fun play(songs: List<Song>, startAt: Int, from: String) = act {
         if (songs.isEmpty()) return@act
+        remember(it, from)
         // Choosing a song in a list plays that list in its order.
         setShuffle(it, false)
         it.setMediaItems(songs.mapIndexed { i, song -> song.toMediaItem(i.toDouble(), from) }, startAt, 0)
@@ -145,6 +200,7 @@ class PlayerLink(private val context: Context) {
 
     /** Plays what best fits these words, or a shuffle of everything when there are none. */
     fun ask(words: String) = act {
+        remember(it, "")
         it.setMediaItem(MediaItem.Builder().setRequestMetadata(MediaItem.RequestMetadata.Builder().setSearchQuery(words).build()).build())
         it.prepare()
         it.play()
@@ -153,6 +209,7 @@ class PlayerLink(private val context: Context) {
     fun shuffled(all: List<Song>, from: String) = act {
         val songs = Shuffle.without(all, context.graph.settings.choices.value.skipped)
         if (songs.isEmpty()) return@act
+        remember(it, from)
         setShuffle(it, true)
         // Each keeps the place it had, for when shuffle is turned off.
         val mixed = Shuffle.spread(songs.indices.toList(), { i -> songs[i] })
