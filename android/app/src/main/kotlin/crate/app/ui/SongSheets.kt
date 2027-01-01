@@ -109,7 +109,7 @@ private fun BatchSheet(model: AppModel, batch: Batch) {
         SheetRow(R.drawable.ic_play_next, "Play next") { done(); model.player.playNext(batch.songs); model.say("Plays next") }
         SheetRow(R.drawable.ic_queue, "Add to queue") { done(); model.player.addToQueue(batch.songs); model.say("Added to the queue") }
         SheetRow(R.drawable.ic_add_to_playlist, "Add to playlist") { done(); model.adding = batch.songs }
-        SheetRow(R.drawable.ic_shuffle, "Play something like this") { done(); model.moreLikeThese(batch.name, batch.songs) }
+        SheetRow(R.drawable.ic_similar, "Play something like this") { done(); model.moreLikeThese(batch.name, batch.songs) }
         val choices by model.graph.settings.choices.collectAsStateWithLifecycle()
         val ids = batch.songs.filterNot { it.isVideo }.mapTo(mutableSetOf()) { it.id }
         if (ids.isNotEmpty()) {
@@ -158,7 +158,7 @@ private fun SongMenuSheet(model: AppModel) {
             SheetRow(R.drawable.ic_play_next, "Play next") { close(); model.player.playNext(listOf(song)); model.say("Plays next") }
             SheetRow(R.drawable.ic_queue, "Add to queue") { close(); model.player.addToQueue(listOf(song)); model.say("Added to the queue") }
             SheetRow(R.drawable.ic_add_to_playlist, "Add to playlist") { close(); model.adding = listOf(song) }
-            if (!song.isVideo) SheetRow(R.drawable.ic_shuffle, "Play more like this") { close(); model.moreLike(song) }
+            if (!song.isVideo) SheetRow(R.drawable.ic_similar, "Play more like this") { close(); model.moreLike(song) }
             SheetRow(R.drawable.ic_check, "Select several") { close(); model.select(song) }
             if (!song.isVideo) {
                 val choices by model.graph.settings.choices.collectAsStateWithLifecycle()
