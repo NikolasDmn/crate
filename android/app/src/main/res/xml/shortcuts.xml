@@ -2,6 +2,15 @@
 <!-- What a long press on the app's icon offers. -->
 <shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
     <shortcut
+        android:shortcutId="resume"
+        android:icon="@drawable/ic_shortcut_resume"
+        android:shortcutShortLabel="@string/shortcut_resume">
+        <intent
+            android:action="crate.app.RESUME"
+            android:targetClass="crate.app.MainActivity"
+            android:targetPackage="io.github.nikolasdmn.crate" />
+    </shortcut>
+    <shortcut
         android:shortcutId="favourites"
         android:icon="@drawable/ic_shortcut_favourites"
         android:shortcutShortLabel="@string/shortcut_favourites">

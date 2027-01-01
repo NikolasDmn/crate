@@ -190,6 +190,14 @@ class PlayerLink(private val context: Context) {
         it.addMediaItems(it.currentMediaItemIndex + skip, items)
     }
 
+    /** Carries on with the queue where it stopped. Nothing happens without one. */
+    fun resume() = act {
+        if (it.mediaItemCount == 0) return@act
+        if (it.playbackState == Player.STATE_IDLE) it.prepare()
+        if (it.playbackState == Player.STATE_ENDED) it.seekToDefaultPosition(0)
+        it.play()
+    }
+
     fun toggle() = act {
         val stopped = it.playbackState == Player.STATE_IDLE || it.playbackState == Player.STATE_ENDED
         if (it.playWhenReady && !stopped) {

@@ -177,6 +177,7 @@ fun OptionsScreen(model: AppModel) {
             Choice("Sync now", about) { model.sync(everything = true) }
         }
         item { Choice("Downloads", "") { model.open(Page.Downloads) } }
+        if (choices.skipped.isNotEmpty()) item { Choice("Left out of shuffle", songs(choices.skipped.size)) { model.open(Page.Skipped) } }
         item {
             val crate by model.graph.crate.server.collectAsStateWithLifecycle()
             Choice("Crate server", if (crate == null) "Not connected" else "Connected") { model.open(Page.Crate) }
