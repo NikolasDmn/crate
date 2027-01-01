@@ -21,6 +21,7 @@ def scenario(playlist, pool_track, candidate, monkeypatch):
     monkeypatch.setattr(media, "search_external", lambda *a, **k: [cand])
     monkeypatch.setattr(media, "is_configured", lambda: True)
     monkeypatch.setattr(media, "other_playlist_filenames", lambda slugs: set())
+    monkeypatch.setattr(media, "carry_favourites", lambda name, item: 0)
     return {"path": path, "slug": playlist, "candidate": cand}
 
 
@@ -75,6 +76,25 @@ def test_a_song_put_back_during_the_check_keeps_its_file(scenario):
     assert scenario["path"].exists()
     with db.get_conn() as conn:
         assert db.get_pool_track(conn, "v1") is not None
+
+
+def test_a_favourite_goes_to_the_library_copy(scenario, monkeypatch):
+    carried = []
+    monkeypatch.setattr(media, "carry_favourites", lambda name, item: carried.append((name, item)))
+
+    assert _apply(lambda slugs, item: (True, "confirmed"))["applied"] == ["v1"]
+    assert carried == [(scenario["path"].name, "jf1")]
+
+
+def test_no_swap_when_a_favourite_cannot_be_carried_over(scenario, monkeypatch):
+    def down(name, item):
+        raise media.LookupFailed("down")
+
+    monkeypatch.setattr(media, "carry_favourites", down)
+
+    assert _apply(lambda slugs, item: (True, "confirmed"))["applied"] == []
+    assert scenario["path"].exists()
+    assert [r["source"] for r in _items(scenario["slug"])] == ["pool"]
 
 
 def test_a_song_on_your_own_server_playlist_is_not_swapped(scenario, monkeypatch):

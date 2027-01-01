@@ -17,6 +17,7 @@ class KeepUpJob : JobService() {
 
     override fun onStartJob(params: JobParameters): Boolean {
         work = graph.scope.launch {
+            graph.weekly.ifDue()
             graph.crate.step()
             graph.diaries.send()
             graph.sync.sync().join()

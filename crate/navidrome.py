@@ -413,6 +413,34 @@ def other_playlist_filenames(crate_slugs: set[str]) -> set[str]:
     return names
 
 
+def _favourite_names() -> set[str]:
+    body = _get("getStarred2.view", timeout=30.0)
+    names: set[str] = set()
+    for song in (body.get("starred2") or {}).get("song") or []:
+        if not song.get("path"):
+            continue
+        if not _is_real_path(song["path"]):
+            raise LookupFailed(REPORT_REAL_PATH_HINT)
+        names.add(song["path"].replace("\\", "/").rsplit("/", 1)[-1])
+    return names
+
+
+def favourite_filenames() -> set[str]:
+    """Navidrome tells nobody, not even an admin, what other people have a
+    heart on. With more than one account the answer would be incomplete."""
+    if len(list_accounts()) > 1:
+        raise LookupFailed("Navidrome doesn't show crate the favourites of its other users")
+    return _favourite_names()
+
+
+def carry_favourites(filename: str, item_id: str) -> int:
+    """Only for crate's own account, see favourite_filenames."""
+    if filename not in _favourite_names():
+        return 0
+    _get("star.view", {"id": item_id})
+    return 1
+
+
 def trigger_scan() -> None:
     """Best effort: Navidrome rescans on its own schedule anyway."""
     if not scan_configured():

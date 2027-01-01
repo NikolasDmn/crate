@@ -307,8 +307,8 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
         open(Page.AddServer)
     }
 
-    fun signOut() {
-        graph.signOut()
+    fun signOut(erase: Boolean = false) {
+        graph.signOut(erase)
         arrive()
     }
 
@@ -574,15 +574,19 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
     fun restore(from: Uri) {
         viewModelScope.launch {
             val text = withContext(Dispatchers.IO) {
-                // A backup is small. Whatever is much larger is something else.
-                runCatching { app.contentResolver.openInputStream(from)!!.use { it.readNBytesUpTo(1_000_000) } }.getOrNull()
+                // Years of history take a few megabytes. Whatever is much larger is something else.
+                runCatching { app.contentResolver.openInputStream(from)!!.use { it.readNBytesUpTo(50_000_000) } }.getOrNull()
             }
-            restoreText(text.orEmpty())
+            if (!withContext(Dispatchers.Default) { graph.settings.restore(text.orEmpty()) }) return@launch say("Not a backup file")
+            restored()
         }
     }
 
     fun restoreText(text: String) {
-        if (!graph.settings.restore(text)) return say("Not a backup file")
+        if (graph.settings.restore(text)) restored() else say("Not a backup file")
+    }
+
+    private fun restored() {
         graph.downloads.applySettings()
         graph.sync.soon()
         say("Restored")
@@ -666,6 +670,7 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
     }
 
     init {
+        graph.scope.launch { graph.weekly.ifDue() }
         viewModelScope.launch { graph.crate.news.collect { say(it) } }
         viewModelScope.launch {
             graph.store.flatMapLatest { it?.unsaved ?: flowOf(false) }.collect { if (it) say("Phone storage is full") }

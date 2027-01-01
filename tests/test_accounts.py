@@ -223,6 +223,7 @@ def test_an_old_database_keeps_every_playlist_for_the_server_owner(tmp_path, mon
 
 def test_one_persons_removal_keeps_a_song_another_still_has(server, pool_track, monkeypatch):
     monkeypatch.setattr(media, "other_playlist_filenames", lambda slugs: set())
+    monkeypatch.setattr(media, "favourite_filenames", lambda: set())
     path = pool_track(video_id="a")
     with db.get_conn() as conn:
         for slug, owner in (("mine", ""), ("hers", "ana-id")):

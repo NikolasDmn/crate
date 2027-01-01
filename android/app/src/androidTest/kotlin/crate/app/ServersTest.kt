@@ -114,6 +114,7 @@ class ServersTest {
         ui.waitUntil("back on the first server", 20_000) { graph.accountKey == firstKey && graph.accounts.value.size == 1 }
         ui.waitUntil("only the second one's copies are gone", 30_000) { graph.downloads.used.value == only }
         assertEquals(copies, graph.downloads.copies.value.keys)
+        assertTrue("its lists wait for it to come back", moons.id in graph.settings.backup())
         ui.waitUntil("its queue is still there", 15_000) { ui.model.player.now.value?.song?.id == first.songsOf(tide)[1].id }
         ui.runOnUiThread { ui.model.player.toggle() }
         playing("Song 2")

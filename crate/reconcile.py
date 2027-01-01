@@ -447,6 +447,11 @@ def _apply_one(p: dict) -> None:
         if not ok:
             raise ValueError(f"replacement not confirmed by Jellyfin, rolled back: {detail}")
 
+        # A favourite follows the song. If the server can't say who has one,
+        # the old copy stays.
+        if media.is_configured():
+            media.carry_favourites(pool_path.name, p["server_item_id"])
+
         with pool_lock():
             # The row goes first: the database refuses if a sync pointed a
             # playlist back at this copy meanwhile, and then the file stays.

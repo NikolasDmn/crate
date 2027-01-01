@@ -9,6 +9,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import java.io.File
 import java.io.IOException
 
 class LibraryStoreTest {
@@ -25,6 +26,76 @@ class LibraryStoreTest {
         val again = store().also { runBlocking { it.open() } }
         assertEquals(6, again.catalog.value!!.songs.size)
         assertEquals("abc", again.list("mix"))
+    }
+
+    @Test fun `a library that did not change is not written again`() {
+        val store = store()
+        store.sync()
+        val file = File(folder.root, "catalog")
+        file.delete()
+        store.sync()
+        assertFalse(file.exists())
+        store.editPlaylist("mix") { it + "d" }
+        store.sync()
+        assertTrue(file.exists())
+    }
+
+    @Test fun `a write that dies after emptying the playlist loses nothing`() {
+        val store = store()
+        store.sync()
+        store.editPlaylist("mix") { listOf("c", "b", "a", "d") }
+        server.lists["mix"] = "Mix" to listOf("a", "b", "c", "e") // e came from elsewhere
+        server.halfway = emptyList()
+        assertThrows(ServerError.Unreachable::class.java) { store.sync() }
+        assertEquals(emptyList<String>(), server.lists.getValue("mix").second)
+        // The app was closed, and someone put a song on the empty list meanwhile.
+        val again = store()
+        runBlocking { again.open() }
+        assertEquals("abcde", again.list("mix").toList().sorted().joinToString(""))
+        again.editPlaylist("mix") { it - "a" }
+        server.lists["mix"] = "Mix" to listOf("f")
+        again.sync()
+        assertEquals("bcdef", server.lists.getValue("mix").second.sorted().joinToString(""))
+        assertTrue(again.waiting.value.isEmpty)
+        assertEquals(listOf("a", "b", "c", "e"), again.versionsOf("mix").first().songIds)
+    }
+
+    @Test fun `a write that leaves half the playlist is finished later`() {
+        val store = store()
+        store.sync()
+        store.editPlaylist("mix") { it + "d" }
+        server.halfway = listOf("a")
+        assertThrows(ServerError.Unreachable::class.java) { store.sync() }
+        store.sync()
+        assertEquals(listOf("a", "b", "c", "d"), server.lists.getValue("mix").second)
+    }
+
+    @Test fun `every playlist is copied once before crate changes any`() {
+        val store = store()
+        store.sync()
+        store.sync()
+        store.sync()
+        assertEquals(listOf("a", "b", "c"), store.versionsOf("mix").single().songIds)
+    }
+
+    @Test fun `changes that cannot be read are put aside, not written over`() {
+        store().sync()
+        File(folder.root, "outbox").writeText("half a fi")
+        val store = store()
+        runBlocking { store.open() }
+        store.setFavourite("a", true)
+        val aside = folder.root.listFiles()!!.single { it.name.startsWith("outbox.unreadable") }
+        assertEquals("half a fi", aside.readText())
+    }
+
+    @Test fun `signing out keeps what was not sent`() {
+        val store = store()
+        store.sync()
+        store.editPlaylist("mix") { it + "d" }
+        store.forgetLibrary()
+        val back = store()
+        back.sync()
+        assertEquals(listOf("a", "b", "c", "d"), server.lists.getValue("mix").second)
     }
 
     @Test fun `an edit made offline survives a restart and is merged later`() {
@@ -44,7 +115,7 @@ class LibraryStoreTest {
         assertEquals(setOf("a", "c", "d", "e"), merged.toSet())
         assertEquals(merged.joinToString(""), store.list("mix"))
         assertTrue(store.waiting.value.isEmpty)
-        assertEquals(listOf("a", "b", "c", "e"), store.versionsOf("mix").single().songIds)
+        assertEquals(listOf("a", "b", "c", "e"), store.versionsOf("mix").first().songIds)
     }
 
     @Test fun `a change made while the last one is being sent is not lost`() {
@@ -200,6 +271,9 @@ class LibraryStoreTest {
         var offline = false
         var fullReads = 0
         var onWrite = {}
+
+        /** The next write stops with the playlist like this. */
+        var halfway: List<String>? = null
         val lists = mutableMapOf("mix" to ("Mix" to listOf("a", "b", "c")))
         val favourites = mutableSetOf<String>()
         val heartedArtists = mutableSetOf<String>()
@@ -224,7 +298,8 @@ class LibraryStoreTest {
             "made-${lists.size}".also { lists[it] = name to songIds }
         }
         override suspend fun renamePlaylist(id: String, name: String) = online { lists[id] = name to lists.getValue(id).second }
-        override suspend fun writePlaylist(id: String, songIds: List<String>) = online {
+        override suspend fun writePlaylist(id: String, songIds: List<String>, before: List<String>) = online {
+            halfway?.let { lists[id] = lists.getValue(id).first to it; halfway = null; throw ServerError.Unreachable(IOException()) }
             lists[id] = lists.getValue(id).first to songIds
             onWrite()
         }

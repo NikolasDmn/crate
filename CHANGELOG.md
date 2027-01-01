@@ -8,6 +8,12 @@ All notable changes to this project are documented here. Format follows
 
 ### Added
 
+- The Android app writes a backup to Downloads/crate every week, and keeps the
+  last four. Backups now hold the listening history too.
+- A favourite follows a song when crate swaps it for a library copy, and pruning
+  never removes a song that is anybody's favourite. Navidrome shows crate only
+  the favourites of its own account, so with several accounts there crate
+  doesn't prune.
 - `crate artists apply` and `undo` now have Jellyfin re-read each renamed
   song. A library scan alone kept the old name.
 - `crate artists list`, `apply` and `undo` correct wrong artist names on songs
