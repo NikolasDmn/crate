@@ -6,14 +6,14 @@ from __future__ import annotations
 import httpx
 import pytest
 
-from crate import core, db, jellyfin, media
+from crate import core, db, jellyfin, media, navidrome
 from crate.config import settings
 
 
 @pytest.fixture
 def server(monkeypatch):
     """Pretend the media server is configured and answers with `names`."""
-    state = {"names": set(), "fail": False}
+    state = {"names": set(), "fail": False, "hearts": set()}
     monkeypatch.setattr(media, "is_configured", lambda: True)
 
     def listing(slugs):
@@ -23,6 +23,7 @@ def server(monkeypatch):
         return state["names"]
 
     monkeypatch.setattr(media, "other_playlist_filenames", listing)
+    monkeypatch.setattr(media, "favourite_filenames", lambda: state["hearts"])
     return state
 
 
@@ -34,6 +35,31 @@ def test_song_on_a_foreign_playlist_survives_prune(music_root, pool_track, serve
     assert core._gc_orphan_pool_tracks() == 1
     assert kept.exists()
     assert not gone.exists()
+
+
+def test_a_favourite_survives_prune(music_root, pool_track, server):
+    kept = pool_track(video_id="k", title="Keeper")
+    gone = pool_track(video_id="g", title="Gone")
+    server["hearts"] = {kept.name}
+
+    assert core._gc_orphan_pool_tracks() == 1
+    assert kept.exists() and not gone.exists()
+
+
+def test_prune_does_nothing_when_favourites_cannot_be_read(music_root, pool_track, server, monkeypatch):
+    def down():
+        raise media.LookupFailed("down")
+
+    monkeypatch.setattr(media, "favourite_filenames", down)
+    path = pool_track(video_id="a")
+    assert core._gc_orphan_pool_tracks() == 0
+    assert path.exists()
+
+
+def test_navidrome_cannot_answer_for_several_people(monkeypatch):
+    monkeypatch.setattr(navidrome, "list_accounts", lambda *a: [media.Account("1", "a"), media.Account("2", "b")])
+    with pytest.raises(media.LookupFailed):
+        navidrome.favourite_filenames()
 
 
 def test_prune_does_nothing_when_the_server_cannot_be_asked(music_root, pool_track, server):

@@ -2,7 +2,7 @@ package crate.app
 
 import crate.core.ServerError
 import crate.core.LrcLib
-import crate.app.data.History
+import crate.core.History
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Uri
@@ -27,6 +27,7 @@ import crate.app.data.SecretStore
 import crate.app.data.Settings
 import crate.app.data.Syncer
 import crate.app.data.Updates
+import crate.app.data.WeeklyBackup
 import crate.app.data.digest
 import crate.app.data.key
 import crate.app.play.Outputs
@@ -62,7 +63,8 @@ class Graph(context: Context) {
     private val app = context.applicationContext
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val secrets = SecretStore(app)
-    val settings = Settings(app)
+    val history = History(File(app.filesDir, "history"))
+    val settings = Settings(app, history)
 
     /** A signed-in account: its server, and its library on this phone. */
     class Account(val session: Session, val server: MusicServer, val store: LibraryStore) {
@@ -125,7 +127,6 @@ class Graph(context: Context) {
     private val music = SimpleCache(File(app.filesDir, "music"), NoOpCacheEvictor(), database)
     private val covers = File(app.filesDir, "covers")
     private val lyrics = File(app.filesDir, "lyrics")
-    val history = History(File(app.filesDir, "history"))
 
     /** Songs that were streamed, or fetched ahead. The ones not heard for longest make room for new ones. */
     private val streams = File(app.cacheDir, "streams").let { folder ->
@@ -208,6 +209,7 @@ class Graph(context: Context) {
 
     val sync = Syncer(app, this)
     val updates = Updates(app, this)
+    val weekly = WeeklyBackup(app, this)
 
     /** True while the app is on screen, when Android allows starting a download service. */
     var onScreen = false
@@ -253,8 +255,11 @@ class Graph(context: Context) {
         save()
     }
 
-    /** Signs out of the account on screen. Another one takes its place, if there is one. */
-    fun signOut() {
+    /**
+     * Signs out of the account on screen. Another one takes its place, if there is one. What was made or
+     * heard here, and changes that were not sent yet, wait for the account to come back, unless [erase] is true.
+     */
+    fun signOut(erase: Boolean = false) {
         val gone = shown ?: return
         crate.disconnect()
         sync.forget()
@@ -262,9 +267,15 @@ class Graph(context: Context) {
         _accounts.value = _accounts.value.filter { it.key != gone.key }
         show(_accounts.value.firstOrNull())
         save()
-        settings.forget(gone.key)
         SavedQueue.save(app, gone.key, null)
-        listOf(File(app.filesDir, "library"), File(app.filesDir, "history"), lyrics, covers, waves).forEach { File(it, gone.key).deleteRecursively() }
+        listOf(lyrics, covers, waves).forEach { File(it, gone.key).deleteRecursively() }
+        if (erase) {
+            settings.forget(gone.key)
+            history.clear(gone.key)
+            File(app.filesDir, "library/${gone.key}").deleteRecursively()
+        } else {
+            scope.launch(Dispatchers.IO) { gone.store.forgetLibrary() }
+        }
         File(app.cacheDir, "car-covers").deleteRecursively()
         scope.launch(Dispatchers.IO) { streams.keys.filter { it.startsWith("${gone.key}/") }.forEach(streams::removeResource) }
         if (shown == null) {

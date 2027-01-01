@@ -21,6 +21,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Switch
@@ -33,6 +36,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -44,9 +48,11 @@ import crate.app.Page
 import crate.app.data.Choices
 import crate.app.data.PhoneCopy
 import crate.app.data.Updates
+import crate.app.data.WeeklyBackup
 import crate.app.has
 import crate.app.play.Casting
 import crate.core.Session
+import kotlinx.coroutines.launch
 
 @Composable
 fun DownloadsScreen(model: AppModel) {
@@ -252,8 +258,14 @@ fun OptionsScreen(model: AppModel) {
         }
         item {
             val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { it?.let(model::backUp) }
-            Choice("Back up", "Settings and smart playlists. No passwords.") {
+            Choice("Back up", "Settings, lists and history. No passwords.") {
                 save.launch("crate-backup.json")
+            }
+        }
+        if (WeeklyBackup.isPossible) item {
+            Toggle("Weekly backup", "In Downloads/crate on this phone", choices.weekly) { on ->
+                model.graph.settings.change { it.copy(weekly = on) }
+                if (on) model.graph.scope.launch { model.graph.weekly.ifDue() }
             }
         }
         item {
@@ -264,15 +276,37 @@ fun OptionsScreen(model: AppModel) {
         }
         item { Label("crate ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", Modifier.padding(16.dp), 14.sp, color = Muted) }
     }
-    if (leaving) Confirm(
-        "Sign out?",
-        "Downloads are removed. Your server isn’t changed." +
-            if (unsent?.isEmpty == false) " Unsynced changes are lost." else "",
-        "Sign out", "Stay signed in",
-    ) { yes ->
+    if (leaving) SignOut(unsent?.isEmpty == false) { yes, erase ->
         leaving = false
-        if (yes) model.signOut()
+        if (yes) model.signOut(erase)
     }
+}
+
+@Composable
+private fun SignOut(unsent: Boolean, onDone: (Boolean, Boolean) -> Unit) {
+    var erase by remember { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = { onDone(false, false) },
+        containerColor = Raised,
+        title = { Label("Sign out?", size = 20.sp, weight = FontWeight.Bold) },
+        text = {
+            Column {
+                val about = if (erase) "Downloads, smart playlists, favourite playlists and history are erased." + if (unsent) " Unsynced changes are lost." else ""
+                else "Downloads are removed. Your lists and history come back when you sign in again."
+                Label(about, color = Muted, lines = 6)
+                Row(
+                    Modifier.padding(top = 12.dp).fillMaxWidth().heightIn(min = 48.dp)
+                        .toggleable(erase, role = Role.Checkbox, onValueChange = { erase = it }).testTag("erase"),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Checkbox(erase, null, colors = CheckboxDefaults.colors(checkedColor = Accent, uncheckedColor = Muted, checkmarkColor = Paper))
+                    Label("Also erase lists and history", Modifier.padding(start = 12.dp), 15.sp, lines = 2)
+                }
+            }
+        },
+        confirmButton = { TextButton({ onDone(true, erase) }, Modifier.testTag("confirm-yes")) { Label("Sign out", weight = FontWeight.Bold) } },
+        dismissButton = { TextButton({ onDone(false, false) }) { Label("Stay signed in") } },
+    )
 }
 
 @Composable

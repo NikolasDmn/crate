@@ -2,6 +2,7 @@ package crate.app
 
 import crate.core.Similar
 import crate.core.AutoKeep
+import crate.core.Listen
 import androidx.compose.ui.test.hasContentDescription
 import crate.app.play.SleepTimer
 import crate.app.play.Sleep
@@ -146,6 +147,19 @@ class AheadTest {
             graph.settings.choices.value.let { mine in it.smart && "loved-one" in it.loved }
         }
         ui.runOnUiThread { graph.settings.change { it.copy(smart = emptyList(), loved = it.loved - "loved-one") } }
+    }
+
+    @Test
+    fun theWeeklyBackupHoldsListsAndHistory() {
+        ui.waitFor(hasTestTag("tab-Home"), 30_000)
+        val heard = Listen("heard-once", 1)
+        graph.history.add(graph.accountKey, heard)
+        assertTrue("written to Downloads", runBlocking { graph.weekly.write() })
+        val file = graph.settings.backup()
+        graph.history.clear(graph.accountKey)
+        assertTrue(graph.settings.restore(file))
+        assertTrue("the history is back", heard in graph.history.read(graph.accountKey))
+        assertTrue("no lists among the preferences", "\"smart\":[{" !in ui.activity.getSharedPreferences("settings", 0).getString("choices", "")!!)
     }
 
     @Test

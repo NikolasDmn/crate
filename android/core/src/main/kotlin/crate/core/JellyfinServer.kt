@@ -65,8 +65,30 @@ class JellyfinServer(
         send("POST", url("Playlists/$id"), JsonObject(mapOf("Name" to JsonPrimitive(name))))
     }
 
-    override suspend fun writePlaylist(id: String, songIds: List<String>) {
+    /**
+     * Jellyfin replaces a list by emptying it and filling it again, and can be stopped in between. So it
+     * gets single additions, moves and removals wherever those will do.
+     */
+    override suspend fun writePlaylist(id: String, songIds: List<String>, before: List<String>) {
+        val steps = playlistSteps(before, songIds)
+        if (steps != null) {
+            steps.forEach { step(id, it) }
+            if (playlist(id)?.songIds == songIds) return
+        }
         send("POST", url("Playlists/$id"), JsonObject(mapOf("Ids" to JsonArray(songIds.map { JsonPrimitive(it) }))))
+    }
+
+    private suspend fun step(id: String, step: PlaylistStep) {
+        when (step) {
+            is PlaylistStep.Add -> step.songIds.chunked(IDS_PER_CALL).forEach {
+                send("POST", url("Playlists/$id/Items", "ids" to it.joinToString(","), "userId" to session.userId))
+            }
+            // Jellyfin names the rows of a playlist by their song.
+            is PlaylistStep.Move -> send("POST", url("Playlists/$id/Items/${step.songId}/Move/${step.to}"))
+            is PlaylistStep.Remove -> step.songIds.chunked(IDS_PER_CALL).forEach {
+                send("DELETE", url("Playlists/$id/Items", "entryIds" to it.joinToString(",")))
+            }
+        }
     }
 
     override suspend fun favouriteSongs(): Set<String> =
@@ -220,6 +242,7 @@ class JellyfinServer(
     companion object {
         /** What Jellyfin calls itself in a container when nobody gave it a name. */
         private val CONTAINER_ID = Regex("[0-9a-f]{12}")
+        private const val IDS_PER_CALL = 100 // they travel in the address
         private const val SONG_FIELDS = "MediaSources,DateCreated,Genres"
 
         fun header(deviceId: String, clientVersion: String, token: String? = null) = buildString {

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import bisect
 import logging
 import time
 from pathlib import Path
@@ -341,8 +342,7 @@ def other_playlist_filenames(crate_slugs: set[str]) -> set[str]:
     names: set[str] = set()
     seen: set[str] = set()
     # A private playlist is only visible to its user, so ask as each of them.
-    users = [settings.jellyfin_user_id] + [a.id for a in list_accounts(include_disabled=True)]
-    for user_id in dict.fromkeys(users):
+    for user_id in _everyone():
         data = _get_json(
             "/Items",
             {
@@ -483,6 +483,49 @@ def reread_tags(paths: list[Path]) -> int:
             missed += 1
             failures_in_a_row += 1
     return missed
+
+
+# --- favourites ----------------------------------------------------------------
+
+
+def _favourite_names(user_id: str) -> set[str]:
+    names: set[str] = set()
+    start = 0
+    while True:
+        page = _get_json(
+            "/Items",
+            {
+                "userId": user_id,
+                "IncludeItemTypes": "Audio",
+                "Recursive": "true",
+                "Filters": "IsFavorite",
+                "Fields": "Path",
+                "StartIndex": start,
+                "Limit": 1000,
+            },
+            timeout=30.0,
+        )
+        items = page.get("Items", [])
+        names.update(Path(i["Path"]).name for i in items if i.get("Path"))
+        start += len(items)
+        if not items or start >= page.get("TotalRecordCount", start):
+            return names
+
+
+def _everyone() -> list[str]:
+    users = [settings.jellyfin_user_id] + [a.id for a in list_accounts(include_disabled=True)]
+    return list(dict.fromkeys(users))
+
+
+def favourite_filenames() -> set[str]:
+    return set().union(*(_favourite_names(user_id) for user_id in _everyone()))
+
+
+def carry_favourites(filename: str, item_id: str) -> int:
+    hearted = [user_id for user_id in _everyone() if filename in _favourite_names(user_id)]
+    for user_id in hearted:
+        _send("POST", f"/UserFavoriteItems/{item_id}", params={"userId": user_id})
+    return len(hearted)
 
 
 # --- the listen page: search, albums, streaming -------------------------------
@@ -728,6 +771,76 @@ def _resolve_ids(rows: list[dict]) -> tuple[list[str], list[dict]]:
     return ids, missing
 
 
+def _add_entries(playlist_id: str, user_id: str, ids: list[str], position: int | None = None) -> None:
+    for i in range(0, len(ids), _IDS_PER_CALL):
+        params: dict = {"ids": ",".join(ids[i : i + _IDS_PER_CALL]), "userId": user_id}
+        if position is not None:
+            params["position"] = position + i
+        _send("POST", f"/Playlists/{playlist_id}/Items", params=params)
+
+
+def _remove_entries(playlist_id: str, entries: list[dict]) -> None:
+    rows = list(dict.fromkeys(e["entry"] for e in entries if e["entry"]))
+    for i in range(0, len(rows), _IDS_PER_CALL):
+        _send(
+            "DELETE",
+            f"/Playlists/{playlist_id}/Items",
+            params={"entryIds": ",".join(rows[i : i + _IDS_PER_CALL])},
+        )
+
+
+def _staying(current: list[str], wanted: list[str]) -> set[str]:
+    """The songs that can stay where they are: the longest run of `current`
+    that is already in the wanted order. A song listed twice never counts,
+    because Jellyfin can only remove both."""
+    place = {song: i for i, song in enumerate(wanted)}
+    once = [s for s in current if s in place and current.count(s) == 1] if len(set(current)) < len(current) else [
+        s for s in current if s in place
+    ]
+    tails: list[int] = []  # places, the smallest last place of a run of each length
+    ends: list[int] = []  # the same as indexes into `once`
+    previous = [-1] * len(once)
+    for i, song in enumerate(once):
+        at = bisect.bisect_left(tails, place[song])
+        if at:
+            previous[i] = ends[at - 1]
+        tails[at:at + 1] = [place[song]]
+        ends[at:at + 1] = [i]
+    kept: set[str] = set()
+    i = ends[-1] if ends else -1
+    while i >= 0:
+        kept.add(once[i])
+        i = previous[i]
+    return kept
+
+
+def _rearrange(playlist_id: str, user_id: str, current: list[dict], ids: list[str]) -> None:
+    """Turn a playlist into `ids` by changing only what differs, so that
+    nobody finds it empty in between and a failure halfway costs little.
+    Jellyfin lets only the owner move a song, so a moved one is taken off and
+    put back in its new place."""
+    stay = _staying([c["id"] for c in current], ids)
+    _remove_entries(playlist_id, [c for c in current if c["id"] not in stay])
+    at = 0
+    while at < len(ids):
+        end = at
+        while end < len(ids) and ids[end] not in stay:
+            end += 1
+        last = end == len(ids)
+        _add_entries(playlist_id, user_id, ids[at:end], None if last else at)
+        at = end + 1
+
+    # Jellyfin before 12 puts everything at the end. Then the part from the
+    # first wrong song on is written again.
+    now = _playlist_entries(playlist_id, user_id)
+    same = 0
+    while same < min(len(now), len(ids)) and now[same]["id"] == ids[same]:
+        same += 1
+    if same < len(now) or same < len(ids):
+        _remove_entries(playlist_id, now[same:])
+        _add_entries(playlist_id, user_id, ids[same:])
+
+
 def sync_playlist(slug: str, title: str, rows: list[dict]) -> None:
     """Make the server's playlist for `slug` hold exactly `rows`, in order,
     creating it the first time. Songs crate just downloaded may not be in the
@@ -783,20 +896,9 @@ def sync_playlist(slug: str, title: str, rows: list[dict]) -> None:
         # there; flag it so nobody reads that as someone removing songs.
         with db.get_conn() as conn:
             db.set_native_playlist(conn, slug, playlist_id, old_ids, settled=False)
-        entries = [c["entry"] for c in current if c["entry"]]
-        for i in range(0, len(entries), _IDS_PER_CALL):
-            _send(
-                "DELETE",
-                f"/Playlists/{playlist_id}/Items",
-                params={"entryIds": ",".join(entries[i : i + _IDS_PER_CALL])},
-            )
-        rest = ids
-    for i in range(0, len(rest), _IDS_PER_CALL):
-        _send(
-            "POST",
-            f"/Playlists/{playlist_id}/Items",
-            params={"ids": ",".join(rest[i : i + _IDS_PER_CALL]), "userId": user_id},
-        )
+        _rearrange(playlist_id, user_id, current, ids)
+        rest = []
+    _add_entries(playlist_id, user_id, rest)
     with db.get_conn() as conn:
         db.set_native_playlist(conn, slug, playlist_id, ids)
 

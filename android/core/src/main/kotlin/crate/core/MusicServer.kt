@@ -47,8 +47,11 @@ interface MusicServer {
 
     suspend fun renamePlaylist(id: String, name: String)
 
-    /** Makes the playlist hold exactly these songs, in one step, so it is never half written. */
-    suspend fun writePlaylist(id: String, songIds: List<String>)
+    /**
+     * Makes the playlist, which holds [before] now, hold exactly these songs. A server that can't do
+     * that in one step is asked for small ones, so that failing halfway loses nothing.
+     */
+    suspend fun writePlaylist(id: String, songIds: List<String>, before: List<String>)
 
     suspend fun favouriteSongs(): Set<String>
 

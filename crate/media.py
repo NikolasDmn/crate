@@ -136,6 +136,14 @@ class MediaServer(Protocol):
         keep a pool file that someone put on a playlist by hand. All or
         nothing: a partial listing raises."""
 
+    def favourite_filenames(self) -> set[str]:
+        """File names of every song anyone has a heart on. All or nothing: a
+        favourite that can't be seen raises."""
+
+    def carry_favourites(self, filename: str, item_id: str) -> int:
+        """Put a heart on `item_id` for everyone who has one on the song in
+        the file `filename`. Returns how many people that is."""
+
     def search_listen(self, term: str, limit: int = 12) -> dict[str, list]:
         """{"songs": [Track], "albums": [Album], "artists": [Artist]},
         across everything the server has."""
@@ -241,6 +249,14 @@ def playlist_item_ids(playlist_id: str) -> list[str]:
 
 def other_playlist_filenames(crate_slugs: set[str]) -> set[str]:
     return backend().other_playlist_filenames(crate_slugs)
+
+
+def favourite_filenames() -> set[str]:
+    return backend().favourite_filenames()
+
+
+def carry_favourites(filename: str, item_id: str) -> int:
+    return backend().carry_favourites(filename, item_id)
 
 
 def search_listen(term: str, limit: int = 12) -> dict[str, list]:

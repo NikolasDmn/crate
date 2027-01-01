@@ -4,6 +4,7 @@ Jellyfin can stay, and only songs from the source are ever removed."""
 from __future__ import annotations
 
 import json
+import random
 
 import httpx
 import pytest
@@ -19,14 +20,19 @@ class FakeJellyfin:
         self.songs = {}  # id -> path
         self.playlists = {}  # id -> list of item ids
         self.created = 0
+        self.hearts = {}  # user -> ids
+        self.old = False  # before version 12: no adding in the middle
+        self.shortest = None  # the fewest songs a playlist held during a test
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         path, q = request.url.path, dict(request.url.params)
         if request.method == "GET" and path == "/Users":
-            return httpx.Response(200, json=[{"Id": "u", "Name": "me"}])
+            return httpx.Response(200, json=[{"Id": "u", "Name": "me"}, {"Id": "v", "Name": "ana"}])
         if request.method == "GET" and path == "/Items":
             if q.get("IncludeItemTypes") == "Audio":
-                items = [{"Id": i, "Path": p, "Name": "t"} for i, p in self.songs.items()]
+                mine = self.hearts.get(q.get("userId"), set())
+                items = [{"Id": i, "Path": p, "Name": "t"} for i, p in self.songs.items()
+                         if q.get("Filters") != "IsFavorite" or i in mine]
                 return httpx.Response(200, json={"Items": items, "TotalRecordCount": len(items)})
             return httpx.Response(200, json={"Items": [], "TotalRecordCount": 0})
         if request.method == "GET" and path.startswith("/Items/") and path.count("/") == 2:
@@ -54,10 +60,15 @@ class FakeJellyfin:
             if request.method == "DELETE":
                 gone = {e[2:] for e in q["entryIds"].split(",")}
                 self.playlists[pid] = [i for i in self.playlists[pid] if i not in gone]
+                self.shortest = min(len(self.playlists[pid]), self.shortest or 10**6)
                 return httpx.Response(204)
             if request.method == "POST":
-                self.playlists[pid] += q["ids"].split(",")
+                at = len(self.playlists[pid]) if self.old or "position" not in q else int(q["position"])
+                self.playlists[pid][at:at] = q["ids"].split(",")
                 return httpx.Response(204)
+        if request.method == "POST" and parts[0] == "UserFavoriteItems":
+            self.hearts.setdefault(q["userId"], set()).add(parts[1])
+            return httpx.Response(200, json={})
         if request.method == "DELETE" and parts[0] == "Items":
             self.playlists.pop(parts[1], None)
             return httpx.Response(204)
@@ -199,3 +210,32 @@ def test_half_finished_update_is_not_read_as_removals(jf, playlist, pool_track):
     core.adopt_server_additions("mix")
     with db.get_conn() as conn:
         assert len(db.manual_playlist_items(conn, "mix")) == 1
+
+
+@pytest.mark.parametrize("old", [False, True])
+def test_any_order_is_reached(jf, old):
+    jf.old = old
+    rng = random.Random(3)
+    for _ in range(300):
+        before = rng.choices("abcdefgh", k=rng.randint(0, 8))  # some twice
+        wanted = rng.sample("abcdefgh", rng.randint(0, 8))
+        jf.playlists["p"] = list(before)
+        jellyfin._rearrange("p", "u", jellyfin._playlist_entries("p", "u"), wanted)
+        assert jf.playlists["p"] == wanted
+
+
+def test_a_swap_in_a_long_playlist_never_empties_it(jf):
+    jf.playlists["p"] = [f"s{i}" for i in range(50)]
+    wanted = list(jf.playlists["p"])
+    wanted[20] = "better"
+    jellyfin._rearrange("p", "u", jellyfin._playlist_entries("p", "u"), wanted)
+    assert jf.playlists["p"] == wanted
+    assert jf.shortest == 49
+
+
+def test_a_heart_is_carried_to_the_better_copy(jf):
+    jf.songs.update(s1="/media/pool/song [a].m4a", s2="/media/lib/song.flac")
+    jf.hearts = {"v": {"s1"}}
+    assert jellyfin.favourite_filenames() == {"song [a].m4a"}
+    assert jellyfin.carry_favourites("song [a].m4a", "s2") == 1
+    assert jf.hearts == {"v": {"s1", "s2"}}

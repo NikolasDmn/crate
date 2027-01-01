@@ -101,6 +101,19 @@ class RealServerTest {
         assertEquals(emptyList<String>(), two.list(id).songIds)
         assertEquals("$name, renamed", two.list(id).name)
 
+        // Small changes, one of each kind, as Jellyfin gets them.
+        val eight = songs.take(8).map { it.id }
+        one.editPlaylist(id) { eight }
+        one.sync(server)
+        for (next in listOf(eight + songs[8].id, listOf(eight[7]) + eight.dropLast(1), eight.shuffled().drop(2) + songs[9].id, listOf(e))) {
+            one.editPlaylist(id) { next }
+            one.sync(server)
+            assertEquals(next, server.playlist(one.settled(id))!!.songIds)
+        }
+        delay(SETTLE)
+        two.sync(server)
+        assertEquals(listOf(e), two.list(id).songIds)
+
         // Long enough that it does not fit in an address.
         val long = List(400) { songs[it % songs.size].id }
         one.editPlaylist(id) { long }

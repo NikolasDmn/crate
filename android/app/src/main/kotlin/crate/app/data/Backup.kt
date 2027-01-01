@@ -1,13 +1,14 @@
 package crate.app.data
 
+import crate.core.Listen
 import kotlinx.serialization.Serializable
 
 /**
  * What lives only on the phone, as a file to keep: preferences, and each account's favourite and
- * self-filling playlists. Passwords and tokens are never part of it.
+ * self-filling playlists and what it listened to. Passwords and tokens are never part of it.
  */
 @Serializable
-data class Backup(val app: String, val choices: Choices, val version: Int = 1) {
+data class Backup(val app: String, val choices: Choices, val version: Int = 1, val plays: Map<String, List<Listen>> = emptyMap()) {
     companion object {
         const val APP = "crate"
     }
@@ -18,7 +19,6 @@ data class Backup(val app: String, val choices: Choices, val version: Int = 1) {
  * restoring never takes a favourite or a playlist away.
  */
 fun Choices.restored(from: Choices): Choices {
-    fun Choices.mine() = Mine(kept, recent, loved, smart, searches, skipped)
     fun Choices.everyone() = if (account == null) others else others + (account to mine())
     val here = everyone()
     val there = from.everyone()

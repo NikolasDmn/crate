@@ -578,7 +578,7 @@ def _sync_membership(slug: str, entries: list, external: dict[str, int] | None =
 def find_orphans() -> tuple[list, list]:
     """(orphans, kept): pool rows no crate playlist references, split into
     those a prune would delete and those it keeps because the server has them
-    on a playlist crate does not manage. Raises media.LookupFailed if the
+    on a playlist crate does not manage, or someone has a heart on them. Raises media.LookupFailed if the
     server is configured but can't be asked."""
     with db.get_conn() as conn:
         songs_kept = {r["video_id"] for r in conn.execute("SELECT video_id FROM kept_songs")}
@@ -590,7 +590,7 @@ def find_orphans() -> tuple[list, list]:
         slugs = {p.slug for p in db.list_playlists(conn)}
     if not orphans or not media.is_configured():
         return orphans, []
-    protected = media.other_playlist_filenames(slugs)
+    protected = media.other_playlist_filenames(slugs) | media.favourite_filenames()
     kept = [r for r in orphans if Path(r["path"]).name in protected]
     return [r for r in orphans if r not in kept], kept
 
@@ -605,7 +605,8 @@ def _gc_orphan_pool_tracks() -> int:
     fuzzy title match. Still gated behind PRUNE_REMOVED, default off.
 
     One more rule: a file that sits on any playlist crate does not manage
-    (made in Jellyfin or a client) is kept. If the server can't be asked,
+    (made in Jellyfin or a client), or that anyone has as a favourite, is
+    kept. If the server can't be asked,
     nothing is deleted this time.
     """
     removed = 0
@@ -613,10 +614,10 @@ def _gc_orphan_pool_tracks() -> int:
         try:
             orphans, kept = find_orphans()
         except media.LookupFailed as exc:
-            log.warning("prune skipped, can't read the server's playlists: %s", exc)
+            log.warning("prune skipped, can't read the server's playlists and favourites: %s", exc)
             return 0
         for row in kept:
-            log.info("kept pool track %s, it is on a playlist crate doesn't manage", row["video_id"])
+            log.info("kept pool track %s, it is a favourite or on a playlist crate doesn't manage", row["video_id"])
         for row in orphans:
             try:
                 # Row first: the database refuses if a playlist picked the

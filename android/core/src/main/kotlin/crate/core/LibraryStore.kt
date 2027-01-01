@@ -48,6 +48,10 @@ data class Outbox(
     val albumFavourites: Map<String, Boolean> = emptyMap(),
     /** By the artist's name in lower case. */
     val artistFavourites: Map<String, ArtistHeart> = emptyMap(),
+    /** Playlist writes that were started and not seen to arrive. What is on the server may be half of one. */
+    val sending: Map<String, Written> = emptyMap(),
+    /** True once every playlist was copied to the earlier versions, before crate began to change them in small steps. */
+    val copied: Boolean = false,
 ) {
     val isEmpty get() = edits.isEmpty() && favourites.isEmpty() && albumFavourites.isEmpty() && artistFavourites.isEmpty() && plays.isEmpty()
 }
@@ -65,7 +69,8 @@ data class PlaylistVersion(val playlistId: String, val name: String, val songIds
 class LibraryStore(private val folder: File, private val now: () -> Long = System::currentTimeMillis) {
     private val syncing = Mutex()
     private val lock = Any()
-    private val saving = Any()
+    private val savingLibrary = Any()
+    private val savingChanges = Any()
 
     private var known = Catalog() // as the server last had it
     private var outbox = Outbox()
@@ -89,7 +94,7 @@ class LibraryStore(private val folder: File, private val now: () -> Long = Syste
             if (_catalog.value != null) return@withContext
             outbox = read(OUTBOX, Outbox.serializer()) ?: Outbox()
             versions = read(VERSIONS, ListSerializer(PlaylistVersion.serializer())).orEmpty()
-            read(CATALOG, Catalog.serializer())?.let { known = it }
+            read(CATALOG, Catalog.serializer())?.let { known = it; saved = it }
             if (known.albums.isNotEmpty() || known.playlists.isNotEmpty() || outbox.edits.isNotEmpty()) show()
         }
     }
@@ -128,7 +133,7 @@ class LibraryStore(private val folder: File, private val now: () -> Long = Syste
 
     /** Newest first, from the last 30 days. */
     fun versionsOf(playlistId: String): List<PlaylistVersion> =
-        synchronized(lock) { versions.filter { it.playlistId == settled(playlistId) }.sortedByDescending { it.at } }
+        synchronized(lock) { versions.filter { it.playlistId == settled(playlistId) }.asReversed().sortedByDescending { it.at } }
 
     private val arrived = mutableMapOf<String, String>()
 
@@ -148,6 +153,7 @@ class LibraryStore(private val folder: File, private val now: () -> Long = Syste
     /** Sends what is waiting, then reads what changed. */
     suspend fun sync(server: MusicServer, everything: Boolean = false) = syncing.withLock {
         open()
+        copyOnce()
         send(server)
         receive(server, everything)
         // Reading can show that the server lost a write, which puts it back in the outbox.
@@ -157,7 +163,15 @@ class LibraryStore(private val folder: File, private val now: () -> Long = Syste
     /** Sends what is waiting, without reading the library again. */
     suspend fun sendWaiting(server: MusicServer) = syncing.withLock {
         open()
+        copyOnce()
         send(server)
+    }
+
+    private fun copyOnce() {
+        val lists = synchronized(lock) { if (outbox.copied) emptyList() else known.playlists.filter { it.songIds.isNotEmpty() } }
+        if (lists.isEmpty()) return
+        remember(lists)
+        if (!_unsaved.value) change { it.copy(copied = true) }
     }
 
     private suspend fun send(server: MusicServer) {
@@ -231,26 +245,47 @@ class LibraryStore(private val folder: File, private val now: () -> Long = Syste
             return
         }
         if (edit.name != null && edit.name != there.name) server.renamePlaylist(id, edit.name)
-        val wanted = edit.songs?.let { mergePlaylist(edit.base, it, there.songIds).songIds }
+        val unfinished = synchronized(lock) { outbox.sending[id] }
+        val wanted = edit.songs?.let { mine ->
+            if (unfinished == null) return@let mergePlaylist(edit.base, mine, there.songIds).songIds
+            // The server may hold half of an earlier write, or nothing at all. Songs missing from it were not
+            // removed by anybody. Only songs that write knew nothing of are someone else's doing, and stay.
+            val ours = (unfinished.before + unfinished.after).toSet()
+            mergePlaylist(there.songIds.filter { it in ours }, mine, there.songIds).songIds
+        }
+        var sent = edit
         if (wanted != null && wanted != there.songIds) {
-            remember(there)
-            server.writePlaylist(id, wanted)
+            if (unfinished == null) remember(listOf(there))
+            // Written down before anything is sent, so that whatever happens next the whole list is here.
+            sent = edit.copy(base = there.songIds, songs = wanted)
+            change { box ->
+                val latest = box.edits[id]
+                val now = when {
+                    latest == null || latest == edit -> sent
+                    else -> latest.copy(base = there.songIds, songs = latest.songs?.let { mergePlaylist(edit.songs, it, wanted).songIds } ?: wanted)
+                }
+                val before = (unfinished?.let { it.before + it.after }.orEmpty() + there.songIds).distinct()
+                box.copy(edits = box.edits + (id to now), sending = box.sending + (id to Written(before, wanted, now())))
+            }
+            server.writePlaylist(id, wanted, there.songIds)
         }
         val after = server.playlist(id) ?: throw ServerError.Failed("The playlist could not be read back")
+        if (after.songIds.isEmpty() && !wanted.isNullOrEmpty()) throw ServerError.Failed("The playlist did not arrive")
         synchronized(lock) { known = known.copy(playlists = known.playlists.map { if (it.id == id) after else it }) }
         change { box ->
             val latest = box.edits[id]
             val left = when {
-                latest == null || latest == edit -> null
+                latest == null || latest == sent -> null
                 else -> PlaylistEdit(
                     base = after.songIds,
-                    songs = latest.songs?.let { mergePlaylist(edit.songs ?: edit.base, it, after.songIds).songIds },
+                    songs = latest.songs?.let { mergePlaylist(sent.songs ?: sent.base, it, after.songIds).songIds },
                     name = latest.name.takeIf { it != edit.name },
                 )
             }
             val tries = box.written[id]?.takeIf { it.after == wanted }?.tries ?: 0
             box.copy(
                 edits = if (left == null) box.edits - id else box.edits + (id to left),
+                sending = box.sending - id,
                 written = if (wanted == null || wanted == there.songIds) box.written
                 else box.written + (id to Written(there.songIds, after.songIds, now(), tries + 1)),
             )
@@ -297,9 +332,9 @@ class LibraryStore(private val folder: File, private val now: () -> Long = Syste
         return box.copy(written = fresh, edits = box.edits + lost.mapValues { (_, write) -> PlaylistEdit(write.before, write.after) })
     }
 
-    private fun remember(playlist: Playlist) {
+    private fun remember(playlists: List<Playlist>) {
         synchronized(lock) {
-            versions = (versions + PlaylistVersion(playlist.id, playlist.name, playlist.songIds, now()))
+            versions = (versions + playlists.map { PlaylistVersion(it.id, it.name, it.songIds, now()) })
                 .filter { now() - it.at < KEEP_VERSIONS }
         }
         write(VERSIONS, ListSerializer(PlaylistVersion.serializer())) { versions }
@@ -331,34 +366,56 @@ class LibraryStore(private val folder: File, private val now: () -> Long = Syste
 
     private fun Song.with(more: List<Play>) = copy(plays = plays + more.size, playedAt = maxOf(playedAt, more.maxOf { it.at }))
 
+    private var saved: Catalog? = null // what is on disk
+
+    // Writing tens of thousands of songs takes a while, and most reads of the server bring nothing new.
     private suspend fun save() = withContext(Dispatchers.IO) {
-        write(CATALOG, Catalog.serializer()) { known }
+        synchronized(savingLibrary) {
+            val value = synchronized(lock) { known }
+            if (value != saved) saved = value.takeIf { write(CATALOG, Catalog.serializer()) { value } }
+        }
+    }
+
+    /** Takes the library off the phone. What was done here and not sent yet, and earlier versions of playlists, stay. */
+    fun forgetLibrary() {
+        synchronized(savingLibrary) {
+            saved = null
+            File(folder, CATALOG).delete()
+        }
     }
 
     // --- Files ---
 
-    private fun <T> read(name: String, serializer: KSerializer<T>): T? = try {
+    private fun <T> read(name: String, serializer: KSerializer<T>): T? {
         val file = File(folder, name)
-        if (file.exists()) json.decodeFromString(serializer, GZIPInputStream(file.inputStream()).reader().use { it.readText() }) else null
-    } catch (e: Exception) {
-        null // Unreadable: the catalog is fetched again.
+        return try {
+            if (file.exists()) json.decodeFromString(serializer, GZIPInputStream(file.inputStream()).reader().use { it.readText() }) else null
+        } catch (e: Exception) {
+            // The catalog is fetched again. Anything else exists only here, so it is put aside and not written over.
+            if (name != CATALOG) file.renameTo(File(folder, "$name.unreadable-${now()}"))
+            null
+        }
     }
 
     // Written beside the old file and swapped in, so a crash never leaves half a file.
     // The value is taken inside the lock, so an older one can never land on top of a newer one.
-    private fun <T> write(name: String, serializer: KSerializer<T>, latest: () -> T) = synchronized(saving) {
-        val value = synchronized(lock) { latest() }
-        folder.mkdirs()
-        val next = File(folder, "$name.new")
-        _unsaved.value = try {
-            GZIPOutputStream(next.outputStream()).writer().use { it.write(json.encodeToString(serializer, value)) }
-            !next.renameTo(File(folder, name))
-        } catch (e: IOException) {
-            true
+    // The library has a lock of its own: a heart does not wait for thousands of songs to be written.
+    private fun <T> write(name: String, serializer: KSerializer<T>, latest: () -> T): Boolean =
+        synchronized(if (name == CATALOG) savingLibrary else savingChanges) {
+            val value = synchronized(lock) { latest() }
+            folder.mkdirs()
+            val next = File(folder, "$name.new")
+            val done = try {
+                GZIPOutputStream(next.outputStream()).writer().use { it.write(json.encodeToString(serializer, value)) }
+                next.renameTo(File(folder, name))
+            } catch (e: IOException) {
+                false
+            }
+            // A full phone gets the room back, and the old file stays as it was.
+            if (!done) next.delete()
+            _unsaved.value = !done
+            done
         }
-        // A full phone gets the room back, and the old file stays as it was.
-        if (_unsaved.value) next.delete()
-    }
 
     private companion object {
         const val CATALOG = "catalog"
