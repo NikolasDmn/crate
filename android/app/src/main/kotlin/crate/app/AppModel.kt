@@ -1,5 +1,6 @@
 package crate.app
 
+import crate.core.AlbumFilter
 import crate.core.M3u
 import android.provider.OpenableColumns
 import android.content.Intent
@@ -130,6 +131,9 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
     /** Whether the choice of orders is on screen. */
     var ordering by mutableStateOf(false)
     var onlyOnPhone by mutableStateOf(false)
+    /** Which albums the library shows, until the app is closed. */
+    var albumFilter by mutableStateOf<AlbumFilter>(AlbumFilter.All)
+    var filtering by mutableStateOf(false)
     var typed by mutableStateOf("")
 
     var note by mutableStateOf<Note?>(null)

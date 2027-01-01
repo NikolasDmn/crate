@@ -1,5 +1,12 @@
 package crate.app.ui
 
+import androidx.compose.foundation.layout.heightIn
+import crate.app.data.Recent
+import crate.core.playlists
+import crate.core.artists
+import crate.core.ArtistOrder
+import crate.core.albumFilters
+import crate.core.AlbumFilter
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -88,6 +95,8 @@ fun LibraryScreen(model: AppModel) {
             val order = when (model.shelf) {
                 Shelf.ALBUMS -> choices.album.label
                 Shelf.SONGS -> choices.song.label
+                Shelf.PLAYLISTS -> choices.list.label
+                Shelf.ARTISTS -> choices.artist.label
                 else -> null
             }
             if (order != null) {
@@ -110,7 +119,18 @@ fun LibraryScreen(model: AppModel) {
                 Icon(R.drawable.ic_phone, null, color = color, size = 18.dp)
                 Label("On this phone", Modifier.padding(start = 6.dp), 14.5.sp, FontWeight.SemiBold, color)
             }
+            if (model.shelf == Shelf.SONGS) {
+                IconButton(
+                    R.drawable.ic_shuffle, "Shuffle songs",
+                    { catalog?.let { all -> model.player.shuffled(all.songs.filter { !model.onlyOnPhone || copies.has(it) }, "your songs") } },
+                    color = Muted, icon = 20.dp,
+                )
+            }
             if (model.shelf == Shelf.ALBUMS) {
+                IconButton(
+                    R.drawable.ic_filter, "Filter albums", { model.filtering = true },
+                    color = if (model.albumFilter == AlbumFilter.All) Muted else Accent, icon = 20.dp,
+                )
                 val list = choices.albumsAsList
                 IconButton(
                     R.drawable.ic_shuffle, "Shuffle albums", { catalog?.let { model.shuffleAlbums(it) } }, color = Muted, icon = 20.dp,
@@ -136,9 +156,20 @@ fun LibraryScreen(model: AppModel) {
         when (model.shelf) {
             Shelf.PLAYLISTS -> Playlists(model, all, copies)
             Shelf.ALBUMS -> Albums(model, all, choices.album, choices.albumsAsList)
-            Shelf.ARTISTS -> Artists(model, all)
+            Shelf.ARTISTS -> Artists(model, all, choices.artist)
             Shelf.SONGS -> Songs(model, all, copies, sync.running, choices.song)
             Shelf.GENRES -> Genres(model, all)
+        }
+    }
+    if (model.filtering) Sheet({ model.filtering = false }) {
+        val filters = remember(catalog) { catalog?.albumFilters().orEmpty() }
+        LazyColumn(Modifier.heightIn(max = 420.dp)) {
+            items(filters) { filter ->
+                OrderRow(filter.label, filter == model.albumFilter) {
+                    model.albumFilter = filter
+                    model.filtering = false
+                }
+            }
         }
     }
     if (naming) AskName("New playlist", "", "Create") { name ->
@@ -168,7 +199,9 @@ private fun Playlists(model: AppModel, all: Catalog, copies: Map<String, PhoneCo
             val songs = remember(all, rules) { all.filled(rules, System.currentTimeMillis()) }
             Line(rules.name, songs(songs.size) + ", automatic", { model.open(Page.OfSmart(rules.id)) }) { Mosaic(songs) }
         }
-        items(all.playlists, key = { it.id }) { PlaylistLine(model, all, it, copies) }
+        // The latest started has the highest number.
+        val played = choices.recent.filter { it.kind == Recent.Kind.PLAYLIST }.asReversed().mapIndexed { i, it -> it.id to i + 1 }.toMap()
+        items(all.playlists(choices.list, played), key = { it.id }) { PlaylistLine(model, all, it, copies) }
         if (all.playlists.isEmpty() && favourites == 0 && choices.smart.isEmpty()) item { Nothing(model, "playlists") }
         item {
             Line("New smart playlist", "", { model.open(Page.Rules(null)) }) {
@@ -201,7 +234,9 @@ fun PlaylistLine(model: AppModel, all: Catalog, list: Playlist, copies: Map<Stri
 @Composable
 private fun Albums(model: AppModel, all: Catalog, order: AlbumOrder, asList: Boolean) {
     if (all.albums.isEmpty()) return Nothing(model, "albums")
-    val albums = remember(all, order) { all.albums(order) }
+    val filter = model.albumFilter
+    val albums = remember(all, order, filter) { all.albums(order).filter(filter::keeps) }
+    if (albums.isEmpty()) return Message("No albums in ${filter.label}")
     // A new order starts at its top.
     val state = key(order) { rememberLazyGridState() }
     val scope = rememberCoroutineScope()
@@ -235,14 +270,15 @@ private fun Albums(model: AppModel, all: Catalog, order: AlbumOrder, asList: Boo
 }
 
 @Composable
-private fun Artists(model: AppModel, all: Catalog) {
+private fun Artists(model: AppModel, all: Catalog, order: ArtistOrder) {
     if (all.artists.isEmpty()) return Nothing(model, "artists")
-    val state = rememberLazyListState()
+    val artists = remember(all, order) { all.artists(order) }
+    val state = key(order) { rememberLazyListState() }
     val scope = rememberCoroutineScope()
-    val letters = remember(all.albums) { marks(all.artists) { it.name } }
+    val letters = remember(artists) { if (order == ArtistOrder.NAME) marks(artists) { it.name } else emptyMap() }
     Box(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize(), state, contentPadding = PaddingValues(end = 26.dp, bottom = 20.dp)) {
-            items(all.artists, key = { it.name }) { ArtistLine(model, it) }
+            items(artists, key = { it.name }) { ArtistLine(model, it) }
         }
         Letters(letters, Modifier.align(Alignment.CenterEnd)) { scope.launch { state.scrollToItem(it) } }
     }
