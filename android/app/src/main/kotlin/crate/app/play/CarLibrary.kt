@@ -33,6 +33,7 @@ class CarLibrary(private val context: Context, private val catalog: Catalog, pri
 
     fun item(id: String): MediaItem? = when {
         id == ROOT -> root()
+        id == SHUFFLE_ALL -> shuffleAll()
         // Names may hold a '#' of their own, so these are matched before positions in a list.
         id.startsWith(ARTIST) && !id.endsWith("#$SHUFFLE") -> artistOf(id)?.let(::artist)
         id.startsWith(GENRE) && !id.endsWith("#$SHUFFLE") -> genreOf(id)?.let(::genre)
@@ -45,18 +46,14 @@ class CarLibrary(private val context: Context, private val catalog: Catalog, pri
     fun children(id: String): List<MediaItem> = when (id) {
         ROOT -> listOf(
             folder(RECENT, "Jump back in", MediaMetadata.MEDIA_TYPE_FOLDER_MIXED, R.drawable.ic_home, grid = true),
-            folder(PLAYLISTS, "Playlists", MediaMetadata.MEDIA_TYPE_FOLDER_PLAYLISTS, R.drawable.ic_queue),
+            folder(PLAYLISTS, "Playlists", MediaMetadata.MEDIA_TYPE_FOLDER_PLAYLISTS, R.drawable.ic_queue, grid = true),
             folder(ALBUMS, "Albums", MediaMetadata.MEDIA_TYPE_FOLDER_ALBUMS, R.drawable.ic_album, grid = true),
             folder(FAVOURITES, "Favourites", MediaMetadata.MEDIA_TYPE_PLAYLIST, R.drawable.ic_heart),
         )
-        RECENT -> recent.mapNotNull { what ->
-            when (what.kind) {
-                Recent.Kind.ALBUM -> catalog.album(what.id)?.let(::album)
-                Recent.Kind.PLAYLIST -> playlistOf(PLAYLIST + what.id)?.let(::playlist)
-            }
-        }.ifEmpty { catalog.albums.sortedByDescending { it.added }.take(12).map(::album) }
+        RECENT -> home()
         PLAYLISTS -> catalog.playlists.filter { it.songIds.isNotEmpty() }.map(::playlist)
-        ALBUMS -> shortcuts() + catalog.albums.sortedBy { Catalog.sortName(it.name) }.map(::album)
+        ALBUMS -> shortcuts().map { it.under("Browse") } +
+            catalog.albums.sortedBy { Catalog.sortName(it.name) }.map { album(it).under("All albums") }
         ARTISTS -> catalog.artists.sortedBy { it.name.lowercase() !in catalog.favouriteArtists }.map(::artist)
         GENRES -> catalog.genres.map(::genre)
         HEARTED -> hearted().map(::album)
@@ -72,13 +69,38 @@ class CarLibrary(private val context: Context, private val catalog: Catalog, pri
 
     fun search(typed: String): List<MediaItem> {
         val found = catalog.search(typed, 12)
-        return found.playlists.map(::playlist) + found.albums.map(::album) +
-            found.songs.map { playable("$SONG${it.id}#0", it.title, it.artist, it.coverId) }
+        return found.playlists.map { playlist(it).under("Playlists") } +
+            found.artists.map { artist(it).under("Artists") } +
+            found.albums.map { album(it).under("Albums") } +
+            found.songs.map { playable("$SONG${it.id}#0", it.title, it.artist, it.coverId).under("Songs") }
+    }
+
+    /** The first page: one tap to have music on, then what was played lately and what is new. */
+    private fun home(): List<MediaItem> {
+        val played = recent.mapNotNull { what ->
+            when (what.kind) {
+                Recent.Kind.ALBUM -> catalog.album(what.id)?.let(::album)
+                Recent.Kind.PLAYLIST -> playlistOf(PLAYLIST + what.id)?.let(::playlist)
+            }
+        }
+        val there = played.mapTo(mutableSetOf()) { it.mediaId }
+        val new = catalog.albums.sortedByDescending { it.added }.take(NEWEST).map(::album).filter { it.mediaId !in there }
+        return listOfNotNull(shuffleAll().takeIf { catalog.songs.isNotEmpty() }) +
+            played.map { it.under("Jump back in") } + new.map { it.under("Recently added") }
+    }
+
+    private fun shuffleAll() = playable(SHUFFLE_ALL, "Shuffle all", null, null)
+
+    /** A heading above this item and the others next to it that have the same one. */
+    private fun MediaItem.under(title: String): MediaItem {
+        val extras = Bundle(mediaMetadata.extras ?: Bundle.EMPTY)
+        extras.putString(MediaConstants.EXTRAS_KEY_CONTENT_STYLE_GROUP_TITLE, title)
+        return buildUpon().setMediaMetadata(mediaMetadata.buildUpon().setExtras(extras).build()).build()
     }
 
     /** The other ways into the albums, shown above them. Only those with something in them. */
     private fun shortcuts(): List<MediaItem> = listOfNotNull(
-        folder(ARTISTS, "Artists", MediaMetadata.MEDIA_TYPE_FOLDER_ARTISTS).takeIf { catalog.artists.isNotEmpty() },
+        folder(ARTISTS, "Artists", MediaMetadata.MEDIA_TYPE_FOLDER_ARTISTS, grid = true).takeIf { catalog.artists.isNotEmpty() },
         folder(GENRES, "Genres", MediaMetadata.MEDIA_TYPE_FOLDER_GENRES).takeIf { catalog.genres.isNotEmpty() },
         folder(HEARTED, "Favourite albums", MediaMetadata.MEDIA_TYPE_FOLDER_ALBUMS, grid = true).takeIf { hearted().isNotEmpty() },
         folder(ADDED, "Recently added", MediaMetadata.MEDIA_TYPE_FOLDER_ALBUMS, grid = true).takeIf { catalog.albums.isNotEmpty() },
@@ -96,6 +118,7 @@ class CarLibrary(private val context: Context, private val catalog: Catalog, pri
 
     /** What choosing this item should play. */
     fun pick(id: String): Pick? {
+        if (id == SHUFFLE_ALL) return asked("")
         val place = id.substringAfterLast('#', "").takeIf { it == SHUFFLE || it.toIntOrNull() != null }
         val list = if (place == null) id else id.substringBeforeLast('#')
         val songs = songs(list).ifEmpty { return null }
@@ -202,6 +225,8 @@ class CarLibrary(private val context: Context, private val catalog: Catalog, pri
         private const val ARTIST = "artist/"
         private const val GENRE = "genre/"
         private const val FEW = 50
+        private const val NEWEST = 12
+        private const val SHUFFLE_ALL = "all#shuffle"
         private val FAVOURITE_WORDS = setOf("favourites", "favorites", "my favourites", "my favorites", "my favourite songs", "my favorite songs")
         private const val ALBUM = "album/"
         private const val PLAYLIST = "playlist/"

@@ -74,7 +74,8 @@ fun ask(method: String, query: String = ""): JSONObject =
 fun onServer(playlist: String): List<String>? {
     val lists = ask("getPlaylists").getJSONObject("playlists").optJSONArray("playlist") ?: return null
     val id = (0 until lists.length()).map { lists.getJSONObject(it) }.firstOrNull { it.getString("name") == playlist }?.getString("id") ?: return null
-    val songs = ask("getPlaylist", "&id=$id").getJSONObject("playlist").optJSONArray("entry") ?: return emptyList()
+    // It can be deleted between the two questions.
+    val songs = (ask("getPlaylist", "&id=$id").optJSONObject("playlist") ?: return null).optJSONArray("entry") ?: return emptyList()
     return (0 until songs.length()).map { songs.getJSONObject(it).getString("title") }
 }
 

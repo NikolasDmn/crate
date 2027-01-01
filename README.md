@@ -76,6 +76,14 @@ allow only codes, which can only be made behind the proxy, keep
 `/app/api/sign-in` closed there. Set `PUBLIC_URL` if the address
 shown with the code isn't the one your phone can reach.
 
+### Android Auto
+
+Android Auto hides apps that don't come from Google Play until you allow them, once
+per phone: open Android Auto's settings on the phone, tap **Version** ten times to
+unlock the developer settings, then turn on **Unknown sources** there. Crate then
+shows among the car's media apps. Without a connection it offers only the songs that
+are on the phone.
+
 ### Guests
 
 Open the queue in the app and press the QR button. Whoever scans the code gets a
