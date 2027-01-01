@@ -133,10 +133,11 @@ class Graph(context: Context) {
     private val lyrics = File(app.filesDir, "lyrics")
 
     /** Songs that were streamed, or fetched ahead. The ones not heard for longest make room for new ones. */
-    private val streams = File(app.cacheDir, "streams").let { folder ->
-        folder.mkdirs()
-        SimpleCache(folder, LeastRecentlyUsedCacheEvictor((folder.usableSpace / 10).coerceIn(100_000_000, 1_000_000_000)), database)
-    }
+    private val streamFolder = File(app.cacheDir, "streams").apply { mkdirs() }
+
+    /** How many bytes of them are kept. */
+    val streamRoom = (streamFolder.usableSpace / 10).coerceIn(100_000_000, 1_000_000_000)
+    private val streams = SimpleCache(streamFolder, LeastRecentlyUsedCacheEvictor(streamRoom), database)
 
     // What a real address stands for. It holds a sign-in, and the caches write down the address they are told.
     private val standsFor = LruCache<String, Uri>(50)
