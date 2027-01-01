@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import time
 import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -261,14 +262,29 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _use_wal(conn: sqlite3.Connection) -> None:
+    """A new database is switched once, by whoever opens it first. SQLite does
+    not wait for its turn here as it does elsewhere: while another connection
+    is busy it answers "locked" at once, whatever the timeout."""
+    give_up = time.monotonic() + 30
+    while True:
+        try:
+            conn.execute("PRAGMA journal_mode=WAL")
+            return
+        except sqlite3.OperationalError as exc:
+            if "locked" not in str(exc) or time.monotonic() > give_up:
+                raise
+            time.sleep(0.02)
+
+
 @contextmanager
 def get_conn() -> Iterator[sqlite3.Connection]:
     settings.ensure_dirs()
     conn = sqlite3.connect(settings.db_path, timeout=30)
     conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL")
-    conn.execute("PRAGMA foreign_keys=ON")
     try:
+        _use_wal(conn)
+        conn.execute("PRAGMA foreign_keys=ON")
         yield conn
         conn.commit()
     finally:

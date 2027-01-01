@@ -171,6 +171,7 @@ All notable changes to this project are documented here. Format follows
 
 ### Fixed
 
+- The first start on an empty folder could fail with "database is locked".
 - A guest's search shows the songs of the library also when YouTube is slow.
 - A YouTube song could be handed to the phone while its file was still being
   written, and then did not start. It now counts as ready once it is complete.
