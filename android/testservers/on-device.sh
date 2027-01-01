@@ -15,6 +15,11 @@ adb shell settings put global hide_error_dialogs 1
 run() {
   timeout 900 adb shell am instrument -w -e class "crate.app.$1" "$app.test/androidx.test.runner.AndroidJUnitRunner" | tee "$out/$1.txt" || true
 }
+# Downloads wait for Wi-Fi, which a freshly booted emulator can take a while to join.
+wifi() { adb shell cmd wifi status | grep -q "connected to"; }
+adb shell svc wifi enable || true
+for _ in $(seq 60); do wifi && break; sleep 2; done
+wifi || { echo "The emulator has not joined its Wi-Fi."; adb shell cmd wifi status || true; }
 # The first test fetches a file from this machine straight away, and has met "Failed to connect" just after
 # the emulator booted. Wait until the emulator gets there, and say which side is at fault if it never does.
 reach() { adb shell 'echo | nc -w 2 10.0.2.2 8000 >/dev/null'; }
@@ -24,11 +29,6 @@ if ! reach; then
   curl -sS -o /dev/null -w 'Here it answers %{http_code}\n' http://localhost:8000/ || true
   cat "$out/../files.log" || true
 fi
-# Downloads wait for Wi-Fi, which a freshly booted emulator can take a while to join.
-wifi() { adb shell cmd wifi status | grep -q "connected to"; }
-adb shell svc wifi enable || true
-for _ in $(seq 60); do wifi && break; sleep 2; done
-wifi || { echo "The emulator has not joined its Wi-Fi."; adb shell cmd wifi status || true; }
 run ListeningTest
 # For a download that never starts: which network the phone was on by then.
 grep -q "^OK (" "$out/ListeningTest.txt" || adb shell cmd wifi status || true
