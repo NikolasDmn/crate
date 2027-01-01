@@ -178,6 +178,9 @@ fun OptionsScreen(model: AppModel) {
                 choices.cast,
             ) { on -> model.graph.settings.change { it.copy(cast = on) } }
         }
+        item {
+            Toggle("Keep screen on", "While the player is open", choices.screenOn) { on -> model.graph.settings.change { it.copy(screenOn = on) } }
+        }
         item { Heading("Look") }
         item { Toggle("Pure black", "", choices.black) { on -> model.graph.settings.change { it.copy(black = on) } } }
         item {

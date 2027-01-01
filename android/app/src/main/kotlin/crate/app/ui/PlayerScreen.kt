@@ -1,5 +1,7 @@
 package crate.app.ui
 
+import android.view.WindowManager
+import androidx.activity.compose.LocalActivity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.runtime.DisposableEffect
@@ -79,6 +81,13 @@ fun PlayerScreen(model: AppModel, now: NowPlaying) {
     val pull = rememberPullDown()
     // Opened again while it was still on its way down.
     LaunchedEffect(model.playerOpen) { if (model.playerOpen) pull.offset.snapTo(0f) }
+    // A window flag, apart from what the lyrics page asks of its view, so neither undoes the other.
+    val stayOn = model.graph.settings.choices.collectAsStateWithLifecycle().value.screenOn && model.playerOpen
+    val window = LocalActivity.current?.window
+    DisposableEffect(window, stayOn) {
+        if (stayOn) window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        onDispose { window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+    }
     Box(
         Modifier.fillMaxSize().graphicsLayer { translationY = pull.offset.value }
             .background(Brush.verticalGradient(listOf(tone, tone.shade(0.7f), tone.shade(0.35f))))
