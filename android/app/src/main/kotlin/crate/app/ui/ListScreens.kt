@@ -267,6 +267,7 @@ fun PlaylistScreen(model: AppModel, id: String) {
                     IconButton(R.drawable.ic_more, "More", { menu = true })
                     DropdownMenu(menu, { menu = false }, containerColor = Raised) {
                         if (list.editable) DropdownMenuItem({ Label("Rename") }, { menu = false; renaming = true })
+                        if (list.editable) DropdownMenuItem({ Label("Add songs") }, { menu = false; model.open(Page.AddSongs(list.id)) })
                         if (list.editable) DropdownMenuItem({ Label("Change the order") }, { menu = false; editing = true })
                         DropdownMenuItem({ Label("Play next") }, { menu = false; model.player.playNext(songs); model.say("Plays next") })
                         DropdownMenuItem({ Label("Add to the queue") }, { menu = false; model.player.addToQueue(songs); model.say("Added to the queue") })
@@ -293,6 +294,9 @@ fun PlaylistScreen(model: AppModel, id: String) {
             }
         } else {
             item { Message("Empty playlist") }
+            if (list.editable) item {
+                TextButton({ model.open(Page.AddSongs(list.id)) }, Modifier.padding(horizontal = 8.dp)) { Label("Add songs", weight = FontWeight.Bold) }
+            }
         }
         if (songs.size > FIND_FROM) item {
             OutlinedTextField(

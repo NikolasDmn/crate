@@ -57,6 +57,7 @@ sealed interface Page {
     data class OfPlaylist(val id: String) : Page
     data class OfArtist(val name: String) : Page
     data class OfGenre(val name: String) : Page
+    data class AddSongs(val playlistId: String) : Page
     data object Sound : Page
     data class OfMix(val mix: Mix) : Page
     /** A playlist made of rules. */
@@ -321,6 +322,25 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** One album, picked by chance, from its first song. */
+    fun playRandomAlbum() {
+        if (graph.session.value == null) return
+        viewModelScope.launch {
+            val library = withTimeoutOrNull(15_000) { catalog.first { it != null } } ?: return@launch
+            val copies = graph.downloads.copies.value
+            val offline = graph.sync.state.value.noServer
+            val songs = library.songs.filter { !offline || copies.has(it) }.groupBy { it.albumId }.values.randomOrNull()
+            if (songs == null) say("No songs yet")
+            else player.play(songs.sortedWith(compareBy({ it.disc }, { it.track })), 0, songs.first().album)
+        }
+    }
+
+    /** Sends words to another app. */
+    fun shareText(text: String) {
+        val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
+        app.startActivity(Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
     /** Whole albums in a random order, each from its first track. */
     fun shuffleAlbums(library: Catalog) {
         val copies = graph.downloads.copies.value
@@ -492,10 +512,7 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
     fun removeDuplicates(list: Playlist) = edit(list, "Duplicates removed") { it.distinct() }
 
     /** Sends the song's name to another app. */
-    fun share(song: Song) {
-        val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "${song.artist} - ${song.title}")
-        app.startActivity(Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-    }
+    fun share(song: Song) = shareText("${song.artist} - ${song.title}")
 
     fun download(songs: List<Song>) {
         graph.downloads.download(songs)

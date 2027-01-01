@@ -413,6 +413,11 @@ private fun LyricsPage(model: AppModel, now: NowPlaying) {
             }
         }) {
             val playing = now.isPlaying || now.isLoading
+            found?.takeIf { it.isNotEmpty() }?.let { lines ->
+                IconButton(R.drawable.ic_share, "Share lyrics", {
+                    model.shareText("${now.song.artist} - ${now.song.title}\n\n" + lines.joinToString("\n") { it.text })
+                })
+            }
             IconButton(if (playing) R.drawable.ic_pause else R.drawable.ic_play, if (playing) "Pause" else "Play", model.player::toggle)
         }
         when {
@@ -450,6 +455,12 @@ private fun SleepSheet(close: () -> Unit) {
         }
         listOf(15, 30, 45, 60).forEach { minutes ->
             SheetRow(R.drawable.ic_moon, "In $minutes minutes") { SleepTimer.inMinutes(minutes); close() }
+        }
+        var own by remember { mutableStateOf(false) }
+        SheetRow(R.drawable.ic_moon, "Other time") { own = true }
+        if (own) AskName("Stop in how many minutes?", "", "Set") { typed ->
+            own = false
+            typed?.trim()?.toIntOrNull()?.takeIf { it in 1..600 }?.let { SleepTimer.inMinutes(it); close() }
         }
         SheetRow(R.drawable.ic_moon, "At the end of this song") { SleepTimer.atEndOfSong(); close() }
         SheetRow(R.drawable.ic_moon, "At the end of this album") { SleepTimer.atEndOfAlbum(); close() }
