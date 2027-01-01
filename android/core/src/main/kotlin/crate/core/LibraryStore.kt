@@ -89,7 +89,7 @@ class LibraryStore(private val folder: File, private val now: () -> Long = Syste
             if (_catalog.value != null) return@withContext
             outbox = read(OUTBOX, Outbox.serializer()) ?: Outbox()
             versions = read(VERSIONS, ListSerializer(PlaylistVersion.serializer())).orEmpty()
-            read(CATALOG, Catalog.serializer())?.let { known = it; saved = it }
+            read(CATALOG, Catalog.serializer())?.let { known = it }
             if (known.albums.isNotEmpty() || known.playlists.isNotEmpty() || outbox.edits.isNotEmpty()) show()
         }
     }
@@ -331,17 +331,8 @@ class LibraryStore(private val folder: File, private val now: () -> Long = Syste
 
     private fun Song.with(more: List<Play>) = copy(plays = plays + more.size, playedAt = maxOf(playedAt, more.maxOf { it.at }))
 
-    private var saved: Catalog? = null // what is on disk
-
-    // Writing tens of thousands of songs takes a while, and most reads of the server bring nothing new.
     private suspend fun save() = withContext(Dispatchers.IO) {
-        synchronized(saving) {
-            val value = synchronized(lock) { known }
-            if (value != saved) {
-                write(CATALOG, Catalog.serializer()) { value }
-                saved = value.takeUnless { _unsaved.value }
-            }
-        }
+        write(CATALOG, Catalog.serializer()) { known }
     }
 
     // --- Files ---
