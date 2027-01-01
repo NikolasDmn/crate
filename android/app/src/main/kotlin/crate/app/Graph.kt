@@ -299,7 +299,8 @@ class Graph(context: Context) {
         }
         if (found.isNotEmpty()) {
             file.parentFile?.mkdirs()
-            file.writeText(Json.encodeToString(found))
+            // On a full phone the words are still shown, and fetched again next time.
+            runCatching { file.writeText(Json.encodeToString(found)) }.onFailure { file.delete() }
         }
         found
     }

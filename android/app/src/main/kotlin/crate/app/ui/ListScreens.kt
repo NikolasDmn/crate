@@ -299,7 +299,7 @@ fun PlaylistScreen(model: AppModel, id: String) {
                         if (list.editable) DropdownMenuItem({ Label("Change the order") }, { menu = false; editing = true })
                         if (songs.size > 1) DropdownMenuItem({ Label("Sort") }, { menu = false; sorting = true })
                         DropdownMenuItem({ Label("Play next") }, { menu = false; model.player.playNext(songs); model.say("Plays next") })
-                        DropdownMenuItem({ Label("Add to the queue") }, { menu = false; model.player.addToQueue(songs); model.say("Added to the queue") })
+                        DropdownMenuItem({ Label("Add to queue") }, { menu = false; model.player.addToQueue(songs); model.say("Added to the queue") })
                         if (list.editable && list.songIds.size > list.songIds.toSet().size) {
                             DropdownMenuItem({ Label("Remove duplicates") }, { menu = false; model.removeDuplicates(list) })
                         }
