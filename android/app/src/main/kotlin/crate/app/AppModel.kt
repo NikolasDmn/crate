@@ -685,7 +685,7 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
         AutoKeep.songs(catalog, kept).forEach { needed += it.id }
         val removable = songs.filter { it.id !in needed }
         graph.downloads.remove(removable)
-        if (removable.size < songs.size) say("Kept ${songs.size - removable.size} kept for auto-download")
+        if (removable.size < songs.size) say("Kept ${songs.size - removable.size} for auto-download")
     }
 
     fun sync(everything: Boolean = false) {
