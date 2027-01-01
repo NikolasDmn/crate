@@ -383,6 +383,33 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Puts an album or playlist on the phone's home screen. */
+    fun pin(kind: Recent.Kind, id: String, name: String, coverId: String?) {
+        viewModelScope.launch {
+            if (!Pins.add(app, kind, id, name, coverId)) say("Your home screen doesn’t allow it")
+        }
+    }
+
+    /** Plays what was tapped on the phone's home screen. If that is what played last, it goes on where it stopped. */
+    fun playPinned(kind: String, id: String) {
+        if (graph.session.value == null) return
+        viewModelScope.launch {
+            val library = withTimeoutOrNull(15_000) { catalog.first { it != null } } ?: return@launch
+            val album = if (kind == Recent.Kind.ALBUM.name) library.album(id) else null
+            val list = if (kind == Recent.Kind.PLAYLIST.name) library.playlists.firstOrNull { it.id == graph.store.value?.settled(id) } else null
+            val songs = album?.let { library.songsOf(it) } ?: list?.let { library.songsOf(it) } ?: return@launch say("Not in your library any more")
+            val name = album?.name ?: list!!.name
+            // The queue of last time takes a moment to come back.
+            val last = withTimeoutOrNull(1_500) { player.now.first { it != null } }?.entry
+            when {
+                songs.isEmpty() -> say("No songs in $name")
+                last?.from == name && songs.any { it.id == last.song.id } -> player.resume()
+                album != null -> playAlbum(album, songs)
+                else -> playPlaylist(list!!, songs)
+            }
+        }
+    }
+
     fun sharePlaylist(name: String, songs: List<Song>) =
         shareText(name + "\n\n" + songs.mapIndexed { i, song -> "${i + 1}. ${song.artist} - ${song.title}" }.joinToString("\n"))
 
@@ -723,6 +750,7 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
     init {
         graph.scope.launch { graph.weekly.ifDue() }
         viewModelScope.launch { graph.crate.news.collect { say(it) } }
+        viewModelScope.launch { graph.news.collect { say(it) } }
         viewModelScope.launch {
             graph.store.flatMapLatest { it?.unsaved ?: flowOf(false) }.collect { if (it) say("Phone storage is full") }
         }

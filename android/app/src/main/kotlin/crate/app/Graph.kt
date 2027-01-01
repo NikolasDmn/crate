@@ -44,8 +44,11 @@ import crate.core.musicServer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -185,7 +188,7 @@ class Graph(context: Context) {
         return length > 0 && streams.isCached(key, 0, length)
     }
 
-    /** Drops what was kept of a streamed song, so a test can start without it. */
+    /** Drops what was kept of a streamed song. */
     internal fun forgetStream(key: String) {
         opened.remove(key)
         streams.removeResource(key)
@@ -204,6 +207,13 @@ class Graph(context: Context) {
     val outputs = Outputs(app)
     val guests = Guests(this)
     val waveforms = Waveforms(waves, this)
+
+    private val _news = MutableSharedFlow<String>(extraBufferCapacity = 4)
+
+    /** What the player has to say, for when the app is on screen. */
+    val news: SharedFlow<String> = _news.asSharedFlow()
+
+    fun tell(text: String) { _news.tryEmit(text) }
 
     private val _store = MutableStateFlow<LibraryStore?>(null)
 
@@ -343,7 +353,7 @@ class Graph(context: Context) {
 
     // Called on a loading thread, which may wait. Being interrupted means the song was skipped.
     private fun videoAudio(songId: String): Uri {
-        val extras = crate.server.value ?: throw IOException("No crate server")
+        val extras = crate.server.value ?: throw ServerError.Failed("No crate server")
         return try {
             Uri.parse(runBlocking { extras.audioOf(songId) }.toString())
         } catch (e: InterruptedException) {

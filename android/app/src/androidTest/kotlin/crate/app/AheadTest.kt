@@ -99,6 +99,15 @@ class AheadTest {
             ui.waitUntil("three songs play offline", 60_000) { ended || problem != null }
             assertEquals(null, problem)
             ui.runOnUiThread { second.release() }
+
+            // The app's own player doesn't wait for a song that can't come, when a later one is here.
+            val absent = songs.first { it !in fresh }
+            ui.runOnUiThread { graph.downloads.remove(listOf(absent)) }
+            ui.waitUntil("its copy is gone", 30_000) { !graph.downloads.copies.value.has(absent) }
+            graph.forgetStream(graph.downloads.key(absent.id))
+            val here = fresh.drop(2).maxBy { it.durationMs }
+            ui.runOnUiThread { ui.model.player.play(listOf(absent, here), 0, "A tunnel") }
+            ui.waitUntil("the song that is here plays", 20_000) { ui.model.player.now.value?.let { it.isPlaying && it.song.id == here.id } == true }
         } finally {
             shell("svc wifi enable")
             shell("svc data enable")
@@ -108,6 +117,16 @@ class AheadTest {
                 Thread.sleep(1_000)
             }
         }
+    }
+
+    @Test
+    fun aMissingSongIsPassedOver() {
+        ui.waitFor(hasTestTag("tab-Home"), 30_000)
+        ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }
+        val song = ui.model.catalog.value!!.songs.first { it.durationMs in 7_000..9_000 }
+        val missing = song.copy(id = "00000000000000000000000000000000", title = "Not there")
+        ui.runOnUiThread { ui.model.player.play(listOf(missing, song), 0, "Two songs") }
+        ui.waitUntil("the next song plays", 30_000) { ui.model.player.now.value?.let { it.isPlaying && it.song.id == song.id } == true }
     }
 
     @Test

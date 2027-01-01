@@ -28,6 +28,18 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/** The middle of a cover, [side] pixels wide and high. Reads from storage or the server. */
+internal fun squareCover(context: Context, coverId: String, side: Int): Bitmap? = runCatching {
+    val address: Uri = CoverProvider.address(context, coverId) ?: return null
+    val bytes = context.contentResolver.openInputStream(address)?.use { it.readBytes() } ?: return null
+    val size = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, size)
+    val options = BitmapFactory.Options().apply { inSampleSize = (minOf(size.outWidth, size.outHeight) / side).coerceAtLeast(1) }
+    val read = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) ?: return null
+    val square = minOf(read.width, read.height)
+    Bitmap.createBitmap(read, (read.width - square) / 2, (read.height - square) / 2, square, square).scale(side, side)
+}.getOrNull()
+
 /** Starts the music again from a headphone button or the widget, but only when there is a queue to play. */
 class PlayButtonReceiver : MediaButtonReceiver() {
     override fun shouldStartForegroundService(context: Context, intent: Intent) = SavedQueue.exists(context, context.graph.accountKey)
@@ -101,20 +113,12 @@ class PlayerWidget : AppWidgetProvider() {
             context, code, button(code).setClass(context, PlaybackService::class.java), PendingIntent.FLAG_IMMUTABLE,
         )
 
-        private fun cover(context: Context, coverId: String): Bitmap? = runCatching {
-            val address: Uri = CoverProvider.address(context, coverId) ?: return null
-            val bytes = context.contentResolver.openInputStream(address)?.use { it.readBytes() } ?: return null
-            val size = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, size)
-            val options = BitmapFactory.Options().apply { inSampleSize = (minOf(size.outWidth, size.outHeight) / SIDE).coerceAtLeast(1) }
-            val read = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) ?: return null
-            val square = minOf(read.width, read.height)
-            val middle = Bitmap.createBitmap(read, (read.width - square) / 2, (read.height - square) / 2, square, square).scale(SIDE, SIDE)
+        private fun cover(context: Context, coverId: String): Bitmap? = squareCover(context, coverId, SIDE)?.let { square ->
             createBitmap(SIDE, SIDE).also { round ->
-                val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { shader = BitmapShader(middle, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP) }
+                val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { shader = BitmapShader(square, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP) }
                 Canvas(round).drawRoundRect(0f, 0f, SIDE.toFloat(), SIDE.toFloat(), CORNER, CORNER, paint)
             }
-        }.getOrNull()
+        }
 
         private const val SIDE = 224
         private const val CORNER = 56f

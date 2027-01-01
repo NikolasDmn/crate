@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Lets guests add songs to the queue, on a page that the crate server shows to whoever scans its code.
@@ -70,10 +71,15 @@ class Guests(private val graph: Graph) {
         val own = withContext(Dispatchers.Default) { catalog?.search(typed, 20)?.songs.orEmpty() }
         val crate = graph.crate.server.value
         if (crate == null || !graph.crate.extras.value.youtube) return@coroutineScope own
+        // crate waits 15 seconds for an answer. A slow YouTube must not cost the guest the songs that are here.
         own + try {
-            crate.searchVideos(typed).take(20)
+            withTimeoutOrNull(YOUTUBE_MS) { crate.searchVideos(typed).take(20) }.orEmpty()
         } catch (e: ServerError) {
             emptyList()
         }
+    }
+
+    private companion object {
+        const val YOUTUBE_MS = 9_000L
     }
 }

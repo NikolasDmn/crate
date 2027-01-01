@@ -1,6 +1,8 @@
 package crate.app.ui
 
 import crate.app.R
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.Alignment
@@ -62,8 +64,11 @@ fun HistoryScreen(model: AppModel) {
                 cleared++
             }
         }
-        Row(Modifier.padding(horizontal = 16.dp, vertical = 6.dp), Arrangement.spacedBy(8.dp)) {
-            Span.entries.forEach { Chip(it.label, span == it) { span = it } }
+        // A month that is over, by its name.
+        val month = remember { LocalDate.now().minusMonths(1).withDayOfMonth(1) }
+        fun named(span: Span) = if (span == Span.LAST_MONTH) month.format(DateTimeFormatter.ofPattern("LLLL")) else span.label
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 6.dp), Arrangement.spacedBy(8.dp)) {
+            Span.entries.forEach { Chip(named(it), span == it) { span = it } }
         }
         if (listens != null && heard.isEmpty()) Message("Nothing played yet")
         val all = catalog
@@ -91,8 +96,13 @@ fun HistoryScreen(model: AppModel) {
                 }
             }
         } else if (all != null && listens != null) {
-            val since = span.days?.let { System.currentTimeMillis() - it * DAY_MS } ?: 0
-            val stats = remember(listens, all, span) { Stats.of(listens.orEmpty().filter { it.at >= since }.map { it.songId }, all) }
+            val stats = remember(listens, all, span) {
+                val zone = ZoneId.systemDefault()
+                fun start(day: LocalDate) = day.atStartOfDay(zone).toInstant().toEpochMilli()
+                val times = if (span == Span.LAST_MONTH) start(month) until start(month.plusMonths(1))
+                    else (span.days?.let { System.currentTimeMillis() - it * DAY_MS } ?: 0)..Long.MAX_VALUE
+                Stats.of(listens.orEmpty().filter { it.at in times }.map { it.songId }, all)
+            }
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
                 val minutes = stats.durationMs / 60_000
                 val time = if (minutes >= 60) "${minutes / 60} h ${minutes % 60} min" else "$minutes min"
@@ -101,7 +111,7 @@ fun HistoryScreen(model: AppModel) {
                         Label("${plays(stats.plays)}, $time", Modifier.weight(1f).padding(vertical = 8.dp), 15.sp, color = Muted)
                         if (stats.songs.isNotEmpty()) IconButton(R.drawable.ic_share, "Share top songs", {
                             val top = stats.songs.take(10).mapIndexed { i, (song, _) -> "${i + 1}. ${song.artist} - ${song.title}" }
-                            model.shareText("My top songs, ${span.label.lowercase()}\n" + top.joinToString("\n"))
+                            model.shareText("My top songs, ${if (span == Span.LAST_MONTH) named(span) else span.label.lowercase()}\n" + top.joinToString("\n"))
                         })
                     }
                 }
@@ -118,7 +128,7 @@ fun HistoryScreen(model: AppModel) {
                 if (stats.songs.isNotEmpty()) item {
                     Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.Bottom) {
                         Heading("Top songs")
-                        TextButton({ model.createPlaylist("Top songs, ${span.label}", stats.songs.map { it.first }) }) {
+                        TextButton({ model.createPlaylist("Top songs, ${named(span)}", stats.songs.map { it.first }) }) {
                             Label("Save as playlist", size = 14.5.sp, weight = FontWeight.SemiBold, color = Muted)
                         }
                     }
@@ -140,7 +150,7 @@ fun HistoryScreen(model: AppModel) {
 }
 
 private enum class Span(val label: String, val days: Int?) {
-    RECENT("Recent", null), WEEK("7 days", 7), MONTH("30 days", 30), ALL("All time", null)
+    RECENT("Recent", null), WEEK("7 days", 7), MONTH("30 days", 30), LAST_MONTH("Last month", null), ALL("All time", null)
 }
 
 private const val DAY_MS = 24L * 60 * 60 * 1000
