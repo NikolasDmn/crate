@@ -3,12 +3,13 @@ package crate.core
 /** The orders the albums of a library can be listed in. */
 enum class AlbumOrder(val label: String) {
     NAME("By name"), ARTIST("By artist"), NEWEST("Newest first"), YEAR("By release year"),
-    MOST_PLAYED("Most played"), LAST_PLAYED("Last played"),
+    MOST_PLAYED("Most played"), LAST_PLAYED("Last played"), LONGEST("Longest first"),
 }
 
 /** The same for its songs. */
 enum class SongOrder(val label: String) {
-    TITLE("By title"), ARTIST("By artist"), NEWEST("Newest first"), MOST_PLAYED("Most played"), LAST_PLAYED("Last played"),
+    TITLE("By title"), ARTIST("By artist"), ALBUM("By album"), NEWEST("Newest first"), MOST_PLAYED("Most played"),
+    LAST_PLAYED("Last played"), LONGEST("Longest first"),
 }
 
 /** The orders the playlists of a library can be listed in. None of them touches what is inside one. */
@@ -19,26 +20,41 @@ enum class ArtistOrder(val label: String) { NAME("By name"), MOST_PLAYED("Most p
 /** Which albums the library shows. */
 sealed interface AlbumFilter {
     val label: String
-    fun keeps(album: Album): Boolean
+    /** [catalog] is read each time, so a filter stays right when the library changes under it. */
+    fun keeps(album: Album, catalog: Catalog): Boolean
 
     data object All : AlbumFilter {
         override val label = "All albums"
-        override fun keeps(album: Album) = true
+        override fun keeps(album: Album, catalog: Catalog) = true
     }
 
     data object Hearted : AlbumFilter {
         override val label = "Favourites"
-        override fun keeps(album: Album) = album.favourite
+        override fun keeps(album: Album, catalog: Catalog) = album.favourite
     }
 
     data class Decade(val from: Int) : AlbumFilter {
         override val label = "${from}s"
-        override fun keeps(album: Album) = album.year?.let { it >= from && it < from + 10 } == true
+        override fun keeps(album: Album, catalog: Catalog) = album.year?.let { it >= from && it < from + 10 } == true
     }
 
     data class Genre(val name: String) : AlbumFilter {
         override val label = name
-        override fun keeps(album: Album) = album.genre.equals(name, ignoreCase = true)
+        override fun keeps(album: Album, catalog: Catalog) = album.genre.equals(name, ignoreCase = true)
+    }
+
+    data object Unplayed : AlbumFilter {
+        override val label = "Never played"
+        override fun keeps(album: Album, catalog: Catalog) = catalog.songsOf(album).let { songs -> songs.isNotEmpty() && songs.all { it.plays == 0 } }
+    }
+
+    /** Whether every song is FLAC. An album whose formats aren't known is in neither. */
+    data class Flac(val all: Boolean) : AlbumFilter {
+        override val label = if (all) "In FLAC" else "Not all FLAC"
+        override fun keeps(album: Album, catalog: Catalog): Boolean {
+            val formats = catalog.songsOf(album).mapNotNull { it.format?.lowercase() }
+            return formats.isNotEmpty() && formats.all { it == "flac" } == all
+        }
     }
 }
 
@@ -46,6 +62,10 @@ sealed interface AlbumFilter {
 fun Catalog.albumFilters(): List<AlbumFilter> = buildList {
     add(AlbumFilter.All)
     if (albums.any { it.favourite }) add(AlbumFilter.Hearted)
+    // Each of these only where it would leave some albums out and keep others.
+    listOf(AlbumFilter.Unplayed, AlbumFilter.Flac(true), AlbumFilter.Flac(false)).forEach { filter ->
+        if (albums.count { filter.keeps(it, this@albumFilters) } in 1 until albums.size) add(filter)
+    }
     albums.mapNotNull { album -> album.year?.takeIf { it > 0 }?.let { it / 10 * 10 } }.distinct().sortedDescending()
         .forEach { add(AlbumFilter.Decade(it)) }
     genres.forEach { add(AlbumFilter.Genre(it.name)) }
@@ -84,6 +104,10 @@ fun Catalog.albums(order: AlbumOrder): List<Album> {
             val at = albums.associate { album -> album.id to (songsOf(album).maxOfOrNull { it.playedAt } ?: 0L) }
             named.sortedByDescending { at.getValue(it.id) }
         }
+        AlbumOrder.LONGEST -> {
+            val length = albums.associate { album -> album.id to songsOf(album).sumOf { it.durationMs } }
+            named.sortedByDescending { length.getValue(it.id) }
+        }
     }
 }
 
@@ -97,6 +121,9 @@ fun List<Song>.ordered(order: SongOrder): List<Song> {
         // An artist's songs come album by album, as they were meant to run.
         SongOrder.ARTIST -> songs.map { Triple(Catalog.sortName(it.artist), Catalog.sortName(it.album), it) }
             .sortedWith(compareBy({ it.first }, { it.second }, { it.third.disc }, { it.third.track })).map { it.third }
+        SongOrder.ALBUM -> songs.map { Catalog.sortName(it.album) to it }
+            .sortedWith(compareBy({ it.first }, { it.second.albumId }, { it.second.disc }, { it.second.track })).map { it.second }
+        SongOrder.LONGEST -> titled.sortedByDescending { it.durationMs }
         SongOrder.NEWEST -> titled.sortedByDescending { it.added }
         SongOrder.MOST_PLAYED -> titled.sortedByDescending { it.plays }
         SongOrder.LAST_PLAYED -> titled.sortedByDescending { it.playedAt }

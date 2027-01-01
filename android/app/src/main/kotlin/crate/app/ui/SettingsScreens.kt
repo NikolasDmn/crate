@@ -174,6 +174,9 @@ fun OptionsScreen(model: AppModel) {
         item { Heading("Look") }
         item { Toggle("Pure black", "", choices.black) { on -> model.graph.settings.change { it.copy(black = on) } } }
         item {
+            Toggle("Open on Library", "", choices.startOnLibrary) { on -> model.graph.settings.change { it.copy(startOnLibrary = on) } }
+        }
+        item {
             LazyRow(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(Tint.entries) { shade ->
                     Chip(shade.label, tint == shade) { model.graph.settings.change { it.copy(accent = shade.name) } }

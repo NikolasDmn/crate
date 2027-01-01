@@ -39,4 +39,20 @@ class SortingTest {
         assertEquals(listOf("last", "one", "two", "solo"), songs(SongOrder.MOST_PLAYED))
         assertEquals(listOf("last", "one", "two", "solo"), songs(SongOrder.LAST_PLAYED))
     }
+
+    @Test fun byAlbumAndByLength() {
+        assertEquals(listOf("solo", "one", "two", "last"), songs(SongOrder.ALBUM))
+        val lengths = mapOf("one" to 100L, "two" to 100L, "solo" to 500L, "last" to 300L)
+        val timed = Catalog(catalog.albums, catalog.songs.map { it.copy(durationMs = lengths.getValue(it.id)) }, emptyList())
+        assertEquals(listOf("solo", "last", "one", "two"), timed.songs(SongOrder.LONGEST).map { it.id })
+        assertEquals(listOf("a", "c", "b"), timed.albums(AlbumOrder.LONGEST).map { it.id })
+    }
+
+    @Test fun filtersByWhatWasPlayedAndHowItIsStored() {
+        val mixed = Catalog(catalog.albums, catalog.songs.map { it.copy(format = if (it.albumId == "c") "mp3" else "flac") }, emptyList())
+        fun kept(filter: AlbumFilter) = mixed.albums(AlbumOrder.NAME).filter { filter.keeps(it, mixed) }.map { it.id }
+        assertEquals(listOf("a"), kept(AlbumFilter.Unplayed))
+        assertEquals(listOf("a", "b"), kept(AlbumFilter.Flac(true)))
+        assertEquals(listOf("c"), kept(AlbumFilter.Flac(false)))
+    }
 }
