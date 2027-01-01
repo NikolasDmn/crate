@@ -118,6 +118,9 @@ fun SoundScreen(model: AppModel) {
                 model.graph.settings.change { it.copy(skipSilence = on) }
             }
         }
+        item {
+            Toggle("Mono", "Both channels in each ear", choices.mono) { on -> model.graph.settings.change { it.copy(mono = on) } }
+        }
         item { Heading("Crossfade") }
         item {
             LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

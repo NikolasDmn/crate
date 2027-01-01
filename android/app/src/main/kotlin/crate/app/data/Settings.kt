@@ -61,6 +61,10 @@ data class Choices(
     /** Seconds by which a song runs into the next. Zero, as installed, leaves the joins alone. */
     val crossfade: Int = 0,
     val skipSilence: Boolean = false,
+    /** The same sound in both ears. */
+    val mono: Boolean = false,
+    /** Rows of the first page that were turned off, by name. */
+    val hiddenRows: Set<String> = emptySet(),
     /** Looks for Chromecast devices. Off until asked for. */
     val cast: Boolean = false,
     /** Asks GitHub once a day whether there is a newer build of this app. */
