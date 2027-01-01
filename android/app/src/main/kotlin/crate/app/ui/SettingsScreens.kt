@@ -165,6 +165,7 @@ fun OptionsScreen(model: AppModel) {
         }
         item { Heading("Look") }
         item { Toggle("Pure black", "", choices.black) { on -> model.graph.settings.change { it.copy(black = on) } } }
+        item { Choice("Home screen", "") { model.open(Page.HomeRows) } }
         item { Heading("Library") }
         item {
             val about = when {

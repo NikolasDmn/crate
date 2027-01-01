@@ -9,6 +9,7 @@ import android.os.Looper
 import androidx.media3.common.C
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.BaseAudioProcessor
+import crate.core.Mono
 import crate.core.Equaliser
 import crate.core.Tone
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -61,6 +62,9 @@ class Shaper : BaseAudioProcessor() {
         equaliser?.set(bands)
     }
 
+    @Volatile
+    var mono = false
+
     override fun onConfigure(format: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat =
         if (format.encoding == C.ENCODING_PCM_16BIT) format else throw AudioProcessor.UnhandledAudioFormatException(format)
 
@@ -80,6 +84,7 @@ class Shaper : BaseAudioProcessor() {
         val output = replaceOutputBuffer(input.remaining())
         equaliser?.process(input, output) ?: output.put(input)
         output.flip()
+        if (mono) Mono.fold(output, output.position(), output.limit(), inputAudioFormat.channelCount)
     }
 
     override fun onReset() {

@@ -52,6 +52,25 @@ import crate.core.Mix
 import crate.core.Playlist
 import crate.core.Song
 
+/** The rows of the first page that can be turned off. */
+private enum class HomeRow(val label: String) {
+    JUMP("Jump back in"), PLAYLISTS("Playlists"), HEARTED("Favourite albums"), ADDED("Recently added"), MIXES("Mixes"),
+    FORGOTTEN("Not heard lately"), ARTISTS("Artists you play most"), UNHEARD("Never played"),
+}
+
+@Composable
+fun HomeRowsScreen(model: AppModel) {
+    val choices by model.graph.settings.choices.collectAsStateWithLifecycle()
+    LazyColumn(Modifier.fillMaxSize().statusBarsPadding(), contentPadding = PaddingValues(bottom = 24.dp)) {
+        item { TopBar("Home screen", model::back) }
+        items(HomeRow.entries) { row ->
+            Toggle(row.label, "", row.name !in choices.hiddenRows) { on ->
+                model.graph.settings.change { it.copy(hiddenRows = if (on) it.hiddenRows - row.name else it.hiddenRows + row.name) }
+            }
+        }
+    }
+}
+
 @Composable
 fun HomeScreen(model: AppModel) {
     val catalog by model.catalog.collectAsStateWithLifecycle()
@@ -101,10 +120,11 @@ fun HomeScreen(model: AppModel) {
             item { Message(if (sync.problem == null) "Loading" else "Library not loaded") }
             return@LazyColumn
         }
+        fun shows(row: HomeRow) = row.name !in choices.hiddenRows
         val here = { album: Album -> !sync.noServer || all.songsOf(album).any { copies.has(it) } }
         val hereList = { list: Playlist -> !sync.noServer || all.songsOf(list).any { copies.has(it) } }
         val jump = jumpBackIn(all, choices.recent, here, hereList)
-        if (jump.isNotEmpty()) {
+        if (jump.isNotEmpty() && shows(HomeRow.JUMP)) {
             item { Heading(if (sync.noServer) "On this phone" else "Jump back in") }
             items(jump.chunked(across)) { pair ->
                 Row(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp), Arrangement.spacedBy(8.dp)) {
@@ -116,14 +136,14 @@ fun HomeScreen(model: AppModel) {
         val lists = all.playlists.filter { it.songIds.isNotEmpty() && hereList(it) }
         val loved = lists.filter { model.isLoved(it, choices.loved) }
         val shown = loved.ifEmpty { lists.filter { it !in jump } }.take(14)
-        if (shown.isNotEmpty()) {
+        if (shown.isNotEmpty() && shows(HomeRow.PLAYLISTS)) {
             item { Heading(if (loved.isEmpty()) "Your playlists" else "Favourite playlists") }
             item { Tiles(shown, { it.id }) { PlaylistTile(model, all, it) } }
         }
         val rows = home ?: return@LazyColumn
-        albums(model, "Favourite albums", rows.hearted)
-        albums(model, if (sync.noServer) "Downloaded albums" else "Recently added", rows.added)
-        if (rows.mixes.isNotEmpty()) {
+        if (shows(HomeRow.HEARTED)) albums(model, "Favourite albums", rows.hearted)
+        if (shows(HomeRow.ADDED)) albums(model, if (sync.noServer) "Downloaded albums" else "Recently added", rows.added)
+        if (rows.mixes.isNotEmpty() && shows(HomeRow.MIXES)) {
             item { Heading("Mixes") }
             item { Tiles(rows.mixes.entries.toList(), { it.key }) { (mix, songs) -> MixTile(mix, songs) { model.open(Page.OfMix(mix)) } } }
         }
@@ -140,12 +160,12 @@ fun HomeScreen(model: AppModel) {
             }
             item { AlbumRow(model, rows.played) }
         }
-        albums(model, "Not heard lately", rows.forgotten)
-        if (rows.artists.isNotEmpty()) {
+        if (shows(HomeRow.FORGOTTEN)) albums(model, "Not heard lately", rows.forgotten)
+        if (rows.artists.isNotEmpty() && shows(HomeRow.ARTISTS)) {
             item { Heading("Artists you play most") }
             item { Tiles(rows.artists, { it.name }) { ArtistTile(it) { model.open(Page.OfArtist(it.name)) } } }
         }
-        albums(model, "Never played", rows.unheard)
+        if (shows(HomeRow.UNHEARD)) albums(model, "Never played", rows.unheard)
     }
 }
 

@@ -147,6 +147,12 @@ class PlaybackService : MediaLibraryService() {
                     tailShaper.set(it)
                 }
         }
+        scope.launch {
+            graph.settings.choices.map { it.mono }.distinctUntilChanged().collect {
+                shaper.mono = it
+                tailShaper.mono = it
+            }
+        }
         scope.launch { graph.settings.choices.map { it.speed }.distinctUntilChanged().collect(phone::setPlaybackSpeed) }
         scope.launch { graph.settings.choices.map { it.skipSilence }.distinctUntilChanged().collect { phone.skipSilenceEnabled = it } }
         scope.launch { graph.settings.choices.map { it.cast }.distinctUntilChanged().collect { if (it) startCasting() else stopCasting() } }
