@@ -121,6 +121,7 @@ fun HomeScreen(model: AppModel) {
             item { Tiles(shown, { it.id }) { PlaylistTile(model, all, it) } }
         }
         val rows = home ?: return@LazyColumn
+        albums(model, "Favourite albums", rows.hearted)
         albums(model, if (sync.noServer) "Downloaded albums" else "Recently added", rows.added)
         if (rows.mixes.isNotEmpty()) {
             item { Heading("Mixes") }

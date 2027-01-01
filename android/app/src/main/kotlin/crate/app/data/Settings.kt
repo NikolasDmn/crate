@@ -52,6 +52,8 @@ data class Choices(
     val albumsAsList: Boolean = false,
     /** The player counts down to the end of a song, in place of showing how long it is. */
     val timeLeft: Boolean = false,
+    /** Black in place of the dark grey behind everything. */
+    val black: Boolean = false,
     /** Where long recordings were left, by account and song. */
     val places: Map<String, Long> = emptyMap(),
     val speed: Float = 1f,

@@ -1,5 +1,9 @@
 package crate.app
 
+import crate.app.ui.pureBlack
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.SideEffect
 import android.app.SearchManager
 import android.content.Intent
 import android.os.Bundle
@@ -22,7 +26,11 @@ class MainActivity : ComponentActivity() {
         val bars = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         enableEdgeToEdge(bars, bars)
         super.onCreate(savedInstanceState)
-        setContent { CrateTheme { CrateUi(model) } }
+        setContent {
+            val choices by model.graph.settings.choices.collectAsStateWithLifecycle()
+            SideEffect { pureBlack = choices.black }
+            CrateTheme { CrateUi(model) }
+        }
         if (savedInstanceState == null) take(intent)
     }
 

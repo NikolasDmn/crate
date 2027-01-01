@@ -168,7 +168,12 @@ private fun NowPage(model: AppModel, now: NowPlaying, pull: PullDown, sleep: () 
             Row(Modifier.padding(top = 20.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Label(song.title, size = 25.sp, weight = FontWeight.Bold, lines = 2)
-                    Label(song.artist, Modifier.padding(top = 3.dp), 17.sp, color = soft)
+                    Label(
+                        song.artist,
+                        Modifier.clickable(enabled = !song.isVideo, onClickLabel = "Go to artist") { model.open(Page.OfArtist(song.albumArtist)) }
+                            .padding(top = 3.dp),
+                        17.sp, color = soft,
+                    )
                 }
                 if (!song.isVideo) IconButton(
                     if (song.favourite) R.drawable.ic_heart_full else R.drawable.ic_heart,

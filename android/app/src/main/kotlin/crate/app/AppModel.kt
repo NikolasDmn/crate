@@ -421,6 +421,19 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
         if (!now) graph.downloads.keepUp()
     }
 
+    fun favouriteAlbum(id: String) {
+        val album = catalog.value?.album(id) ?: return
+        graph.store.value?.setAlbumFavourite(id, !album.favourite)
+        graph.sync.soon()
+    }
+
+    /** A playlist of the same songs, in the same order, under a new name. */
+    fun copy(list: Playlist) {
+        graph.store.value?.createPlaylist("${list.name} copy", list.songIds) ?: return
+        graph.sync.soon()
+        say("Made ${list.name} copy")
+    }
+
     /** Writes down the rules and leaves the page of the playlist they make on screen. */
     fun save(rules: Smart) {
         graph.settings.change { all ->
