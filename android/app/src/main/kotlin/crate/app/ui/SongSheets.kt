@@ -105,6 +105,16 @@ private fun BatchSheet(model: AppModel, batch: Batch) {
         SheetRow(R.drawable.ic_queue, "Add to queue") { done(); model.player.addToQueue(batch.songs); model.say("Added to the queue") }
         SheetRow(R.drawable.ic_add_to_playlist, "Add to playlist") { done(); model.adding = batch.songs }
         SheetRow(R.drawable.ic_shuffle, "Play something like this") { done(); model.moreLikeThese(batch.name, batch.songs) }
+        val choices by model.graph.settings.choices.collectAsStateWithLifecycle()
+        val ids = batch.songs.filterNot { it.isVideo }.mapTo(mutableSetOf()) { it.id }
+        if (ids.isNotEmpty()) {
+            val left = choices.skipped.containsAll(ids)
+            SheetRow(R.drawable.ic_shuffle, if (left) "Include in shuffle" else "Leave out of shuffle") {
+                done()
+                model.graph.settings.change { it.copy(skipped = if (left) it.skipped - ids else it.skipped + ids) }
+                model.say(if (left) "Back in shuffle" else "Left out of shuffle")
+            }
+        }
         batch.songs.map { it.albumId to it.album }.distinct().singleOrNull()?.let { (_, album) ->
             SheetRow(R.drawable.ic_share, "Share") { done(); model.shareText("${batch.songs.first().albumArtist} - $album") }
         }
