@@ -102,7 +102,27 @@ data class Catalog(
         private val other = Regex("[^\\p{L}\\p{N}]+")
 
         /** Lower case, without accents or punctuation, so "sigur ros" finds "Sigur Rós". */
-        fun plain(text: String): String =
+        fun plain(text: String): String = plainAscii(text) ?: plainAny(text)
+
+        // Most names are plain English, and a large library has hundreds of thousands to get through: one pass,
+        // without the normalizer or a pattern. Null hands anything else to [plainAny], which gives the same answer.
+        private fun plainAscii(text: String): String? {
+            val out = StringBuilder(text.length)
+            var gap = false
+            for (c in text) {
+                if (c.code >= 128) return null
+                if (c.isLetterOrDigit()) {
+                    if (gap && out.isNotEmpty()) out.append(' ')
+                    gap = false
+                    out.append(c.lowercaseChar())
+                } else if (c != '\'') {
+                    gap = true
+                }
+            }
+            return out.toString()
+        }
+
+        internal fun plainAny(text: String): String =
             java.text.Normalizer.normalize(text, java.text.Normalizer.Form.NFD).replace(marks, "").replace("'", "").replace("’", "")
                 .replace(other, " ").trim().lowercase()
 

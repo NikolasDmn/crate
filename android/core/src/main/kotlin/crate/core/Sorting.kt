@@ -93,7 +93,9 @@ fun Catalog.albums(order: AlbumOrder): List<Album> {
     // Sorting keeps the order of equals, so the list by name is the starting point for every other one.
     return when (order) {
         AlbumOrder.NAME -> named
-        AlbumOrder.ARTIST -> albums.sortedWith(compareBy({ Catalog.sortName(it.artist) }, { it.year ?: 0 }))
+        // Each name is worked out once, not at every comparison.
+        AlbumOrder.ARTIST -> albums.map { Catalog.sortName(it.artist) to it }.sortedWith(compareBy({ it.first }, { it.second.year ?: 0 }))
+            .map { it.second }
         AlbumOrder.NEWEST -> named.sortedByDescending { it.added }
         AlbumOrder.YEAR -> named.sortedByDescending { it.year ?: 0 }
         AlbumOrder.MOST_PLAYED -> {
