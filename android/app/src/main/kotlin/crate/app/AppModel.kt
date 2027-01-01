@@ -109,7 +109,7 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
 
     // --- Where the person is ---
 
-    var tab by mutableStateOf(Tab.HOME)
+    var tab by mutableStateOf(if (graph.settings.choices.value.startOnLibrary) Tab.LIBRARY else Tab.HOME)
     val pages = mutableStateListOf<Page>()
     var playerOpen by mutableStateOf(false)
     var queueOpen by mutableStateOf(false)

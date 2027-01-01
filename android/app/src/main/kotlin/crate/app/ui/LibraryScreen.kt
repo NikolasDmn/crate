@@ -236,7 +236,7 @@ fun PlaylistLine(model: AppModel, all: Catalog, list: Playlist, copies: Map<Stri
 private fun Albums(model: AppModel, all: Catalog, order: AlbumOrder, asList: Boolean) {
     if (all.albums.isEmpty()) return Nothing(model, "albums")
     val filter = model.albumFilter
-    val albums = remember(all, order, filter) { all.albums(order).filter(filter::keeps) }
+    val albums = remember(all, order, filter) { all.albums(order).filter { filter.keeps(it, all) } }
     if (albums.isEmpty()) return Message("No albums in ${filter.label}")
     // A new order starts at its top.
     val state = key(order) { rememberLazyGridState() }
@@ -304,6 +304,7 @@ private fun Songs(model: AppModel, all: Catalog, copies: Map<String, PhoneCopy>,
         when (order) {
             SongOrder.TITLE -> marks(songs) { it.title }
             SongOrder.ARTIST -> marks(songs) { it.artist }
+            SongOrder.ALBUM -> marks(songs) { it.album }
             else -> emptyMap()
         }
     }

@@ -14,7 +14,7 @@ class FilterTest {
         playlists = listOf(Playlist("a", "A", listOf("s")), Playlist("b", "B", listOf("s", "s")), Playlist("c", "C")),
     )
 
-    private fun kept(filter: AlbumFilter) = library.albums.filter(filter::keeps).map { it.id }
+    private fun kept(filter: AlbumFilter) = library.albums.filter { filter.keeps(it, library) }.map { it.id }
 
     @Test fun `albums are filtered by heart, decade and genre`() {
         assertEquals(listOf("2"), kept(AlbumFilter.Hearted))
