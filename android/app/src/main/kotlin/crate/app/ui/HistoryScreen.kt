@@ -74,7 +74,17 @@ fun HistoryScreen(model: AppModel) {
                 val date = Instant.ofEpochMilli(listen.at).atZone(ZoneId.systemDefault()).toLocalDate()
                 if (date != day) {
                     day = date
-                    item(key = "day $date $index") { Heading(dayName(date)) }
+                    item(key = "day $date $index") {
+                        Row(Modifier.fillMaxWidth().padding(end = 8.dp), verticalAlignment = Alignment.Bottom) {
+                            Heading(dayName(date), Modifier.weight(1f))
+                            // That day again, in the order it was heard.
+                            TextButton({
+                                val again = heard.filter { Instant.ofEpochMilli(it.first.at).atZone(ZoneId.systemDefault()).toLocalDate() == date }
+                                    .map { it.second }.asReversed()
+                                model.player.play(again, 0, dayName(date))
+                            }) { Label("Play", size = 14.5.sp, weight = FontWeight.SemiBold, color = Muted) }
+                        }
+                    }
                 }
                 item(key = "$index ${listen.at}") {
                     SongLine(model, song, copies[song.id], now?.song?.id == song.id) { model.player.play(songs, index, "History") }

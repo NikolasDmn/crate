@@ -171,6 +171,13 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
         say("Removed ${entry.song.title}") { player.putBack(entry, at) }
     }
 
+    fun shuffleQueue() {
+        val before = player.queue.value.upcoming
+        if (before.size < 2) return
+        player.reorder(before.shuffled())
+        say("Shuffled what’s next") { player.reorder(before) }
+    }
+
     fun clearQueue() {
         val upcoming = player.queue.value.upcoming
         if (upcoming.isEmpty()) return
