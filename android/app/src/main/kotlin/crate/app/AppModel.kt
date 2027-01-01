@@ -1,6 +1,7 @@
 package crate.app
 
 import kotlinx.coroutines.flow.drop
+import crate.core.GuestDesk
 import crate.core.GuestServer
 import crate.core.AutoKeep
 import crate.core.AlbumFilter
@@ -757,13 +758,16 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
             val here = GuestServer.localAddress() ?: return say("Connect to Wi-Fi first")
             guests = runCatching {
                 GuestServer(
-                    here, { store.catalog.value?.search(it)?.songs.orEmpty() }, { store.catalog.value?.song(it) },
-                    { song ->
-                        graph.scope.launch {
-                            player.addToQueue(listOf(song))
-                            say("A guest added ${song.title}")
-                        }
-                    },
+                    here,
+                    GuestDesk(
+                        { store.catalog.value?.search(it)?.songs.orEmpty() }, { store.catalog.value?.song(it) },
+                        { song ->
+                            graph.scope.launch {
+                                player.addToQueue(listOf(song))
+                                say("A guest added ${song.title}")
+                            }
+                        },
+                    ),
                 )
             }.getOrNull() ?: return say("Couldn’t start")
         }

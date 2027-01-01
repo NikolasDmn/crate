@@ -22,27 +22,66 @@ import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
 /**
+ * What guests may do, however they reach the phone: look for songs and add them to the queue, not too
+ * many at a time. [known] finds a song of the library; others can be added once a search has shown them.
+ */
+class GuestDesk(
+    private val find: (String) -> List<Song>,
+    private val known: (String) -> Song?,
+    private val add: (Song) -> Unit,
+    private val now: () -> Long = System::currentTimeMillis,
+) {
+    private val shown = LinkedHashMap<String, Song>()
+    private val recent = mutableMapOf<String, MutableList<Long>>() // when each guest added
+    private val _added = MutableStateFlow(0)
+
+    /** How many songs guests have added. */
+    val added: StateFlow<Int> = _added.asStateFlow()
+
+    fun search(typed: String): List<Song> {
+        val found = find(typed.take(80))
+        synchronized(this) {
+            found.forEach { shown[it.id] = it }
+            while (shown.size > MOST_KEPT) shown.remove(shown.keys.first())
+        }
+        return found
+    }
+
+    /** "added", or why not: "wait", "full" or "gone". */
+    @Synchronized
+    fun take(guest: String, songId: String): String {
+        val wanted = known(songId) ?: shown[songId] ?: return "gone"
+        if (_added.value >= MOST_IN_ALL) return "full"
+        val theirs = recent.getOrPut(guest) { mutableListOf() }
+        theirs.removeAll { now() - it > 60_000 }
+        if (theirs.size >= MOST_A_MINUTE) return "wait"
+        theirs += now()
+        _added.update { it + 1 }
+        add(wanted)
+        return "added"
+    }
+
+    private companion object {
+        const val MOST_A_MINUTE = 10
+        const val MOST_IN_ALL = 200
+        const val MOST_KEPT = 500
+    }
+}
+
+/**
  * A small web page, served by the phone to its own Wi-Fi, where guests search the library and add
  * songs to the queue. It can do nothing else. Only someone given [address] gets an answer: the path
  * holds a secret made for this session. Everything ends with [close].
  */
 class GuestServer(
     private val host: InetAddress,
-    private val search: (String) -> List<Song>,
-    private val song: (String) -> Song?,
-    private val add: (Song) -> Unit,
+    val desk: GuestDesk,
     private val now: () -> Long = System::currentTimeMillis,
 ) : Closeable {
     private val token = ByteArray(12).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
     private val socket = ServerSocket(0, 20, host)
     private val workers = ThreadPoolExecutor(4, 4, 0, TimeUnit.SECONDS, ArrayBlockingQueue(16))
     private val began = now()
-    private val recent = mutableMapOf<String, MutableList<Long>>() // when each guest added, by address
-    private val _added = MutableStateFlow(0)
-
-    /** How many songs guests have added. */
-    val added: StateFlow<Int> = _added.asStateFlow()
-
     val address = "http://${host.hostAddress}:${socket.localPort}/$token"
 
     init {
@@ -96,25 +135,12 @@ class GuestServer(
                     read += more
                 }
                 val sent = form(String(body, Charsets.UTF_8))
-                val wanted = sent["id"]?.let(song)
-                val said = if (wanted == null) "gone" else take(guest.inetAddress.hostAddress.orEmpty(), wanted)
+                val said = desk.take(guest.inetAddress.hostAddress.orEmpty(), sent["id"].orEmpty())
                 // Sent back to the results, so that reloading the page adds nothing.
                 guest.reply("303 See Other", "", "Location: /$token?q=${encode(sent["q"].orEmpty())}&said=$said\r\n")
             }
             else -> guest.reply("405 Method Not Allowed", page("Not possible."))
         }
-    }
-
-    @Synchronized
-    private fun take(from: String, wanted: Song): String {
-        if (_added.value >= MOST_IN_ALL) return "full"
-        val theirs = recent.getOrPut(from) { mutableListOf() }
-        theirs.removeAll { now() - it > 60_000 }
-        if (theirs.size >= MOST_A_MINUTE) return "wait"
-        theirs += now()
-        _added.update { it + 1 }
-        add(wanted)
-        return "added"
     }
 
     private fun results(typed: String, said: String?): String {
@@ -125,11 +151,11 @@ class GuestServer(
             "gone" -> "That song is not there any more."
             else -> null
         }
-        val found = if (typed.isBlank()) emptyList() else search(typed.take(80))
+        val found = if (typed.isBlank()) emptyList() else desk.search(typed)
         val rows = found.joinToString("") { song ->
             """<li><form method="post" action="/$token"><input type="hidden" name="id" value="${escape(song.id)}">""" +
                 """<input type="hidden" name="q" value="${escape(typed)}">""" +
-                """<div><b>${escape(song.title)}</b><br><span>${escape(song.artist)}</span></div><button>Add</button></form></li>"""
+                """<div><b>${escape(song.title)}</b><br><span>${escape(song.artist)}${if (song.isVideo) " (YouTube)" else ""}</span></div><button>Add</button></form></li>"""
         }
         return page(
             (message?.let { "<p>$it</p>" } ?: "") +
@@ -194,8 +220,6 @@ ul{list-style:none;padding:0}li form{display:flex;align-items:center;gap:12px;pa
         private const val LASTS = 6 * 3600_000L
         private const val MOST_HEAD = 8_192
         private const val MOST_SENT = 2_048
-        private const val MOST_A_MINUTE = 10
-        private const val MOST_IN_ALL = 200
 
         /** The phone's address on its Wi-Fi or hotspot, where guests can reach it. Never the mobile network. */
         fun localAddress(): InetAddress? = runCatching {

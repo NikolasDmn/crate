@@ -14,10 +14,11 @@ class GuestServerTest {
     private val songs = listOf(Song("1", "Night <Drive>", "Ada & Finch", "x", "Album", "Ada"))
     private val added = mutableListOf<String>()
     private var time = 0L
-    private val server = GuestServer(
-        InetAddress.getByName("127.0.0.1"), { typed -> songs.filter { typed.lowercase() in it.title.lowercase() } },
+    private val desk = GuestDesk(
+        { typed -> songs.filter { typed.lowercase() in it.title.lowercase() } + Song("yt:v", "Elsewhere", "Bo", "", "YouTube", "Bo") },
         { id -> songs.firstOrNull { it.id == id } }, { added += it.id }, { time },
     )
+    private val server = GuestServer(InetAddress.getByName("127.0.0.1"), desk, { time })
     private val http = OkHttpClient.Builder().followRedirects(false).build()
 
     @After fun close() = server.close()
@@ -36,7 +37,14 @@ class GuestServerTest {
         assertFalse("<Drive>" in page)
         assertEquals(303 to "added", add("1"))
         assertEquals(listOf("1"), added)
-        assertEquals(1, server.added.value)
+        assertEquals(1, desk.added.value)
+    }
+
+    @Test fun `a song that is not in the library can be added once a search has shown it`() {
+        assertEquals("gone", desk.take("a", "yt:v"))
+        desk.search("night")
+        assertEquals("added", desk.take("a", "yt:v"))
+        assertEquals(listOf("yt:v"), added)
     }
 
     @Test fun `nothing answers without the secret`() {

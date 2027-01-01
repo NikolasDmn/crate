@@ -1,5 +1,7 @@
 package crate.core
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
@@ -20,6 +22,28 @@ class CrateServerTest {
     private val http = OkHttpClient()
 
     private fun code() = URL("$address/test/code").readText()
+
+    @Test fun `a guest's questions reach the phone and its answers reach the guest`(): Unit = runBlocking {
+        assumeTrue(address.isNotEmpty())
+        val crate = CrateServer(CrateServer.connect("$address/", code(), "Guest host", http), http)
+        assertTrue(crate.extras().guests)
+        val token = crate.openGuests()
+        val page = crate.guestPage(token)
+
+        suspend fun ask(url: String) = async(Dispatchers.IO) { http.newCall(okhttp3.Request.Builder().url(url).build()).execute().use { it.body.string() } }
+
+        val searched = ask("$page?q=night")
+        val asked = crate.guestAsks(token).single()
+        assertEquals("night", asked.search)
+        crate.answerGuest(token, asked.id, songs = listOf(Song("yt:abc", "Night <train>", "Ada", "", "YouTube", "Ada")))
+        val shown = searched.await()
+        assertTrue("Night &lt;train&gt;" in shown)
+        assertTrue("(YouTube)" in shown)
+
+        crate.closeGuests(token)
+        assertTrue("ended" in ask(page).await())
+        crate.leave()
+    }
 
     @Test fun `pair, search, play, keep and leave`(): Unit = runBlocking {
         assumeTrue(address.isNotEmpty())

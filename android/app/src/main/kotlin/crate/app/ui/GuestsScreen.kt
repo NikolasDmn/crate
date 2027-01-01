@@ -42,7 +42,7 @@ fun GuestsScreen(model: AppModel) {
             TextButton(model::letGuestsAdd) { Label("Start", weight = FontWeight.Bold) }
             return@Column
         }
-        val added by server.added.collectAsStateWithLifecycle()
+        val added by server.desk.added.collectAsStateWithLifecycle()
         Label("Scan to add songs", Modifier.padding(top = 12.dp), 19.sp, FontWeight.Bold)
         Label("Guests need to be on the same Wi-Fi", Modifier.padding(top = 4.dp), 14.sp, color = Muted)
         Code(server.address, Modifier.padding(24.dp).widthIn(max = 320.dp).fillMaxWidth().aspectRatio(1f))
