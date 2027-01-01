@@ -35,6 +35,23 @@ class SmartTest {
         assertEquals(listOf("a"), ids(Smart("1", limit = 1)))
     }
 
+    @Test fun listsLengthAndQualityNarrow() {
+        val library = Catalog(
+            catalog.albums,
+            listOf(
+                catalog.songs[0].copy(durationMs = 60_000, format = "FLAC"),
+                catalog.songs[1].copy(durationMs = 500_000, format = "mp3"),
+                catalog.songs[2],
+            ),
+            listOf(Playlist("p", "P", listOf("a"))),
+        )
+        fun of(rules: Smart) = library.filled(rules.copy(order = SongOrder.TITLE.name), now).map { it.id }
+        assertEquals(listOf("b", "c"), of(Smart("1", unlisted = true)))
+        assertEquals(listOf("a"), of(Smart("1", lossless = true)))
+        assertEquals(listOf("a"), of(Smart("1", lasting = Lasting.SHORT.name)))
+        assertEquals(listOf("b"), of(Smart("1", lasting = Lasting.LONG.name)))
+    }
+
     @Test fun shuffledHoldsStillForADay() {
         val rules = Smart("1")
         assertEquals(catalog.filled(rules, now), catalog.filled(rules, now + day / 2))

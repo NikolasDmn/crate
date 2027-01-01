@@ -1,5 +1,6 @@
 package crate.app.ui
 
+import crate.app.R
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.Alignment
@@ -42,14 +43,25 @@ fun HistoryScreen(model: AppModel) {
     val copies by model.graph.downloads.copies.collectAsStateWithLifecycle()
     val now by model.player.now.collectAsStateWithLifecycle()
     // Read once: the list should not move under someone's thumb.
-    val listens by produceState<List<Listen>?>(null) {
+    var cleared by remember { mutableStateOf(0) }
+    var asking by remember { mutableStateOf(false) }
+    val listens by produceState<List<Listen>?>(null, cleared) {
         value = withContext(Dispatchers.IO) { model.graph.history.read(model.graph.accountKey) }
     }
     // Songs that are no longer in the library are left out.
     val heard = remember(listens, catalog) { listens.orEmpty().mapNotNull { one -> catalog?.song(one.songId)?.let { one to it } } }
     var span by rememberSaveable { mutableStateOf(Span.RECENT) }
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
-        TopBar("Listening history", model::back)
+        TopBar("Listening history", model::back) {
+            if (heard.isNotEmpty()) IconButton(R.drawable.ic_close, "Clear history", { asking = true })
+        }
+        if (asking) Confirm("Clear listening history?", "Play counts on your server stay.", "Clear", "Keep") { clear ->
+            asking = false
+            if (clear) {
+                model.graph.history.clear(model.graph.accountKey)
+                cleared++
+            }
+        }
         Row(Modifier.padding(horizontal = 16.dp, vertical = 6.dp), Arrangement.spacedBy(8.dp)) {
             Span.entries.forEach { Chip(it.label, span == it) { span = it } }
         }
@@ -74,7 +86,15 @@ fun HistoryScreen(model: AppModel) {
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
                 val minutes = stats.durationMs / 60_000
                 val time = if (minutes >= 60) "${minutes / 60} h ${minutes % 60} min" else "$minutes min"
-                item { Label("${plays(stats.plays)}, $time", Modifier.padding(horizontal = 16.dp, vertical = 8.dp), 15.sp, color = Muted) }
+                item {
+                    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Label("${plays(stats.plays)}, $time", Modifier.weight(1f).padding(vertical = 8.dp), 15.sp, color = Muted)
+                        if (stats.songs.isNotEmpty()) IconButton(R.drawable.ic_share, "Share top songs", {
+                            val top = stats.songs.take(10).mapIndexed { i, (song, _) -> "${i + 1}. ${song.artist} - ${song.title}" }
+                            model.shareText("My top songs, ${span.label.lowercase()}\n" + top.joinToString("\n"))
+                        })
+                    }
+                }
                 if (stats.artists.isNotEmpty()) item { Heading("Top artists") }
                 items(stats.artists.take(5)) { (artist, count) ->
                     Line(artist.name, plays(count), { model.open(Page.OfArtist(artist.name)) }) {
