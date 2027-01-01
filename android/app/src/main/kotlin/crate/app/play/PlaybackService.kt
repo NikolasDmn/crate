@@ -1,9 +1,7 @@
 package crate.app.play
 
-import android.net.ConnectivityManager
 import androidx.media3.common.PlaybackException
 import crate.core.Listen
-import kotlinx.coroutines.Job
 import crate.core.Shuffle
 import android.app.PendingIntent
 import android.content.Context
@@ -28,7 +26,6 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.ShuffleOrder
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.session.CacheBitmapLoader
-import androidx.media3.session.LibraryResult
 import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
@@ -37,18 +34,14 @@ import androidx.media3.session.SessionCommand
 import androidx.media3.session.CommandButton
 import android.os.Bundle
 import androidx.media3.session.SessionError
-import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
-import com.google.common.util.concurrent.SettableFuture
 import crate.app.MainActivity
 import crate.app.graph
 import crate.app.has
 import crate.core.Heard
 import crate.core.Tone
-import crate.core.Catalog
 import crate.core.isVideo
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -58,13 +51,9 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
-import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
-import kotlin.math.pow
 
 /**
  * Owns the player, so music carries on with the screen off or the app closed.
@@ -90,11 +79,8 @@ class PlaybackService : MediaLibraryService() {
     /** The same for the player that plays out a song's end while crossfading. */
     private val tailShaper = Shaper()
     private lateinit var crossfader: Crossfader
+    private lateinit var loudness: Loudness
     private var askedFor: String? = null
-    private var fade = 1f
-    /** Comes up from nothing when a paused song goes on. */
-    private var rise = 1f
-    private var rising: Job? = null
     private var heardMs = 0L
     private var counted = false
 
@@ -135,9 +121,10 @@ class PlaybackService : MediaLibraryService() {
         scope.launch { graph.guests.serve(queue) }
         // The heart follows changes made in the app or brought in by a sync.
         scope.launch { graph.store.collectLatest { store -> store?.catalog?.collect { buttons() } } }
+        loudness = Loudness(this, scope, phone, { player }, { crossfader.level })
         crossfader = Crossfader(
             phone, ::tailPlayer, { graph.settings.choices.value.crossfade }, { graph.waveforms.of(it) },
-            { !casting && !stopsHere() }, ::setVolume,
+            { !casting && !stopsHere() }, loudness::set,
         )
         scope.launch { crossfader.run() }
         tellEqualiser(AudioEffect.ACTION_OPEN_AUDIO_EFFECT_CONTROL_SESSION)
@@ -151,7 +138,7 @@ class PlaybackService : MediaLibraryService() {
             }
         }
         scope.launch { SleepTimer.sleep.collectLatest { sleep(it) } }
-        scope.launch { graph.settings.choices.collectLatest { setVolume() } }
+        scope.launch { graph.settings.choices.collectLatest { loudness.set() } }
         scope.launch {
             combine(graph.settings.choices, graph.outputs.now) { choices, output -> choices.tones[output.key]?.heard ?: Tone.FLAT }
                 .distinctUntilChanged().collect {
@@ -372,7 +359,7 @@ class PlaybackService : MediaLibraryService() {
             counted = false
             queue.resume(reason)
             holdAtEnd()
-            setVolume()
+            loudness.set()
             if (casting) onSpeaker(reason)
             queue.save()
         }
@@ -409,7 +396,7 @@ class PlaybackService : MediaLibraryService() {
                     announce(player.mediaItemCount)
                 }
                 holdAtEnd()
-                setVolume()
+                loudness.set()
                 queue.save()
             }
         }
@@ -426,7 +413,7 @@ class PlaybackService : MediaLibraryService() {
 
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
             // Only in the middle of a song: a song's own beginning is left as it was made.
-            if (playWhenReady && !casting && phone.currentPosition > 1_000) comeUp()
+            if (playWhenReady && !casting && phone.currentPosition > 1_000) loudness.comeUp()
             if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) SleepTimer.off()
         }
 
@@ -440,53 +427,14 @@ class PlaybackService : MediaLibraryService() {
         }
     }
 
-    // --- Volume ---
-
-    private fun setVolume() {
-        val entry = player.currentMediaItem?.queueEntry()
-        val gain = if (entry == null || !graph.settings.choices.value.evenVolume) 0f else {
-            // An album keeps its own quiet and loud songs; a mix gets every song at the same level.
-            val index = player.currentMediaItemIndex
-            val album = !entry.song.loose && listOf(index - 1, index + 1).any { i ->
-                i in 0 until player.mediaItemCount && player.getMediaItemAt(i).queueEntry()?.song?.let {
-                    it.albumId == entry.song.albumId && kotlin.math.abs(it.track - entry.song.track) <= 1
-                } == true
-            }
-            (if (album) entry.song.albumGain ?: entry.song.trackGain else entry.song.trackGain ?: entry.song.albumGain) ?: 0f
-        }
-        // Songs are only ever turned down: turning up could clip.
-        val choices = graph.settings.choices.value
-        val level = if (entry != null && choices.evenVolume) choices.level else 0
-        phone.volume = 10f.pow((gain + level) / 20f).coerceIn(0.05f, 1f) * fade * rise * crossfader.level
-    }
-
-    private fun comeUp() {
-        rising?.cancel()
-        rise = 0f
-        setVolume()
-        softStarts++
-        rising = scope.launch {
-            repeat(FADE_IN_STEPS) { step ->
-                delay(FADE_IN_MS / FADE_IN_STEPS)
-                rise = (step + 1f) / FADE_IN_STEPS
-                setVolume()
-            }
-        }
-    }
-
     // --- Sleep timer ---
 
     private suspend fun sleep(sleep: Sleep?) {
-        fade = 1f
-        setVolume()
+        loudness.back()
         holdAtEnd()
         if (sleep !is Sleep.At) return
-        delay((sleep.time - System.currentTimeMillis() - FADE_MS).coerceAtLeast(0))
-        repeat(FADE_STEPS) { step ->
-            fade = 1f - (step + 1f) / FADE_STEPS
-            setVolume()
-            delay(FADE_MS / FADE_STEPS)
-        }
+        delay((sleep.time - System.currentTimeMillis() - Loudness.FADE_MS).coerceAtLeast(0))
+        loudness.fadeOut()
         player.pause()
         SleepTimer.off() // starts this function again, which restores the volume
     }
@@ -507,9 +455,9 @@ class PlaybackService : MediaLibraryService() {
 
     /**
      * Controllers send songs by id. Their addresses are rebuilt here, never taken from the caller.
-     * Android Auto browses [CarLibrary] and sends one of its ids, or the words that were spoken.
+     * Android Auto sends an id of its [CarDesk], or the words that were spoken.
      */
-    private inner class Requests : MediaLibrarySession.Callback {
+    private inner class Requests : CarDesk(this@PlaybackService, this@PlaybackService.scope, this@PlaybackService.queue) {
         override fun onConnectAsync(session: MediaSession, controller: MediaSession.ControllerInfo): ListenableFuture<MediaSession.ConnectionResult> =
             Futures.immediateFuture(allow(session, controller))
 
@@ -602,78 +550,6 @@ class PlaybackService : MediaLibraryService() {
                 ),
             )
         }
-
-        override fun onGetLibraryRoot(
-            session: MediaLibrarySession, browser: MediaSession.ControllerInfo, params: LibraryParams?,
-        ): ListenableFuture<LibraryResult<MediaItem>> =
-            Futures.immediateFuture(LibraryResult.ofItem(CarLibrary(this@PlaybackService, Catalog(), emptyList()).root(), params))
-
-        override fun onGetItem(
-            session: MediaLibrarySession, browser: MediaSession.ControllerInfo, mediaId: String,
-        ): ListenableFuture<LibraryResult<MediaItem>> = later { library ->
-            library?.item(mediaId)?.let { LibraryResult.ofItem(it, null) } ?: LibraryResult.ofError(SessionError.ERROR_BAD_VALUE)
-        }
-
-        override fun onGetChildren(
-            session: MediaLibrarySession, browser: MediaSession.ControllerInfo, parentId: String, page: Int, pageSize: Int, params: LibraryParams?,
-        ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> = later { library ->
-            withContext(Dispatchers.Default) { library?.children(parentId) }?.let { page(it, page, pageSize, params) }
-                ?: LibraryResult.ofError(SessionError.ERROR_SESSION_AUTHENTICATION_EXPIRED)
-        }
-
-        override fun onSearch(
-            session: MediaLibrarySession, browser: MediaSession.ControllerInfo, query: String, params: LibraryParams?,
-        ): ListenableFuture<LibraryResult<Void>> = later { library ->
-            session.notifySearchResultChanged(browser, query, withContext(Dispatchers.Default) { library?.search(query)?.size } ?: 0, params)
-            LibraryResult.ofVoid()
-        }
-
-        override fun onGetSearchResult(
-            session: MediaLibrarySession, browser: MediaSession.ControllerInfo, query: String, page: Int, pageSize: Int, params: LibraryParams?,
-        ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> = later { library ->
-            page(withContext(Dispatchers.Default) { library?.search(query) }.orEmpty(), page, pageSize, params)
-        }
-
-        private fun page(all: List<MediaItem>, page: Int, size: Int, params: LibraryParams?) =
-            LibraryResult.ofItemList(ImmutableList.copyOf(all.drop((page.toLong() * size).coerceAtMost(all.size.toLong()).toInt()).take(size)), params)
-
-        private fun CarLibrary.pickFor(item: MediaItem) = item.requestMetadata.searchQuery?.let(::asked) ?: pick(item.mediaId)
-
-        private fun CarLibrary.Pick.items(): List<MediaItem> =
-            songs.mapIndexed { i, song -> queue.ready(song.toMediaItem(i.toDouble(), from)) }.let { if (shuffle) queue.mixed(it) else it }
-
-        // Without a connection only what is on the phone can play, so only that is offered.
-        private fun playableNow(all: Catalog): Catalog {
-            if (getSystemService(ConnectivityManager::class.java).activeNetwork != null) return all
-            val copies = graph.downloads.copies.value
-            val songs = all.songs.filter { copies.has(it) }
-            if (songs.isEmpty()) return all
-            val ids = songs.mapTo(HashSet()) { it.id }
-            val albums = songs.mapTo(HashSet()) { it.albumId }
-            return all.copy(
-                songs = songs,
-                albums = all.albums.filter { it.id in albums },
-                playlists = all.playlists.map { list -> list.copy(songIds = list.songIds.filter { it in ids }) },
-            )
-        }
-
-        /** Answers once the library was read from the phone. Null when nobody is signed in. */
-        private fun <T : Any> later(answer: suspend (CarLibrary?) -> T): ListenableFuture<T> {
-            val future = SettableFuture.create<T>()
-            scope.launch {
-                try {
-                    val catalog = withTimeoutOrNull(8_000) { graph.store.value?.catalog?.filterNotNull()?.first() }
-                    future.set(answer(catalog?.let {
-                        val offered = withContext(Dispatchers.Default) { playableNow(it) }
-                        CarLibrary(this@PlaybackService, offered, graph.settings.choices.value.recent)
-                    }))
-                } catch (e: Exception) {
-                    future.setException(e)
-                    if (e is CancellationException) throw e
-                }
-            }
-            return future
-        }
     }
 
     private class Renderers(context: Context, private val shaper: Shaper) : DefaultRenderersFactory(context) {
@@ -688,12 +564,7 @@ class PlaybackService : MediaLibraryService() {
     }
 
     companion object {
-        private const val FADE_MS = 12_000L
-        private const val FADE_STEPS = 24
         internal const val LONGEST_SHARED = 300
-
-        private const val FADE_IN_MS = 300L
-        private const val FADE_IN_STEPS = 10
 
         /** How often a paused song was brought back up softly. */
         @VisibleForTesting
