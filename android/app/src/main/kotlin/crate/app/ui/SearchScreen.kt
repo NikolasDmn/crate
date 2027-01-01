@@ -148,7 +148,20 @@ fun SearchScreen(model: AppModel) {
             items(albums, key = { "b${it.id}" }) { album ->
                 Line(album.name, album.artist, { model.open(Page.OfAlbum(album)) }) { CoverArt(album.coverId) }
             }
-            if (songs.isNotEmpty()) item { Heading("Songs") }
+            if (songs.isNotEmpty()) item {
+                Row(Modifier.fillMaxWidth().padding(end = 8.dp), verticalAlignment = Alignment.Bottom) {
+                    Heading("Songs", Modifier.weight(1f))
+                    if (songs.size > 1) {
+                        val from = "Search: ${model.typed.trim()}"
+                        TextButton({ model.player.play(songs, 0, from) }) {
+                            Label("Play all", size = 14.5.sp, weight = FontWeight.SemiBold, color = Muted)
+                        }
+                        TextButton({ model.player.shuffled(songs, from) }) {
+                            Label("Shuffle", size = 14.5.sp, weight = FontWeight.SemiBold, color = Muted)
+                        }
+                    }
+                }
+            }
             items(songs, key = { "s${it.id}" }) { song ->
                 SongLine(model, song, copies[song.id], now?.song?.id == song.id) { model.play(song) }
             }

@@ -189,11 +189,17 @@ fun AlbumScreen(model: AppModel, album: Album) {
             }
         }
         val discs = songs.map { it.disc }.distinct().size > 1
+        val others = catalog?.artists?.firstOrNull { it.name.equals(album.artist, ignoreCase = true) }
+            ?.albums.orEmpty().filter { it.id != album.id }
         itemsIndexed(songs, key = { _, song -> song.id }) { index, song ->
             if (discs && (index == 0 || songs[index - 1].disc != song.disc)) {
                 Label("Disc ${song.disc}", Modifier.padding(start = 16.dp, top = 16.dp, bottom = 6.dp), 15.sp, FontWeight.Bold)
             }
             TrackLine(model, song, album.artist, now?.song?.id == song.id, copies[song.id]) { model.playAlbum(album, songs, index) }
+        }
+        if (others.isNotEmpty()) {
+            item { Heading("More by ${album.artist}") }
+            item { AlbumRow(model, others) }
         }
     }
 }
@@ -292,6 +298,7 @@ fun PlaylistScreen(model: AppModel, id: String) {
                         if (list.editable && list.songIds.size > list.songIds.toSet().size) {
                             DropdownMenuItem({ Label("Remove duplicates") }, { menu = false; model.removeDuplicates(list) })
                         }
+                        DropdownMenuItem({ Label("Add to another playlist") }, { menu = false; model.adding = own })
                         DropdownMenuItem({ Label("Make a copy") }, { menu = false; model.copy(list) })
                         DropdownMenuItem({ Label("Share") }, { menu = false; model.sharePlaylist(list.name, own) })
                         DropdownMenuItem({ Label("Export") }, { menu = false; export.launch("${list.name}.m3u8") })

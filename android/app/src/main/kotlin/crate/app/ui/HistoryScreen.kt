@@ -118,6 +118,12 @@ fun HistoryScreen(model: AppModel) {
                         CoverArt(song.coverId)
                     }
                 }
+                if (stats.genres.isNotEmpty()) item { Heading("Top genres") }
+                items(stats.genres.take(5)) { (genre, count) ->
+                    Line(genre.name, plays(count), { model.open(Page.OfGenre(genre.name)) }) {
+                        CoverArt(genre.albums.firstNotNullOfOrNull { it.coverId })
+                    }
+                }
             }
         }
     }
