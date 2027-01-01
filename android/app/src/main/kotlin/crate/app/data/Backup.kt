@@ -18,7 +18,7 @@ data class Backup(val app: String, val choices: Choices, val version: Int = 1) {
  * restoring never takes a favourite or a playlist away.
  */
 fun Choices.restored(from: Choices): Choices {
-    fun Choices.mine() = Mine(kept, recent, loved, smart, searches)
+    fun Choices.mine() = Mine(kept, recent, loved, smart, searches, skipped)
     fun Choices.everyone() = if (account == null) others else others + (account to mine())
     val here = everyone()
     val there = from.everyone()
@@ -26,7 +26,7 @@ fun Choices.restored(from: Choices): Choices {
     val shown = account?.let { all[it] } ?: mine()
     return from.copy(
         places = from.places + places,
-        kept = shown.kept, recent = shown.recent, loved = shown.loved, smart = shown.smart, searches = shown.searches,
+        kept = shown.kept, recent = shown.recent, loved = shown.loved, smart = shown.smart, searches = shown.searches, skipped = shown.skipped,
         account = account, others = all.filterKeys { it != account },
     )
 }
@@ -38,4 +38,5 @@ private fun Mine.with(file: Mine) = Mine(
     // A playlist on both sides takes its rules from the file.
     smart = smart.map { mine -> file.smart.find { it.id == mine.id } ?: mine } + file.smart.filter { theirs -> smart.none { it.id == theirs.id } },
     searches = (searches + file.searches).distinct().take(8),
+    skipped = skipped + file.skipped,
 )

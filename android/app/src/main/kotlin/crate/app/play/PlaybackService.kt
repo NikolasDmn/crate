@@ -313,8 +313,9 @@ class PlaybackService : MediaLibraryService() {
         }
         val heard = List(player.mediaItemCount) { player.getMediaItemAt(it) }.mapNotNull { it.queueEntry()?.song }
         val copies = graph.downloads.copies.value
+        val skipped = graph.settings.choices.value.skipped
         val more = withContext(Dispatchers.Default) {
-            Similar.pick(library, heard, suggested, MORE) { !offline || copies.has(it) }
+            Similar.pick(library, heard, suggested, MORE) { it.id !in skipped && (!offline || copies.has(it)) }
         }
         // Everything may have changed while the server was thinking.
         if (account != owner || !atTheEnd() || player.currentMediaItem?.queueEntry()?.entry != last.entry) return
