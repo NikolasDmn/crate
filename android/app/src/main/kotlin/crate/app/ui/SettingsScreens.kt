@@ -154,7 +154,7 @@ fun OptionsScreen(model: AppModel) {
             ) { on -> model.graph.settings.change { it.copy(cast = on) } }
         }
         item { Heading("Look") }
-        item { Toggle("Pure black", "", choices.black) { on -> change { it.copy(black = on) } } }
+        item { Toggle("Pure black", "", choices.black) { on -> model.graph.settings.change { it.copy(black = on) } } }
         item { Heading("Library") }
         item {
             val about = when {
