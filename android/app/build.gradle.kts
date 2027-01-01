@@ -57,6 +57,7 @@ dependencies {
     implementation(libs.mediarouter)
     implementation(libs.coil.compose)
     implementation(libs.coil.okhttp)
+    implementation(libs.zxing)
 
     debugImplementation(libs.compose.ui.test.manifest)
     androidTestImplementation(platform(libs.compose.bom))

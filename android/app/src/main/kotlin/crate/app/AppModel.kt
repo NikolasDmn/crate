@@ -1,5 +1,7 @@
 package crate.app
 
+import kotlinx.coroutines.flow.drop
+import crate.core.GuestServer
 import crate.core.AutoKeep
 import crate.core.AlbumFilter
 import crate.core.M3u
@@ -67,6 +69,7 @@ sealed interface Page {
     data class OfWall(val wall: Wall) : Page
     data class AddSongs(val playlistId: String) : Page
     data object Sound : Page
+    data object Guests : Page
     data object Figures : Page
     data object Skipped : Page
     data object HomeRows : Page
@@ -667,6 +670,7 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
 
     init {
         viewModelScope.launch { graph.crate.news.collect { say(it) } }
+        viewModelScope.launch { graph.store.drop(1).collect { stopGuests() } }
         viewModelScope.launch {
             graph.store.flatMapLatest { it?.unsaved ?: flowOf(false) }.collect { if (it) say("Phone storage is full") }
         }
@@ -743,7 +747,38 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
         return digest("crate$id ${address.trim().lowercase()} ${name.trim().lowercase()}")
     }
 
-    override fun onCleared() = player.release()
+    /** The page guests add songs on, while it is open to them. */
+    var guests by mutableStateOf<GuestServer?>(null)
+        private set
+
+    fun letGuestsAdd() {
+        if (guests == null) {
+            val store = graph.store.value ?: return
+            val here = GuestServer.localAddress() ?: return say("Connect to Wi-Fi first")
+            guests = runCatching {
+                GuestServer(
+                    here, { store.catalog.value?.search(it)?.songs.orEmpty() }, { store.catalog.value?.song(it) },
+                    { song ->
+                        graph.scope.launch {
+                            player.addToQueue(listOf(song))
+                            say("A guest added ${song.title}")
+                        }
+                    },
+                )
+            }.getOrNull() ?: return say("Couldn’t start")
+        }
+        open(Page.Guests)
+    }
+
+    fun stopGuests() {
+        guests?.close()
+        guests = null
+    }
+
+    override fun onCleared() {
+        stopGuests()
+        player.release()
+    }
 }
 
 private const val ON_THE_WAY = "Adding to your library"

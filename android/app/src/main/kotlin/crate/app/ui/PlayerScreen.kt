@@ -335,6 +335,7 @@ private fun QueuePage(model: AppModel, now: NowPlaying, tone: Color) {
 
     Column(Modifier.fillMaxSize().systemBarsPadding()) {
         Top("Close queue", { model.queueOpen = false }, { Label("Queue", it.semantics { heading() }, 20.sp, FontWeight.Bold) }) {
+            IconButton(R.drawable.ic_qr, "Let guests add songs", model::letGuestsAdd, icon = 22.dp)
             if (upcoming.isNotEmpty()) {
                 Box(
                     Modifier.padding(end = 8.dp).height(40.dp).clip(RoundedCornerShape(20.dp))

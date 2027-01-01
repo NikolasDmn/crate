@@ -155,6 +155,7 @@ private fun Shown(model: AppModel, place: Place) {
             Page.History -> HistoryScreen(model)
             Page.Options -> OptionsScreen(model)
             Page.Sound -> SoundScreen(model)
+            Page.Guests -> GuestsScreen(model)
             Page.Crate -> CrateScreen(model)
             Page.Diary -> DiaryScreen(model)
             Page.Upgrades -> UpgradesScreen(model)
