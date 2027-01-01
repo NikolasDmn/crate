@@ -38,6 +38,10 @@ if ! reach; then
   curl -sS -o /dev/null -w 'Here it answers %{http_code}\n' http://localhost:8000/ || true
   cat "$out/../files.log" || true
 fi
+# Joined is not enough: downloads are held until Android has checked that the Wi-Fi leads somewhere.
+validated() { adb shell dumpsys connectivity | grep -q 'Transports: WIFI.*[&: ]VALIDATED'; }
+for _ in $(seq 60); do validated && break; sleep 2; done
+validated || echo "The emulator's Wi-Fi was never validated; downloads may wait for Wi-Fi."
 run ListeningTest
 # For a download that never starts: which network the phone was on by then.
 grep -q "^OK (" "$out/ListeningTest.txt" || adb shell cmd wifi status || true
