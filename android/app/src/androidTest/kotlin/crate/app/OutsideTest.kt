@@ -89,6 +89,14 @@ class OutsideTest {
             browser.prepare()
             browser.play()
         }
+        val shortcuts = list(tabs[2].mediaId).associateBy { it.mediaMetadata.title.toString() }
+        val artists = list(shortcuts.getValue("Artists").mediaId)
+        assertTrue("artists to pick from", artists.isNotEmpty())
+        val theirs = list(artists.first().mediaId)
+        assertEquals("Shuffle", theirs.first().mediaMetadata.title.toString())
+        assertTrue("their albums", theirs.drop(1).isNotEmpty() && theirs.drop(1).all { it.mediaMetadata.isBrowsable == true })
+        assertTrue("newest albums", list(shortcuts.getValue("Recently added").mediaId).isNotEmpty())
+
         choose(songs[1])
         ui.waitUntil("the album plays from its second song", 20_000) {
             ui.model.player.queue.value.entries.size == 3 && ui.model.player.now.value?.let { it.song.title == "Part 2" && it.isPlaying } == true

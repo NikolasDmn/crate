@@ -12,12 +12,15 @@ import crate.app.R
 import crate.app.data.CoverProvider
 import crate.app.data.Recent
 import crate.core.Album
+import crate.core.Artist
+import crate.core.Genre
 import crate.core.Catalog
 import crate.core.Playlist
 import crate.core.Song
 
 /**
- * The library as Android Auto and other system players browse it: four short lists, two taps to any song.
+ * The library as Android Auto and other system players browse it: four short lists, with other ways
+ * into the albums (artists, genres, favourites, newest, most played) at the top of Albums.
  *
  * A list is named "album/ID", "playlist/ID" or by its kind. A song in it is "LIST#INDEX", so that
  * choosing one plays the whole list from there. "LIST#shuffle" plays the list shuffled.
@@ -30,6 +33,9 @@ class CarLibrary(private val context: Context, private val catalog: Catalog, pri
 
     fun item(id: String): MediaItem? = when {
         id == ROOT -> root()
+        // Names may hold a '#' of their own, so these are matched before positions in a list.
+        id.startsWith(ARTIST) && !id.endsWith("#$SHUFFLE") -> artistOf(id)?.let(::artist)
+        id.startsWith(GENRE) && !id.endsWith("#$SHUFFLE") -> genreOf(id)?.let(::genre)
         '#' in id -> children(id.substringBeforeLast('#')).firstOrNull { it.mediaId == id }
         id.startsWith(ALBUM) -> catalog.album(id.removePrefix(ALBUM))?.let(::album)
         id.startsWith(PLAYLIST) -> playlistOf(id)?.let(::playlist)
@@ -50,8 +56,15 @@ class CarLibrary(private val context: Context, private val catalog: Catalog, pri
             }
         }.ifEmpty { catalog.albums.sortedByDescending { it.added }.take(12).map(::album) }
         PLAYLISTS -> catalog.playlists.filter { it.songIds.isNotEmpty() }.map(::playlist)
-        ALBUMS -> catalog.albums.sortedBy { Catalog.sortName(it.name) }.map(::album)
-        else -> songs(id).let { songs ->
+        ALBUMS -> shortcuts() + catalog.albums.sortedBy { Catalog.sortName(it.name) }.map(::album)
+        ARTISTS -> catalog.artists.sortedBy { it.name.lowercase() !in catalog.favouriteArtists }.map(::artist)
+        GENRES -> catalog.genres.map(::genre)
+        HEARTED -> hearted().map(::album)
+        ADDED -> catalog.albums.sortedByDescending { it.added }.take(FEW).map(::album)
+        else -> if (id.startsWith(ARTIST) || id.startsWith(GENRE)) {
+            val albums = albumsOf(id)
+            listOfNotNull(playable("$id#$SHUFFLE", "Shuffle", null, null).takeIf { albums.isNotEmpty() }) + albums.map(::album)
+        } else songs(id).let { songs ->
             val shuffle = playable("$id#$SHUFFLE", "Shuffle", null, null).takeIf { songs.size > 1 && !id.startsWith(ALBUM) }
             listOfNotNull(shuffle) + songs.mapIndexed { i, song -> playable("$id#$i", song.title, song.artist, song.coverId) }
         }
@@ -63,14 +76,36 @@ class CarLibrary(private val context: Context, private val catalog: Catalog, pri
             found.songs.map { playable("$SONG${it.id}#0", it.title, it.artist, it.coverId) }
     }
 
+    /** The other ways into the albums, shown above them. Only those with something in them. */
+    private fun shortcuts(): List<MediaItem> = listOfNotNull(
+        folder(ARTISTS, "Artists", MediaMetadata.MEDIA_TYPE_FOLDER_ARTISTS).takeIf { catalog.artists.isNotEmpty() },
+        folder(GENRES, "Genres", MediaMetadata.MEDIA_TYPE_FOLDER_GENRES).takeIf { catalog.genres.isNotEmpty() },
+        folder(HEARTED, "Favourite albums", MediaMetadata.MEDIA_TYPE_FOLDER_ALBUMS, grid = true).takeIf { hearted().isNotEmpty() },
+        folder(ADDED, "Recently added", MediaMetadata.MEDIA_TYPE_FOLDER_ALBUMS, grid = true).takeIf { catalog.albums.isNotEmpty() },
+        folder(MOST, "Most played", MediaMetadata.MEDIA_TYPE_PLAYLIST).takeIf { catalog.songs.any { it.plays > 0 } },
+    )
+
+    private fun hearted() = catalog.albums.filter { it.favourite }.sortedBy { Catalog.sortName(it.name) }
+
+    private fun artistOf(id: String) = catalog.artists.firstOrNull { it.name.equals(id.removePrefix(ARTIST), ignoreCase = true) }
+
+    private fun genreOf(id: String) = catalog.genres.firstOrNull { it.name.equals(id.removePrefix(GENRE), ignoreCase = true) }
+
+    private fun albumsOf(id: String): List<Album> =
+        (if (id.startsWith(ARTIST)) artistOf(id)?.albums else genreOf(id)?.albums).orEmpty()
+
     /** What choosing this item should play. */
     fun pick(id: String): Pick? {
-        val list = id.substringBeforeLast('#')
+        val place = id.substringAfterLast('#', "").takeIf { it == SHUFFLE || it.toIntOrNull() != null }
+        val list = if (place == null) id else id.substringBeforeLast('#')
         val songs = songs(list).ifEmpty { return null }
-        val at = id.substringAfterLast('#', "0")
+        val at = place ?: "0"
         val from = when {
             list.startsWith(PLAYLIST) -> playlistOf(list)?.name.orEmpty()
             list == FAVOURITES -> "Favourites"
+            list == MOST -> "Most played"
+            list.startsWith(ARTIST) -> artistOf(list)?.name.orEmpty()
+            list.startsWith(GENRE) -> genreOf(list)?.name.orEmpty()
             else -> songs.first().album
         }
         val recent = when {
@@ -88,8 +123,11 @@ class CarLibrary(private val context: Context, private val catalog: Catalog, pri
         val artist = found.artists.firstOrNull()
         val said = Catalog.plain(words)
         val song = found.songs.firstOrNull()
+        val genre = catalog.genres.firstOrNull { Catalog.plain(it.name) == said }
         return when {
+            said in FAVOURITE_WORDS -> pick("$FAVOURITES#$SHUFFLE")
             found.playlists.isNotEmpty() -> pick(PLAYLIST + found.playlists.first().id)
+            genre != null && (song == null || Catalog.plain(song.title) != said) -> pick("$GENRE${genre.name}#$SHUFFLE")
             artist != null -> Pick(artist.albums.flatMap(catalog::songsOf), 0, artist.name, true).takeIf { it.songs.isNotEmpty() }
             found.albums.isNotEmpty() && (song == null || Catalog.plain(song.title) != said) -> pick(ALBUM + found.albums.first().id)
             song != null -> Pick(listOf(song), 0, song.album, false)
@@ -101,6 +139,8 @@ class CarLibrary(private val context: Context, private val catalog: Catalog, pri
         list == FAVOURITES -> catalog.songs.filter { it.favourite }
         list.startsWith(ALBUM) -> catalog.album(list.removePrefix(ALBUM))?.let(catalog::songsOf).orEmpty()
         list.startsWith(PLAYLIST) -> playlistOf(list)?.let(catalog::songsOf).orEmpty()
+        list == MOST -> catalog.songs.filter { it.plays > 0 }.sortedByDescending { it.plays }.take(FEW)
+        list.startsWith(ARTIST) || list.startsWith(GENRE) -> albumsOf(list).flatMap(catalog::songsOf)
         list.startsWith(SONG) -> listOfNotNull(catalog.song(list.removePrefix(SONG)))
         else -> emptyList()
     }
@@ -109,6 +149,18 @@ class CarLibrary(private val context: Context, private val catalog: Catalog, pri
 
     private fun album(album: Album) = item(
         ALBUM + album.id, album.name, album.artist, CoverProvider.address(context, album.coverId), MediaMetadata.MEDIA_TYPE_ALBUM, folder = true,
+    )
+
+    private fun artist(artist: Artist) = item(
+        ARTIST + artist.name, artist.name, if (artist.albums.size == 1) "1 album" else "${artist.albums.size} albums",
+        CoverProvider.address(context, artist.albums.firstOrNull { it.coverId != null }?.coverId),
+        MediaMetadata.MEDIA_TYPE_ARTIST, folder = true,
+    )
+
+    private fun genre(genre: Genre) = item(
+        GENRE + genre.name, genre.name, if (genre.albums.size == 1) "1 album" else "${genre.albums.size} albums",
+        CoverProvider.address(context, genre.albums.firstOrNull { it.coverId != null }?.coverId),
+        MediaMetadata.MEDIA_TYPE_GENRE, folder = true,
     )
 
     private fun playlist(list: Playlist) = item(
@@ -142,10 +194,19 @@ class CarLibrary(private val context: Context, private val catalog: Catalog, pri
         private const val PLAYLISTS = "playlists"
         private const val ALBUMS = "albums"
         private const val FAVOURITES = "favourites"
+        private const val ARTISTS = "artists"
+        private const val GENRES = "genres"
+        private const val HEARTED = "hearted"
+        private const val ADDED = "added"
+        private const val MOST = "most"
+        private const val ARTIST = "artist/"
+        private const val GENRE = "genre/"
+        private const val FEW = 50
+        private val FAVOURITE_WORDS = setOf("favourites", "favorites", "my favourites", "my favorites", "my favourite songs", "my favorite songs")
         private const val ALBUM = "album/"
         private const val PLAYLIST = "playlist/"
         private const val SONG = "song/"
-        val LISTS = listOf(RECENT, PLAYLISTS, ALBUMS, FAVOURITES)
+        val LISTS = listOf(RECENT, PLAYLISTS, ALBUMS, FAVOURITES, ARTISTS, GENRES, HEARTED, ADDED, MOST)
         private const val SHUFFLE = "shuffle"
     }
 }
