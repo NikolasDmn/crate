@@ -542,6 +542,11 @@ allow only codes, which can only be made behind the proxy, keep
 `/app/api/sign-in` closed there. Set `PUBLIC_URL` if the address
 shown with the code isn't the one your phone can reach.
 
+Guests can add songs to the queue from any browser, on a page whose address starts
+with `/guest/`. Let that path through as well if they should reach it. The page
+opens only while the app has guests switched on, and its address holds a secret
+that ends with it.
+
 YouTube has a switch under **Extras** on the Playlists tab, for admins. It starts
 off on a new install.
 

@@ -30,6 +30,7 @@ import crate.app.data.Updates
 import crate.app.data.WeeklyBackup
 import crate.app.data.digest
 import crate.app.data.key
+import crate.app.play.Guests
 import crate.app.play.Outputs
 import crate.app.play.SavedQueue
 import crate.app.play.Waveforms
@@ -201,6 +202,7 @@ class Graph(context: Context) {
 
     private val waves = File(app.filesDir, "waves")
     val outputs = Outputs(app)
+    val guests = Guests(this)
     val waveforms = Waveforms(waves, this)
 
     private val _store = MutableStateFlow<LibraryStore?>(null)

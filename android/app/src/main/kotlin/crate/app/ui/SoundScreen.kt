@@ -3,7 +3,14 @@ package crate.app.ui
 import crate.core.Crossfade
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.Manifest
+import android.media.AudioManager
 import android.media.audiofx.AudioEffect
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -41,7 +48,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import crate.app.AppModel
+import crate.app.data.Habit
 import crate.app.play.Casting
+import crate.app.play.Habits
+import crate.app.play.Output
 import crate.app.play.PlaybackService
 import crate.core.Equaliser
 import crate.core.Tone
@@ -135,6 +145,10 @@ fun SoundScreen(model: AppModel, close: () -> Unit = model::back) {
                 }
             }
         }
+        if (output.key != "speaker") {
+            item { Heading("When ${output.name} connects") }
+            item { HabitsFor(model, output, choices.habits[output.key] ?: Habit()) }
+        }
         item { Heading("Speed") }
         item {
             LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -160,6 +174,34 @@ fun SoundScreen(model: AppModel, close: () -> Unit = model::back) {
             if (remember { Casting.isPossible(context) }) Toggle("Chromecast", "The device gets your server sign-in", choices.cast) { on ->
                 model.graph.settings.change { it.copy(cast = on) }
             }
+        }
+    }
+}
+
+@Composable
+private fun HabitsFor(model: AppModel, output: Output, habit: Habit) {
+    val context = LocalContext.current
+    val audio = remember { context.getSystemService(AudioManager::class.java) }
+    val bluetooth = output.key.startsWith("bluetooth")
+    var closed by remember { mutableStateOf(Habits.worksClosed(context)) }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { closed = Habits.worksClosed(context) }
+    fun set(next: Habit) {
+        model.graph.settings.change {
+            it.copy(habits = if (next == Habit()) it.habits - output.key else it.habits + (output.key to next))
+        }
+        if (next == Habit()) return
+        // Noticing headphones while crate is closed, and offering to play when Android won't start by itself.
+        val needed = listOfNotNull(
+            Manifest.permission.BLUETOOTH_CONNECT.takeIf { bluetooth && Build.VERSION.SDK_INT >= 31 },
+            Manifest.permission.POST_NOTIFICATIONS.takeIf { next.play && Build.VERSION.SDK_INT >= 33 },
+        )
+        if (needed.isNotEmpty()) ask.launch(needed.toTypedArray())
+    }
+    Column {
+        Toggle("Start playing", if (bluetooth && closed) "" else "Only while crate is running", habit.play) { on -> set(habit.copy(play = on)) }
+        Toggle("Set the volume", habit.volume?.let { "${(it * 100).roundToInt()}%" } ?: "To what it is now", habit.volume != null) { on ->
+            val now = audio.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+            set(habit.copy(volume = now.takeIf { on }))
         }
     }
 }

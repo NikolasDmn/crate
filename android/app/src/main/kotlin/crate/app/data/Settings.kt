@@ -30,6 +30,10 @@ data class Mine(
     val skipped: Set<String> = emptySet(),
 )
 
+/** What to do when an output connects. [volume] is a share of the loudest, or null to leave it as it is. */
+@Serializable
+data class Habit(val play: Boolean = false, val volume: Float? = null)
+
 @Serializable
 data class Choices(
     val wifiOnly: Boolean = true,
@@ -46,6 +50,8 @@ data class Choices(
     val goOn: Boolean = false,
     /** How each output sounds, by its key. */
     val tones: Map<String, Tone> = emptyMap(),
+    /** What to do when headphones or a speaker connect, by the key of the output. */
+    val habits: Map<String, Habit> = emptyMap(),
     /** How the library lists albums and songs, by name. Kept as text, so that an unknown one costs only itself. */
     val albumOrder: String = "NAME",
     val songOrder: String = "TITLE",
@@ -63,9 +69,9 @@ data class Choices(
     val timeLeft: Boolean = false,
     /** Which of the lyrics' text sizes is on. */
     val lyricsSize: Int = 1,
-    /** Black in place of the dark grey behind everything. */
     /** Asks lrclib.net for lyrics the music server does not have. Off until asked for. */
     val findLyrics: Boolean = false,
+    /** Black in place of the dark grey behind everything. */
     val black: Boolean = false,
     /** The highlight colour, by name. */
     val accent: String = "CORAL",

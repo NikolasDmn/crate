@@ -155,6 +155,7 @@ private fun Shown(model: AppModel, place: Place) {
             Page.History -> HistoryScreen(model)
             Page.Options -> OptionsScreen(model)
             is Page.OfSettings -> SettingsPartScreen(model, page.part)
+            Page.Guests -> GuestsScreen(model)
             Page.Gestures -> GesturesScreen(model)
             Page.Deleted -> DeletedScreen(model)
             Page.Sound -> SoundScreen(model)

@@ -83,6 +83,8 @@ sealed interface Page {
     data object Options : Page
     data class OfSettings(val part: SettingsPart) : Page
     data object Gestures : Page
+    /** The code guests scan to add songs to the queue. */
+    data object Guests : Page
     data object Deleted : Page
     data object Crate : Page
     data object Diary : Page
@@ -693,6 +695,23 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
                 }
             } finally {
                 connecting = false
+            }
+        }
+    }
+
+    var openingGuests by mutableStateOf(false)
+        private set
+
+    fun startGuests() {
+        if (openingGuests) return
+        openingGuests = true
+        viewModelScope.launch {
+            try {
+                graph.guests.start()
+            } catch (e: ServerError) {
+                say(explain(e))
+            } finally {
+                openingGuests = false
             }
         }
     }

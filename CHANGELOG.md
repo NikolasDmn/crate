@@ -8,6 +8,12 @@ All notable changes to this project are documented here. Format follows
 
 ### Added
 
+- Guests can add songs to the queue of the Android app. They scan a code and use
+  a page on crate, without an account and on any network that reaches it. The
+  phone searches and decides, and crate keeps nothing of it. A login page in
+  front of crate has to let `/guest/` through.
+- Headphones and speakers can start the music and set the volume when they
+  connect, each in its own way, also while the Android app is closed.
 - Playlists can be deleted in the Android app, with Undo right after and a list
   of deleted playlists to bring one back from for 30 days.
 - The Android app writes a backup to Downloads/crate every week, and keeps the

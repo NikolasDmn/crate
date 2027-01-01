@@ -360,6 +360,8 @@ private fun QueuePage(model: AppModel, now: NowPlaying, tone: Color) {
 
     Column(Modifier.fillMaxSize().systemBarsPadding()) {
         Top("Close queue", { model.queueOpen = false }, { Label("Queue", it.semantics { heading() }, 20.sp, FontWeight.Bold) }) {
+            val extras by model.graph.crate.extras.collectAsStateWithLifecycle()
+            if (extras.guests) IconButton(R.drawable.ic_qr, "Let guests add songs", { model.queueOpen = false; model.open(Page.Guests) }, icon = 22.dp)
             if (upcoming.isNotEmpty()) {
                 Box(
                     Modifier.padding(end = 8.dp).height(40.dp).clip(RoundedCornerShape(20.dp))
@@ -399,8 +401,8 @@ private fun QueuePage(model: AppModel, now: NowPlaying, tone: Color) {
             itemsIndexed(upcoming, key = { _, entry -> entry.entry }) { index, entry ->
                 val before = upcoming.getOrNull(index - 1)
                 Column(Modifier.zIndex(if (drag.dragging == entry.entry) 1f else 0f)) {
-                    if (held == null && (before == null || before.added != entry.added)) {
-                        Heading(if (entry.added) "Added by you" else "Next from ${entry.from}")
+                    if (held == null && (before == null || before.added != entry.added || before.byGuest != entry.byGuest)) {
+                        Heading(if (entry.byGuest) "Added by guests" else if (entry.added) "Added by you" else "Next from ${entry.from}")
                     }
                     Row(
                         Modifier.fillMaxWidth().graphicsLayer { translationY = drag.shift(entry.entry) }
