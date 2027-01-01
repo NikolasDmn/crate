@@ -68,7 +68,8 @@ web=$!
 run UpdateTest
 kill "$web"
 adb pull "/sdcard/Android/data/$app/files/shots" "$out/" || true
-adb logcat -d >"$out/log.txt"
+# The log is only for reading. An emulator that died after the last test must not turn passes into a failure.
+adb logcat -d >"$out/log.txt" || echo "The emulator was gone before its log could be read"
 grep -E "crate-test:|D Crossfade" "$out/log.txt" || true
 grep -A 12 "FATAL EXCEPTION" "$out/log.txt" || true
 grep -q "^OK (" "$out/ListeningTest.txt"
