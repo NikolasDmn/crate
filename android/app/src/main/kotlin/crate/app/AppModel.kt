@@ -52,6 +52,10 @@ import kotlinx.coroutines.launch
 
 enum class Tab { HOME, SEARCH, LIBRARY }
 
+enum class Wall(val title: String) {
+    ADDED("Recently added"), RELEASED("New releases"), HEARTED("Favourite albums"), UNPLAYED("Never played")
+}
+
 /** A page opened on top of a tab. */
 sealed interface Page {
     data class OfAlbum(val album: Album) : Page
@@ -59,6 +63,8 @@ sealed interface Page {
     data class OfArtist(val name: String) : Page
     data class OfGenre(val name: String) : Page
     data class OfDecade(val start: Int) : Page
+    /** Everything a row on the home page only shows the start of. */
+    data class OfWall(val wall: Wall) : Page
     data class AddSongs(val playlistId: String) : Page
     data object Sound : Page
     data object Figures : Page

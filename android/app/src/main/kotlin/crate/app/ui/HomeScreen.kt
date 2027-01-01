@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import crate.app.AppModel
+import crate.app.Wall
 import crate.app.Page
 import crate.app.R
 import crate.app.data.Recent
@@ -141,13 +142,13 @@ fun HomeScreen(model: AppModel) {
             item { Tiles(shown, { it.id }) { PlaylistTile(model, all, it) } }
         }
         val rows = home ?: return@LazyColumn
-        if (shows(HomeRow.HEARTED)) albums(model, "Favourite albums", rows.hearted)
+        if (shows(HomeRow.HEARTED)) albums(model, "Favourite albums", rows.hearted, Wall.HEARTED)
         if (rows.heartedArtists.isNotEmpty() && shows(HomeRow.HEARTED_ARTISTS)) {
             item { Heading("Favourite artists") }
             item { Tiles(rows.heartedArtists, { it.name }) { ArtistTile(it) { model.open(Page.OfArtist(it.name)) } } }
         }
-        if (shows(HomeRow.ADDED)) albums(model, if (sync.noServer) "Downloaded albums" else "Recently added", rows.added)
-        if (shows(HomeRow.RELEASED)) albums(model, "New releases", rows.released)
+        if (shows(HomeRow.ADDED)) albums(model, if (sync.noServer) "Downloaded albums" else "Recently added", rows.added, Wall.ADDED.takeUnless { sync.noServer })
+        if (shows(HomeRow.RELEASED)) albums(model, "New releases", rows.released, Wall.RELEASED)
         if (rows.mixes.isNotEmpty() && shows(HomeRow.MIXES)) {
             item { Heading("Mixes") }
             item { Tiles(rows.mixes.entries.toList(), { it.key }) { (mix, songs) -> MixTile(mix, songs) { model.open(Page.OfMix(mix)) } } }
@@ -170,13 +171,22 @@ fun HomeScreen(model: AppModel) {
             item { Heading("Artists you play most") }
             item { Tiles(rows.artists, { it.name }) { ArtistTile(it) { model.open(Page.OfArtist(it.name)) } } }
         }
-        if (shows(HomeRow.UNHEARD)) albums(model, "Never played", rows.unheard)
+        if (shows(HomeRow.UNHEARD)) albums(model, "Never played", rows.unheard, Wall.UNPLAYED)
     }
 }
 
-private fun LazyListScope.albums(model: AppModel, title: String, albums: List<Album>) {
+private fun LazyListScope.albums(model: AppModel, title: String, albums: List<Album>, all: Wall? = null) {
     if (albums.isEmpty()) return
-    item { Heading(title) }
+    item {
+        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.Bottom) {
+            Heading(title)
+            if (all != null) Box(
+                Modifier.padding(end = 8.dp, bottom = 2.dp).clip(RoundedCornerShape(12.dp))
+                    .clickable(onClickLabel = "See all of ${title.lowercase()}") { model.open(Page.OfWall(all)) }
+                    .padding(horizontal = 10.dp, vertical = 10.dp),
+            ) { Label("See all", size = 14.5.sp, weight = FontWeight.SemiBold, color = Muted) }
+        }
+    }
     item { AlbumRow(model, albums) }
 }
 

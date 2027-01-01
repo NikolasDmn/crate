@@ -1,5 +1,6 @@
 package crate.app.ui
 
+import androidx.compose.material3.TextButton
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.lazy.LazyRow
@@ -86,6 +87,12 @@ fun DownloadsScreen(model: AppModel) {
                     { if (copy.state == PhoneCopy.State.FAILED) model.graph.downloads.download(listOf(copy.song)) },
                     end = { Column(Modifier.padding(end = 16.dp)) { CopyMark(copy) } },
                 ) { CoverArt(copy.song.coverId) }
+            }
+            val failed = pending.filter { it.state == PhoneCopy.State.FAILED }
+            if (failed.size > 1) item {
+                TextButton({ model.graph.downloads.download(failed.map { it.song }) }, Modifier.padding(horizontal = 4.dp)) {
+                    Label("Retry all ${failed.size} failed", weight = FontWeight.Bold)
+                }
             }
             if (pending.size > 5) item { Label("and ${songs(pending.size - 5)} more", Modifier.padding(16.dp), 14.5.sp, color = Muted) }
         }
