@@ -667,6 +667,9 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
 
     init {
         viewModelScope.launch { graph.crate.news.collect { say(it) } }
+        viewModelScope.launch {
+            graph.store.flatMapLatest { it?.unsaved ?: flowOf(false) }.collect { if (it) say("Phone storage is full") }
+        }
     }
 
     fun removeFrom(listId: String, index: Int, songId: String) {

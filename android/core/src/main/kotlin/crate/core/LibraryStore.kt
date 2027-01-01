@@ -76,6 +76,11 @@ class LibraryStore(private val folder: File, private val now: () -> Long = Syste
     /** The library with the phone's own changes in it. Null until something is known. */
     val catalog: StateFlow<Catalog?> = _catalog.asStateFlow()
 
+    private val _unsaved = MutableStateFlow(false)
+
+    /** True while the last write failed, most likely for lack of room. What was changed is still held in memory. */
+    val unsaved: StateFlow<Boolean> = _unsaved.asStateFlow()
+
     private val _waiting = MutableStateFlow(Outbox())
     val waiting: StateFlow<Outbox> = _waiting.asStateFlow()
 
@@ -345,8 +350,14 @@ class LibraryStore(private val folder: File, private val now: () -> Long = Syste
         val value = synchronized(lock) { latest() }
         folder.mkdirs()
         val next = File(folder, "$name.new")
-        GZIPOutputStream(next.outputStream()).writer().use { it.write(json.encodeToString(serializer, value)) }
-        if (!next.renameTo(File(folder, name))) throw IOException("Could not save $name")
+        _unsaved.value = try {
+            GZIPOutputStream(next.outputStream()).writer().use { it.write(json.encodeToString(serializer, value)) }
+            !next.renameTo(File(folder, name))
+        } catch (e: IOException) {
+            true
+        }
+        // A full phone gets the room back, and the old file stays as it was.
+        if (_unsaved.value) next.delete()
     }
 
     private companion object {

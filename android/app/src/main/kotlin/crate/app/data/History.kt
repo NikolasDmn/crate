@@ -23,8 +23,8 @@ class History(private val folder: File) {
         file.parentFile?.mkdirs()
         // Written beside it first, so that a phone that dies halfway keeps the old list.
         val next = File(file.path + ".new")
-        next.writeText(Json.encodeToString(all))
-        next.renameTo(file)
+        // On a full phone the old list stays.
+        runCatching { next.writeText(Json.encodeToString(all)) }.onSuccess { next.renameTo(file) }.onFailure { next.delete() }
     }
 
     @Synchronized
