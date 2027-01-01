@@ -120,6 +120,9 @@ private fun BatchSheet(model: AppModel, batch: Batch) {
                 model.say(if (left) "Back in shuffle" else "Left out of shuffle")
             }
         }
+        batch.songs.map { it.albumArtist }.distinct().singleOrNull()?.takeIf { !batch.picked }?.let { artist ->
+            SheetRow(R.drawable.ic_artist, "Go to artist", artist.take(24)) { close(); model.open(Page.OfArtist(artist)) }
+        }
         batch.songs.map { it.albumId to it.album }.distinct().singleOrNull()?.let { (_, album) ->
             SheetRow(R.drawable.ic_share, "Share") { done(); model.shareText("${batch.songs.first().albumArtist} - $album") }
         }

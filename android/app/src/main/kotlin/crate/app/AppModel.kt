@@ -156,6 +156,13 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
         if (songs.isNotEmpty()) batch = Batch(album.name, songs, album.coverId)
     }
 
+    /** The same for an artist, a genre or a decade: everything on these albums. */
+    fun albumsMenu(name: String, albums: List<Album>) {
+        val library = catalog.value ?: return
+        val songs = albums.flatMap { library.songsOf(it) }
+        if (songs.isNotEmpty()) batch = Batch(name, songs)
+    }
+
     /** Takes a song off the queue, with a way back: the button sits right under a thumb. */
     fun unqueue(entry: QueueEntry) {
         val at = player.queue.value.upcoming.indexOfFirst { it.entry == entry.entry }

@@ -288,7 +288,7 @@ private fun Artists(model: AppModel, all: Catalog, order: ArtistOrder) {
 @Composable
 fun ArtistLine(model: AppModel, artist: Artist) {
     val count = artist.albums.size
-    Line(artist.name, if (count == 1) "1 album" else "$count albums", { model.open(Page.OfArtist(artist.name)) }) {
+    Line(artist.name, if (count == 1) "1 album" else "$count albums", { model.open(Page.OfArtist(artist.name)) }, onLongClick = { model.albumsMenu(artist.name, artist.albums) }) {
         CoverArt(artist.albums.firstNotNullOfOrNull { it.coverId }, corner = 23.dp)
     }
 }
@@ -329,14 +329,14 @@ private fun Genres(model: AppModel, all: Catalog) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 20.dp)) {
         items(all.genres, key = { it.name }) { genre ->
             val count = genre.albums.size
-            Line(genre.name, if (count == 1) "1 album" else "$count albums", { model.open(Page.OfGenre(genre.name)) }) {
+            Line(genre.name, if (count == 1) "1 album" else "$count albums", { model.open(Page.OfGenre(genre.name)) }, onLongClick = { model.albumsMenu(genre.name, genre.albums) }) {
                 CoverArt(genre.albums.firstNotNullOfOrNull { it.coverId })
             }
         }
         if (decades.isNotEmpty()) item { Heading("Decades") }
         items(decades, key = { "decade ${it.start}" }) { decade ->
             val count = decade.albums.size
-            Line(decade.label, if (count == 1) "1 album" else "$count albums", { model.open(Page.OfDecade(decade.start)) }) {
+            Line(decade.label, if (count == 1) "1 album" else "$count albums", { model.open(Page.OfDecade(decade.start)) }, onLongClick = { model.albumsMenu(decade.label, decade.albums) }) {
                 CoverArt(decade.albums.firstNotNullOfOrNull { it.coverId })
             }
         }
