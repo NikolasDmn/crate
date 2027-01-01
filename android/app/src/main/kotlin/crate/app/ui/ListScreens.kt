@@ -431,7 +431,11 @@ fun ArtistScreen(model: AppModel, name: String) {
         top = songs.filter { it.plays > 0 }.sortedByDescending { it.plays }.take(5)
     }
     val alike = remember(catalog, name) { catalog?.let { Similar.artists(it, name) }.orEmpty() }
-    AlbumsPage(model, artist?.name ?: name, artist?.albums.orEmpty(), songs, top.orEmpty(), alike) { it.year?.toString().orEmpty() }
+    // Only an artist with an album here can be given a heart: that is how the server finds them.
+    val heart = artist?.takeIf { it.albums.isNotEmpty() }?.let {
+        (it.name.lowercase() in catalog?.favouriteArtists.orEmpty()) to { model.favouriteArtist(it.name) }
+    }
+    AlbumsPage(model, artist?.name ?: name, artist?.albums.orEmpty(), songs, top.orEmpty(), alike, heart) { it.year?.toString().orEmpty() }
 }
 
 @Composable
@@ -464,12 +468,19 @@ fun SkippedScreen(model: AppModel) {
 
 @Composable
 private fun AlbumsPage(
-    model: AppModel, title: String, albums: List<Album>, songs: List<Song>, top: List<Song> = emptyList(), alike: List<Artist> = emptyList(), about: (Album) -> String,
+    model: AppModel, title: String, albums: List<Album>, songs: List<Song>, top: List<Song> = emptyList(), alike: List<Artist> = emptyList(),
+    heart: Pair<Boolean, () -> Unit>? = null, about: (Album) -> String,
 ) {
     val copies by model.graph.downloads.copies.collectAsStateWithLifecycle()
     val now by model.player.now.collectAsStateWithLifecycle()
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         TopBar(title, model::back) {
+            heart?.let { (on, toggle) ->
+                IconButton(
+                    if (on) R.drawable.ic_heart_full else R.drawable.ic_heart,
+                    if (on) "Remove artist from favourites" else "Add artist to favourites", toggle, Modifier.padding(end = 4.dp),
+                )
+            }
             if (songs.isNotEmpty()) {
                 IconButton(R.drawable.ic_shuffle, "Shuffle", { model.player.shuffled(songs, title) }, Modifier.padding(end = 4.dp))
                 IconButton(R.drawable.ic_play, "Play all", { model.player.play(songs, 0, title) }, Modifier.padding(end = 4.dp), Ground, fill = Paper)

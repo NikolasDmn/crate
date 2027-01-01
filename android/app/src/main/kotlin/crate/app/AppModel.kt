@@ -453,6 +453,13 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
         if (!now) graph.downloads.keepUp()
     }
 
+    fun favouriteArtist(name: String) {
+        val library = catalog.value ?: return
+        val album = library.artists.firstOrNull { it.name.equals(name, ignoreCase = true) }?.albums?.firstOrNull() ?: return
+        graph.store.value?.setArtistFavourite(name, album.id, name.lowercase() !in library.favouriteArtists)
+        graph.sync.soon()
+    }
+
     fun favouriteAlbum(id: String) {
         val album = catalog.value?.album(id) ?: return
         graph.store.value?.setAlbumFavourite(id, !album.favourite)

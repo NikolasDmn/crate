@@ -56,6 +56,12 @@ interface MusicServer {
 
     suspend fun setAlbumFavourite(albumId: String, favourite: Boolean)
 
+    /** The names of the artists that have a heart. */
+    suspend fun favouriteArtists(): Set<String> = emptySet()
+
+    /** Servers know artists by an ID of their own, which [albumId], one of this artist's albums, leads to. */
+    suspend fun setArtistFavourite(name: String, albumId: String, favourite: Boolean) = Unit
+
     /** Counts a play that happened at [atMs], which can be long ago. */
     suspend fun reportPlay(songId: String, atMs: Long)
 

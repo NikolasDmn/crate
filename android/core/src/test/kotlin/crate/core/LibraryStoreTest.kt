@@ -176,12 +176,38 @@ class LibraryStoreTest {
         assertTrue(catalog.search("  ").isEmpty)
     }
 
+    @Test
+    fun aHeartOnAnArtistShowsAtOnceAndReachesTheServer() = runBlocking {
+        val store = store()
+        val server = FakeServer()
+        store.sync(server)
+        store.setArtistFavourite("Artist", "one", true)
+        assertEquals(setOf("artist"), store.catalog.value!!.favouriteArtists)
+        server.offline = true
+        runCatching { store.sendWaiting(server) }
+        assertTrue(server.heartedArtists.isEmpty())
+        server.offline = false
+        store.sync(server)
+        assertEquals(setOf("Artist"), server.heartedArtists)
+        assertEquals(setOf("artist"), store.catalog.value!!.favouriteArtists)
+        // Taken away elsewhere.
+        server.heartedArtists.clear()
+        store.sync(server)
+        assertTrue(store.catalog.value!!.favouriteArtists.isEmpty())
+    }
+
     private inner class FakeServer : MusicServer {
         var offline = false
         var fullReads = 0
         var onWrite = {}
         val lists = mutableMapOf("mix" to ("Mix" to listOf("a", "b", "c")))
         val favourites = mutableSetOf<String>()
+        val heartedArtists = mutableSetOf<String>()
+        override suspend fun favouriteArtists() = online { heartedArtists.toSet() }
+        override suspend fun setArtistFavourite(name: String, albumId: String, favourite: Boolean) = online {
+            if (favourite) heartedArtists += name else heartedArtists -= name
+            Unit
+        }
         val plays = mutableListOf<Pair<String, Long>>()
         private val songs = "abcdef".map { Song("$it", "Song $it", "Artist", "one", "One", "Artist") }
 
