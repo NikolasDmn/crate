@@ -33,6 +33,7 @@ import crate.app.Batch
 import crate.app.Page
 import crate.app.R
 import crate.core.Catalog
+import crate.core.Lasting
 import crate.core.Listened
 import crate.core.Smart
 import crate.core.SongOrder
@@ -55,7 +56,13 @@ fun SmartScreen(model: AppModel, id: String) {
             if (songs.isNotEmpty()) IconButton(R.drawable.ic_more, "More for ${rules?.name}", { model.batch = Batch(rules?.name.orEmpty(), songs) })
         }
         if (rules == null) return@Column Message("Playlist not found")
-        TextButton({ model.open(Page.Rules(id)) }, Modifier.padding(horizontal = 4.dp)) { Label("Edit rules", weight = FontWeight.SemiBold, color = Accent) }
+        Row(Modifier.padding(horizontal = 4.dp)) {
+            TextButton({ model.open(Page.Rules(id)) }) { Label("Edit rules", weight = FontWeight.SemiBold, color = Accent) }
+            // What the rules pick today, kept as a playlist on the server.
+            if (songs.isNotEmpty()) TextButton({ model.createPlaylist(rules.name, songs) }) {
+                Label("Save as playlist", weight = FontWeight.SemiBold, color = Muted)
+            }
+        }
         if (songs.isEmpty()) return@Column Message("No matching songs")
         Actions({ model.player.shuffled(songs, rules.name) }, { model.player.play(songs, 0, rules.name) }, "Play ${rules.name}") {
             DownloadButton(model, rules.name, songs, copies)
@@ -95,7 +102,10 @@ fun RulesScreen(model: AppModel, id: String?) {
             if (decades.isNotEmpty()) Picks("Released", listOf<Int?>(null) + decades, rules.decade, { if (it == null) "Any time" else "${it}s" }) { change(rules.copy(decade = it)) }
             Picks("Added", listOf(0, 30, 90, 365), rules.addedDays, { if (it == 0) "Any time" else if (it == 365) "Last year" else "Last $it days" }) { change(rules.copy(addedDays = it)) }
             Picks("Played", Listened.entries.map { it.name }, rules.heard, { Listened.valueOf(it).label }) { change(rules.copy(heard = it)) }
+            Picks("Song length", Lasting.entries.map { it.name }, rules.lasting, { Lasting.valueOf(it).label }) { change(rules.copy(lasting = it)) }
             Toggle("Favourites only", "", rules.favourites) { change(rules.copy(favourites = it)) }
+            Toggle("Not in any playlist", "", rules.unlisted) { change(rules.copy(unlisted = it)) }
+            Toggle("Lossless only", "", rules.lossless) { change(rules.copy(lossless = it)) }
             Picks(
                 "Order", listOf(Smart.SHUFFLED) + SongOrder.entries.map { it.name }, rules.order,
                 { name -> SongOrder.entries.find { it.name == name }?.label ?: "Shuffled daily" },

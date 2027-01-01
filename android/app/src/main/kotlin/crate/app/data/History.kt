@@ -27,6 +27,11 @@ class History(private val folder: File) {
         next.renameTo(file)
     }
 
+    @Synchronized
+    fun clear(account: String) {
+        file(account).delete()
+    }
+
     private companion object {
         const val LONGEST = 5_000
     }
