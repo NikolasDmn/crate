@@ -192,6 +192,11 @@ fun OptionsScreen(model: AppModel) {
             ) { on -> model.graph.settings.change { it.copy(cast = on) } }
         }
         item {
+            Toggle("Shuffle and repeat on the notification", "Also on the lock screen", choices.notificationModes) { on ->
+                model.graph.settings.change { it.copy(notificationModes = on) }
+            }
+        }
+        item {
             Toggle("Keep screen on", "While the player is open", choices.screenOn) { on -> model.graph.settings.change { it.copy(screenOn = on) } }
         }
         item { Heading("Look") }

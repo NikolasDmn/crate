@@ -128,7 +128,7 @@ class PlaybackService : MediaLibraryService() {
             .build()
         audioSession = phone.audioSessionId
         // The heart follows changes made in the app or brought in by a sync.
-        scope.launch { graph.store.collectLatest { store -> store?.catalog?.collect { heart() } } }
+        scope.launch { graph.store.collectLatest { store -> store?.catalog?.collect { buttons() } } }
         crossfader = Crossfader(
             phone, ::tailPlayer, { graph.settings.choices.value.crossfade }, { graph.waveforms.of(it) },
             { !casting && !stopsHere() }, ::setVolume,
@@ -155,6 +155,7 @@ class PlaybackService : MediaLibraryService() {
         }
         scope.launch { graph.settings.choices.map { it.speed }.distinctUntilChanged().collect(phone::setPlaybackSpeed) }
         scope.launch { graph.settings.choices.map { it.skipSilence }.distinctUntilChanged().collect { phone.skipSilenceEnabled = it } }
+        scope.launch { graph.settings.choices.map { it.notificationModes }.distinctUntilChanged().collect { buttons() } }
         scope.launch { graph.settings.choices.map { it.cast }.distinctUntilChanged().collect { if (it) startCasting() else stopCasting() } }
     }
 
@@ -245,6 +246,7 @@ class PlaybackService : MediaLibraryService() {
     private var shuffled = false
 
     private fun tellShuffle() {
+        buttons()
         session?.setSessionExtras(Bundle().apply { putBoolean(SHUFFLED, shuffled) })
     }
 
@@ -273,29 +275,44 @@ class PlaybackService : MediaLibraryService() {
 
     private var sharesQueue = true
 
-    // --- The heart beside the controls ---
+    // --- The buttons beside the controls ---
 
-    /** What the button shows now: the song and whether it is a favourite. */
-    private var hearted: Pair<String, Boolean>? = null
+    /** What they show now: the song and its heart, then shuffle and repeat if those are asked for. */
+    private var shown: Pair<Pair<String, Boolean>?, Pair<Boolean, Int>?>? = null
 
     private fun favouriteNow(): Pair<String, Boolean>? {
         val song = player.currentMediaItem?.queueEntry()?.song?.takeIf { !it.isVideo } ?: return null
         return song.id to (graph.store.value?.catalog?.value?.song(song.id)?.favourite ?: song.favourite)
     }
 
-    /** Puts a heart on the notification and the lock screen, next to the usual buttons. */
-    private fun heart() {
+    /** Puts a heart, and shuffle and repeat if wanted, on the notification and the lock screen. */
+    private fun buttons() {
         val session = session ?: return
-        val now = favouriteNow()
-        if (now == hearted) return
-        hearted = now
-        val button = now?.let { (_, on) ->
+        val modes = if (graph.settings.choices.value.notificationModes) (if (casting) shuffled else player.shuffleModeEnabled) to player.repeatMode else null
+        val now = favouriteNow() to modes
+        if (now == shown) return
+        shown = now
+        val heart = now.first?.let { (_, on) ->
             CommandButton.Builder(if (on) CommandButton.ICON_HEART_FILLED else CommandButton.ICON_HEART_UNFILLED)
                 .setSessionCommand(FAVOURITE)
                 .setDisplayName(if (on) "Remove from favourites" else "Add to favourites")
                 .build()
         }
-        session.setMediaButtonPreferences(listOfNotNull(button))
+        val shuffle = modes?.let { (on, _) ->
+            CommandButton.Builder(if (on) CommandButton.ICON_SHUFFLE_ON else CommandButton.ICON_SHUFFLE_OFF)
+                .setSessionCommand(SWITCH_SHUFFLE)
+                .setDisplayName(if (on) "Shuffle off" else "Shuffle on")
+                .build()
+        }
+        val repeat = modes?.let { (_, mode) ->
+            val (icon, next) = when (mode) {
+                Player.REPEAT_MODE_ALL -> CommandButton.ICON_REPEAT_ALL to "Repeat this song"
+                Player.REPEAT_MODE_ONE -> CommandButton.ICON_REPEAT_ONE to "Repeat off"
+                else -> CommandButton.ICON_REPEAT_OFF to "Repeat everything"
+            }
+            CommandButton.Builder(icon).setSessionCommand(SWITCH_REPEAT).setDisplayName(next).build()
+        }
+        session.setMediaButtonPreferences(listOfNotNull(heart, shuffle, repeat))
     }
 
     // --- After the queue ---
@@ -430,7 +447,7 @@ class PlaybackService : MediaLibraryService() {
     private inner class Listener : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
             PlayerWidget.show(this@PlaybackService, player.currentMediaItem?.queueEntry()?.song, player.isPlaying)
-            heart()
+            buttons()
         }
 
         // Before anything else hears of the change: this is the last that is known of the song left behind.
@@ -638,6 +655,19 @@ class PlaybackService : MediaLibraryService() {
                 save()
                 return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
             }
+            if (customCommand == SWITCH_SHUFFLE) {
+                if (casting) return onCustomCommand(session, controller, SHUFFLE, Bundle.EMPTY)
+                player.shuffleModeEnabled = !player.shuffleModeEnabled
+                return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+            }
+            if (customCommand == SWITCH_REPEAT) {
+                player.repeatMode = when (player.repeatMode) {
+                    Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
+                    Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
+                    else -> Player.REPEAT_MODE_OFF
+                }
+                return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+            }
             if (customCommand != FAVOURITE) return Futures.immediateFuture(SessionResult(SessionError.ERROR_NOT_SUPPORTED))
             favouriteNow()?.let { (id, on) ->
                 graph.store.value?.setFavourite(id, !on)
@@ -827,8 +857,10 @@ class PlaybackService : MediaLibraryService() {
         val SHUFFLE = SessionCommand("crate.shuffle", Bundle.EMPTY)
         const val SHUFFLED = "shuffled"
         const val REORDER = "reorder"
+        private val SWITCH_SHUFFLE = SessionCommand("crate.switch-shuffle", Bundle.EMPTY)
+        private val SWITCH_REPEAT = SessionCommand("crate.switch-repeat", Bundle.EMPTY)
         private val SESSION_COMMANDS
-            get() = MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS.buildUpon().add(FAVOURITE).add(SHUFFLE).build()
+            get() = MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS.buildUpon().add(FAVOURITE).add(SHUFFLE).add(SWITCH_SHUFFLE).add(SWITCH_REPEAT).build()
 
         /** For the phone's equaliser. 0 while there is no player. */
         @Volatile
