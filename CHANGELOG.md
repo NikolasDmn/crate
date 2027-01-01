@@ -123,6 +123,12 @@ All notable changes to this project are documented here. Format follows
 
 ### Changed
 
+- Signing out of the Android app keeps smart playlists, favourite playlists,
+  history and unsent changes for the next sign-in. Erasing them is a choice.
+- Listening history on the phone is no longer cut at 5,000 plays.
+- Playlists on Jellyfin are changed in small steps instead of being emptied and
+  filled again. A change that breaks off halfway is finished later, and the
+  missing songs are never taken for removals.
 - Songs from YouTube are kept as YouTube's own audio (`AUDIO_FORMAT=m4a`, or
   `opus`) instead of being converted to MP3. Songs that are already there stay as
   they are. `AUDIO_FORMAT=mp3` goes back to converting.
