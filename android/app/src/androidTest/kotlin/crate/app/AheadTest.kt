@@ -175,6 +175,28 @@ class AheadTest {
             controller.pause()
         }
         ui.waitUntil("put back", 20_000) { !ui.model.catalog.value!!.song(song.id)!!.favourite }
+
+        // Shuffle and repeat join the heart when asked for, and do what they say.
+        fun icons() = controller.mediaButtonPreferences.map { it.icon }
+        fun press(icon: Int) = controller.sendCustomCommand(controller.mediaButtonPreferences.first { it.icon == icon }.sessionCommand!!, Bundle.EMPTY)
+        fun seen(what: String, done: () -> Boolean) = ui.waitUntil(what, 20_000) {
+            var found = false
+            ui.runOnUiThread { found = done() }
+            found
+        }
+        ui.runOnUiThread { graph.settings.change { it.copy(notificationModes = true) } }
+        seen("three buttons") { icons().size == 3 }
+        ui.runOnUiThread { press(CommandButton.ICON_SHUFFLE_OFF) }
+        seen("shuffle on") { controller.shuffleModeEnabled && CommandButton.ICON_SHUFFLE_ON in icons() }
+        ui.runOnUiThread { press(CommandButton.ICON_SHUFFLE_ON) }
+        seen("shuffle off") { !controller.shuffleModeEnabled }
+        ui.runOnUiThread { press(CommandButton.ICON_REPEAT_OFF) }
+        seen("repeating everything") { controller.repeatMode == Player.REPEAT_MODE_ALL && CommandButton.ICON_REPEAT_ALL in icons() }
+        ui.runOnUiThread {
+            controller.repeatMode = Player.REPEAT_MODE_OFF
+            graph.settings.change { it.copy(notificationModes = false) }
+        }
+        seen("only the heart") { icons().size == 1 }
         ui.runOnUiThread { controller.release() }
     }
 
