@@ -17,6 +17,7 @@ import crate.app.ui.CrateTheme
 import crate.app.ui.CrateUi
 
 private const val RANDOM_ALBUM = "crate.app.RANDOM_ALBUM"
+private const val RESUME = "crate.app.RESUME"
 private const val SHUFFLE_ALL = "crate.app.SHUFFLE_ALL"
 private const val SHUFFLE_FAVOURITES = "crate.app.SHUFFLE_FAVOURITES"
 
@@ -50,6 +51,7 @@ class MainActivity : ComponentActivity() {
         // Opened again from the list of recent apps, a shortcut must not start the music over.
         val fresh = intent != null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0
         when (intent?.action) {
+            RESUME -> return run { if (fresh && model.graph.session.value != null) model.player.resume() }
             RANDOM_ALBUM -> return run { if (fresh) model.playRandomAlbum() }
             SHUFFLE_ALL -> return run { if (fresh) model.shuffleEverything(favourites = false) }
             SHUFFLE_FAVOURITES -> return run { if (fresh) model.shuffleEverything(favourites = true) }

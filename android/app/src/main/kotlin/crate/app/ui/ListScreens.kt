@@ -431,6 +431,18 @@ fun DecadeScreen(model: AppModel, start: Int) {
     AlbumsPage(model, "${start}s", decade?.albums.orEmpty(), songs) { "${it.artist}, ${it.year}" }
 }
 
+/** Songs that shuffle passes over. Each one's menu puts it back. */
+@Composable
+fun SkippedScreen(model: AppModel) {
+    val catalog by model.catalog.collectAsStateWithLifecycle()
+    val choices by model.graph.settings.choices.collectAsStateWithLifecycle()
+    val songs = remember(catalog, choices.skipped) { catalog?.songs?.filter { it.id in choices.skipped }.orEmpty() }
+    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+        TopBar("Left out of shuffle", model::back)
+        if (songs.isEmpty()) Message("No songs") else SongsOf(model, songs, "Left out of shuffle")
+    }
+}
+
 @Composable
 private fun AlbumsPage(
     model: AppModel, title: String, albums: List<Album>, songs: List<Song>, top: List<Song> = emptyList(), alike: List<Artist> = emptyList(), about: (Album) -> String,

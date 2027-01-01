@@ -8,6 +8,7 @@
     <string name="pause">Pause</string>
     <string name="previous">Previous song</string>
     <string name="next">Next song</string>
+    <string name="shortcut_resume">Continue listening</string>
     <string name="shortcut_album">Random album</string>
     <string name="shortcut_shuffle">Shuffle all</string>
     <string name="shortcut_favourites">Favourites</string>
