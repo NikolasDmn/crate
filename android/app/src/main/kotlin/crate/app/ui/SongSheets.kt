@@ -143,7 +143,8 @@ private fun SongMenuSheet(model: AppModel) {
             if (!song.isVideo) SheetRow(R.drawable.ic_shuffle, "Play more like this") { close(); model.moreLike(song) }
             SheetRow(R.drawable.ic_check, "Select several") { close(); model.select(song) }
             if (!song.isVideo) {
-                val skipped = song.id in model.graph.settings.choices.value.skipped
+                val choices by model.graph.settings.choices.collectAsStateWithLifecycle()
+                val skipped = song.id in choices.skipped
                 SheetRow(R.drawable.ic_shuffle, if (skipped) "Include in shuffle" else "Leave out of shuffle") {
                     close()
                     model.graph.settings.change { it.copy(skipped = if (skipped) it.skipped - song.id else it.skipped + song.id) }
