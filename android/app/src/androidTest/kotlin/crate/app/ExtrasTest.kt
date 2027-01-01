@@ -84,6 +84,7 @@ class ExtrasTest {
         ui.runOnUiThread { ui.model.playerOpen = true; ui.model.queueOpen = true }
         ui.waitFor(hasText("Added by guests"))
         ui.shot("41-added-by-guests")
+        ui.runOnUiThread { ui.model.player.clearUpcoming() } // or the song comes along to the next queue
         ui.runOnUiThread { ui.model.queueOpen = false; ui.model.playerOpen = false }
         ui.tapText("Stop")
         ui.waitFor(hasText("Start"))

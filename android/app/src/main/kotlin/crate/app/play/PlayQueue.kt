@@ -75,8 +75,9 @@ class PlayQueue(private val context: Context, private val phone: ExoPlayer, priv
     fun adding(items: List<MediaItem>) =
         if (casting) window.fit(items.filter { speakerPlays(it) }) else items.also { host.announce(player.mediaItemCount + it.size) }
 
-    /** A new queue. A speaker gets the part around the first song to play. */
-    fun queueOf(items: List<MediaItem>, at: Int, positionMs: Long): MediaSession.MediaItemsWithStartPosition {
+    /** A new queue. What was added by hand and not heard yet comes along. A speaker gets the part around the first song to play. */
+    fun queueOf(wanted: List<MediaItem>, at: Int, positionMs: Long): MediaSession.MediaItemsWithStartPosition {
+        val items = withAdded(wanted, at.coerceAtLeast(0))
         if (!casting) {
             if (items.size > PlaybackService.LONGEST_SHARED) host.announce(items.size)
             return MediaSession.MediaItemsWithStartPosition(items, at, positionMs)
@@ -87,6 +88,17 @@ class PlayQueue(private val context: Context, private val phone: ExoPlayer, priv
         val start = items.take(at.coerceAtLeast(0)).count { speakerPlays(it) }.coerceAtMost(playable.size - 1)
         val part = window.open(playable, start)
         return MediaSession.MediaItemsWithStartPosition(part.items, part.index, positionMs)
+    }
+
+    /** [items] with the songs that were added by hand to the queue until now, straight after the one at [at]. */
+    private fun withAdded(items: List<MediaItem>, at: Int): List<MediaItem> {
+        val first = items.getOrNull(at) ?: return items
+        val ahead = (player.currentMediaItemIndex + 1 until player.mediaItemCount).map { player.getMediaItemAt(it) } + if (casting) window.rest else emptyList()
+        // The song that was picked now has its turn already.
+        val added = ahead.mapNotNull { it.queueEntry() }.filter { it.added && it.song.id != first.mediaId }
+        val place = first.queueEntry()?.place ?: 0.0
+        val kept = added.mapIndexed { i, entry -> ready(entry.song.toMediaItem(place + (i + 1) / 10_000.0, entry.from, added = true)) }
+        return items.take(at + 1) + kept + items.drop(at + 1)
     }
 
     /** After everything else that was added by hand. False when a speaker is on that can't play it. */

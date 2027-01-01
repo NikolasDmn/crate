@@ -8,6 +8,8 @@ All notable changes to this project are documented here. Format follows
 
 ### Added
 
+- Songs that were added to the queue by hand or by guests stay next when
+  something else is played. Before, a new album or playlist threw them away.
 - The listening history shows the top songs, albums and artists of last month.
 - When a song can't be played, the Android app goes on with the next one. Without
   a connection it goes on with the next song that is on the phone.
@@ -169,6 +171,7 @@ All notable changes to this project are documented here. Format follows
 
 ### Fixed
 
+- The first start on an empty folder could fail with "database is locked".
 - A guest's search shows the songs of the library also when YouTube is slow.
 - A YouTube song could be handed to the phone while its file was still being
   written, and then did not start. It now counts as ready once it is complete.

@@ -206,6 +206,7 @@ class ListeningTest {
         // A queue far larger than what fits in one message between the app and its player.
         val began = System.currentTimeMillis()
         ui.runOnUiThread {
+            ui.model.player.clearUpcoming() // what was added by hand would come along
             val songs = ui.model.catalog.value!!.songs
             ui.model.player.play(List(3_000) { songs[it % songs.size] }, 1_500, "Everything")
         }
