@@ -3,13 +3,11 @@ package crate.app.ui
 import androidx.compose.runtime.LaunchedEffect
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
-import androidx.compose.foundation.layout.heightIn
 import crate.app.data.Recent
 import crate.core.Decade
 import crate.core.playlists
 import crate.core.artists
 import crate.core.ArtistOrder
-import crate.core.albumFilters
 import crate.core.AlbumFilter
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -27,7 +25,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -85,19 +82,21 @@ fun LibraryScreen(model: AppModel) {
     val copies by model.graph.downloads.copies.collectAsStateWithLifecycle()
     val sync by model.graph.sync.state.collectAsStateWithLifecycle()
     var naming by remember { mutableStateOf(false) }
+    var making by remember { mutableStateOf(false) }
     val choices by model.graph.settings.choices.collectAsStateWithLifecycle()
 
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         Row(Modifier.padding(start = 16.dp, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Label("Library", Modifier.weight(1f), 31.sp, FontWeight.ExtraBold)
-            if (model.shelf == Shelf.PLAYLISTS) IconButton(R.drawable.ic_plus, "New playlist", { naming = true })
+            if (model.shelf == Shelf.PLAYLISTS) IconButton(R.drawable.ic_plus, "New playlist", { making = true })
+            IconButton(R.drawable.ic_more, "More for your library", { model.libraryMenu = true })
         }
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 6.dp), Arrangement.spacedBy(8.dp)) {
             Shelf.entries.forEach { Chip(it.label, model.shelf == it) { model.shelf = it } }
         }
         Row(Modifier.padding(horizontal = 16.dp).height(46.dp), verticalAlignment = Alignment.CenterVertically) {
             val order = when (model.shelf) {
-                Shelf.ALBUMS -> choices.album.label
+                Shelf.ALBUMS -> choices.album.label + if (model.albumFilter == AlbumFilter.All) "" else ", ${model.albumFilter.label}"
                 Shelf.SONGS -> choices.song.label
                 Shelf.PLAYLISTS -> choices.list.label
                 Shelf.ARTISTS -> choices.artist.label
@@ -105,7 +104,7 @@ fun LibraryScreen(model: AppModel) {
             }
             if (order != null) {
                 Row(
-                    Modifier.height(44.dp).clickable(role = Role.Button, onClickLabel = "Change the order") { model.ordering = true },
+                    Modifier.height(44.dp).clickable(role = Role.Button, onClickLabel = "Sort") { model.ordering = true },
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Label(order, size = 14.5.sp, weight = FontWeight.SemiBold)
@@ -131,14 +130,7 @@ fun LibraryScreen(model: AppModel) {
                 )
             }
             if (model.shelf == Shelf.ALBUMS) {
-                IconButton(
-                    R.drawable.ic_filter, "Filter albums", { model.filtering = true },
-                    color = if (model.albumFilter == AlbumFilter.All) Muted else Accent, icon = 20.dp,
-                )
                 val list = choices.albumsAsList
-                IconButton(
-                    R.drawable.ic_shuffle, "Shuffle albums", { catalog?.let { model.shuffleAlbums(it) } }, color = Muted, icon = 20.dp,
-                )
                 IconButton(
                     if (list) R.drawable.ic_grid else R.drawable.ic_list, if (list) "Show covers" else "Show as a list",
                     { model.graph.settings.change { it.copy(albumsAsList = !list) } }, color = Muted, icon = 20.dp,
@@ -163,18 +155,27 @@ fun LibraryScreen(model: AppModel) {
             Shelf.ARTISTS -> Artists(model, all, choices.artist)
             Shelf.SONGS -> Songs(model, all, copies, sync.running, choices.song)
             Shelf.GENRES -> Genres(model, all)
+            Shelf.DECADES -> Decades(model, all)
         }
     }
-    if (model.filtering) Sheet({ model.filtering = false }) {
-        val filters = remember(catalog) { catalog?.albumFilters().orEmpty() }
-        LazyColumn(Modifier.heightIn(max = 420.dp)) {
-            items(filters) { filter ->
-                OrderRow(filter.label, filter == model.albumFilter) {
-                    model.albumFilter = filter
-                    model.filtering = false
-                }
-            }
+    val import = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let(model::importPlaylist) }
+    if (making) Sheet({ making = false }) {
+        SheetRow(R.drawable.ic_plus, "New playlist") { making = false; naming = true }
+        SheetRow(R.drawable.ic_similar, "New smart playlist") { making = false; model.open(Page.Rules(null)) }
+        SheetRow(R.drawable.ic_download, "Import playlist", "M3U file") { making = false; import.launch(arrayOf("*/*")) }
+    }
+    if (model.libraryMenu) Sheet({ model.libraryMenu = false }) {
+        fun go(page: Page) {
+            model.libraryMenu = false
+            model.open(page)
         }
+        if (model.shelf == Shelf.ALBUMS) SheetRow(R.drawable.ic_shuffle, "Shuffle albums") {
+            model.libraryMenu = false
+            catalog?.let(model::shuffleAlbums)
+        }
+        SheetRow(R.drawable.ic_repeat, "Listening history") { go(Page.History) }
+        SheetRow(R.drawable.ic_info, "Library stats") { go(Page.Figures) }
+        SheetRow(R.drawable.ic_close, "Deleted playlists") { go(Page.Deleted) }
     }
     if (naming) AskName("New playlist", "", "Create") { name ->
         naming = false
@@ -207,21 +208,6 @@ private fun Playlists(model: AppModel, all: Catalog, copies: Map<String, PhoneCo
         val played = choices.recent.filter { it.kind == Recent.Kind.PLAYLIST }.asReversed().mapIndexed { i, it -> it.id to i + 1 }.toMap()
         items(all.playlists(choices.list, played), key = { it.id }) { PlaylistLine(model, all, it, copies) }
         if (all.playlists.isEmpty() && favourites == 0 && choices.smart.isEmpty()) item { Nothing(model, "playlists") }
-        item {
-            Line("New smart playlist", "", { model.open(Page.Rules(null)) }) {
-                Box(Modifier.size(46.dp).clip(RoundedCornerShape(6.dp)).background(Raised), Alignment.Center) {
-                    Icon(R.drawable.ic_plus, null)
-                }
-            }
-        }
-        item {
-            val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let(model::importPlaylist) }
-            Line("Import playlist", "M3U file", { open.launch(arrayOf("*/*")) }) {
-                Box(Modifier.size(46.dp).clip(RoundedCornerShape(6.dp)).background(Raised), Alignment.Center) {
-                    Icon(R.drawable.ic_download, null)
-                }
-            }
-        }
     }
 }
 
@@ -334,7 +320,6 @@ private fun Songs(model: AppModel, all: Catalog, copies: Map<String, PhoneCopy>,
 @Composable
 private fun Genres(model: AppModel, all: Catalog) {
     if (all.genres.isEmpty()) return Nothing(model, "genres")
-    val decades = remember(all) { Decade.of(all.albums) }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 20.dp)) {
         items(all.genres, key = { it.name }) { genre ->
             val count = genre.albums.size
@@ -342,7 +327,14 @@ private fun Genres(model: AppModel, all: Catalog) {
                 CoverArt(genre.albums.firstNotNullOfOrNull { it.coverId })
             }
         }
-        if (decades.isNotEmpty()) item { Heading("Decades") }
+    }
+}
+
+@Composable
+private fun Decades(model: AppModel, all: Catalog) {
+    val decades = remember(all) { Decade.of(all.albums) }
+    if (decades.isEmpty()) return Nothing(model, "albums with a year")
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 20.dp)) {
         items(decades, key = { "decade ${it.start}" }) { decade ->
             val count = decade.albums.size
             Line(decade.label, if (count == 1) "1 album" else "$count albums", { model.open(Page.OfDecade(decade.start)) }, onLongClick = { model.albumsMenu(decade.label, decade.albums) }) {

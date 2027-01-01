@@ -231,7 +231,7 @@ class ListeningTest {
     private fun offline(original: ByteArray) {
         ui.tapTab("Home")
         ui.tapButton("Downloads")
-        ui.waitFor(hasText("Auto-download"))
+        ui.waitFor(hasText("Download automatically"))
         ui.shot("12-downloads")
         ui.tapTab("Home")
         ui.waitFor(hasText("Continue listening"))

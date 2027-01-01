@@ -50,9 +50,11 @@ import crate.app.data.PhoneCopy
 import crate.app.data.Updates
 import crate.app.data.WeeklyBackup
 import crate.app.has
-import crate.app.play.Casting
+import crate.app.SettingsPart
 import crate.core.Session
 import kotlinx.coroutines.launch
+import java.text.DateFormat
+import java.util.Date
 
 @Composable
 fun DownloadsScreen(model: AppModel) {
@@ -105,10 +107,34 @@ fun DownloadsScreen(model: AppModel) {
             }
             if (pending.size > 5) item { Label("and ${songs(pending.size - 5)} more", Modifier.padding(16.dp), 14.5.sp, color = Muted) }
         }
+        item { Heading("Download automatically") }
+        item {
+            Toggle("Favourites", "Songs and albums with a heart", AutoKeep.FAVOURITES in choices.kept) {
+                model.keepSet(AutoKeep.FAVOURITES, it)
+            }
+        }
+        item {
+            Toggle("Newest albums", "The latest ${AutoKeep.NEWEST_ALBUMS}", AutoKeep.NEWEST in choices.kept) { model.keepSet(AutoKeep.NEWEST, it) }
+        }
+        item {
+            Toggle("Most played", "Your top ${AutoKeep.TOP_SONGS} songs", AutoKeep.MOST_PLAYED in choices.kept) {
+                model.keepSet(AutoKeep.MOST_PLAYED, it)
+            }
+        }
+        if (all != null) items(all.playlists.filter { it.id in choices.kept }, key = { "p${it.id}" }) {
+            PlaylistLine(model, all, it, copies, withSize = true)
+        }
+        item { Heading("When to download") }
+        item { Toggle("Only on Wi-Fi", "", choices.wifiOnly) { on -> change { it.copy(wifiOnly = on) } } }
+        item { Toggle("Only while charging", "", choices.chargingOnly) { on -> change { it.copy(chargingOnly = on) } } }
+        item {
+            val limits = listOf(8, 16, 32, 64, 128, null)
+            Choice("Limit", choices.limitGb?.let { "$it GB" } ?: "No limit") {
+                val next = limits[(limits.indexOf(choices.limitGb) + 1) % limits.size]
+                change { it.copy(limitGb = next) }
+            }
+        }
         if (all != null) {
-            val kept = all.playlists.filter { it.id in choices.kept }
-            if (kept.isNotEmpty()) item { Heading("Auto-download") }
-            items(kept, key = { "p${it.id}" }) { PlaylistLine(model, all, it, copies, withSize = true) }
             val albums = all.albums.filter { album -> all.songsOf(album).let { songs -> songs.isNotEmpty() && songs.all { copies.has(it) } } }
             if (albums.isNotEmpty()) item {
                 Row(Modifier.fillMaxWidth().padding(end = 8.dp), verticalAlignment = Alignment.Bottom) {
@@ -126,29 +152,6 @@ fun DownloadsScreen(model: AppModel) {
                 Line(album.name, "${songs(songs.size)}, ${size(songs.sumOf { it.sizeBytes })}", { model.open(Page.OfAlbum(album)) }) { CoverArt(album.coverId) }
             }
         }
-        item {
-            Toggle("Download favourites", "Songs and albums with a heart", AutoKeep.FAVOURITES in choices.kept) {
-                model.keepSet(AutoKeep.FAVOURITES, it)
-            }
-        }
-        item {
-            Toggle("Download newest albums", "The latest ${AutoKeep.NEWEST_ALBUMS}", AutoKeep.NEWEST in choices.kept) { model.keepSet(AutoKeep.NEWEST, it) }
-        }
-        item {
-            Toggle("Download most played", "Your top ${AutoKeep.TOP_SONGS} songs", AutoKeep.MOST_PLAYED in choices.kept) {
-                model.keepSet(AutoKeep.MOST_PLAYED, it)
-            }
-        }
-        item { Heading("When to download") }
-        item { Toggle("Only on Wi-Fi", "", choices.wifiOnly) { on -> change { it.copy(wifiOnly = on) } } }
-        item { Toggle("Only while charging", "", choices.chargingOnly) { on -> change { it.copy(chargingOnly = on) } } }
-        item {
-            val limits = listOf(8, 16, 32, 64, 128, null)
-            Choice("Limit", choices.limitGb?.let { "$it GB" } ?: "No limit") {
-                val next = limits[(limits.indexOf(choices.limitGb) + 1) % limits.size]
-                change { it.copy(limitGb = next) }
-            }
-        }
     }
 }
 
@@ -156,31 +159,52 @@ fun DownloadsScreen(model: AppModel) {
 fun OptionsScreen(model: AppModel) {
     val session by model.graph.session.collectAsStateWithLifecycle()
     val choices by model.graph.settings.choices.collectAsStateWithLifecycle()
-    val sync by model.graph.sync.state.collectAsStateWithLifecycle()
-    val catalog by model.catalog.collectAsStateWithLifecycle()
-    val accounts by model.graph.accounts.collectAsStateWithLifecycle()
-    var leaving by remember { mutableStateOf(false) }
-    val unsent = model.graph.store.collectAsStateWithLifecycle().value?.waiting?.collectAsStateWithLifecycle()?.value
-
+    val used by model.graph.downloads.used.collectAsStateWithLifecycle()
+    val crate by model.graph.crate.server.collectAsStateWithLifecycle()
+    val diaries by model.graph.diaries.connected.collectAsStateWithLifecycle()
+    val update by model.graph.updates.state.collectAsStateWithLifecycle()
+    val waiting = update is Updates.State.Ready || update is Updates.State.Fetching || update is Updates.State.Foreign
     LazyColumn(Modifier.fillMaxSize().statusBarsPadding()) {
         item { TopBar("Settings", model::back) }
-        item { Heading("Playing") }
+        if (waiting) item { Update(model.graph.updates) }
+        item { Choice(SettingsPart.PLAYING.title, soundState(model).joinToString(", ")) { model.open(Page.OfSettings(SettingsPart.PLAYING)) } }
+        item { Choice("Downloads", "${size(used)} on this phone") { model.open(Page.Downloads) } }
+        item { Choice(SettingsPart.LOOK.title, "") { model.open(Page.OfSettings(SettingsPart.LOOK)) } }
         item {
-            val output by model.graph.outputs.now.collectAsStateWithLifecycle()
-            val parts = listOfNotNull(
-                "Even volume".takeIf { choices.evenVolume }, "Equaliser".takeIf { choices.tones[output.key]?.on == true },
-                "${choices.speed}× speed".takeIf { choices.speed != 1f },
-            )
-            Choice("Sound", if (parts.isEmpty()) "" else parts.joinToString(", ")) { model.open(Page.Sound) }
+            val on = listOfNotNull("Crate server".takeIf { crate != null }) + diaries.keys.map { it.label }
+            Choice(SettingsPart.CONNECTIONS.title, on.joinToString(", ")) { model.open(Page.OfSettings(SettingsPart.CONNECTIONS)) }
         }
+        item {
+            Choice(SettingsPart.ACCOUNT.title, "${session?.userName.orEmpty()} on ${session?.serverName.orEmpty()}") { model.open(Page.OfSettings(SettingsPart.ACCOUNT)) }
+        }
+        item { Heading("Updates") }
+        if (!waiting) item { Update(model.graph.updates) }
+        item {
+            Toggle("Daily update check", "On GitHub", choices.updates) { on -> model.graph.settings.change { it.copy(updates = on) } }
+        }
+        item { Label("crate ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", Modifier.padding(16.dp), 14.sp, color = Muted) }
+    }
+}
+
+@Composable
+fun SettingsPartScreen(model: AppModel, part: SettingsPart) = Column(Modifier.fillMaxSize().statusBarsPadding()) {
+    TopBar(part.title, model::back)
+    when (part) {
+        SettingsPart.PLAYING -> Playing(model)
+        SettingsPart.LOOK -> Look(model)
+        SettingsPart.CONNECTIONS -> Connections(model)
+        SettingsPart.ACCOUNT -> Account(model)
+    }
+}
+
+@Composable
+private fun Playing(model: AppModel) {
+    val choices by model.graph.settings.choices.collectAsStateWithLifecycle()
+    LazyColumn(Modifier.fillMaxSize()) {
+        item { Choice("Sound", soundState(model).joinToString(", ").ifEmpty { "Crossfade, equaliser, speed" }) { model.open(Page.Sound) } }
         item {
             Toggle("Autoplay", "Similar songs when the queue ends", choices.goOn) { on ->
                 model.graph.settings.change { it.copy(goOn = on) }
-            }
-        }
-        item {
-            Toggle("Find missing lyrics", "Sends song and artist names to lrclib.net", choices.findLyrics) { on ->
-                model.graph.settings.change { it.copy(findLyrics = on) }
             }
         }
         item {
@@ -190,14 +214,6 @@ fun OptionsScreen(model: AppModel) {
             ) { on -> model.graph.settings.change { it.copy(smallOnMobile = on) } }
         }
         item {
-            // Only on phones that can cast at all.
-            val context = LocalContext.current
-            if (remember { Casting.isPossible(context) }) Toggle(
-                "Chromecast", "The device gets your server sign-in",
-                choices.cast,
-            ) { on -> model.graph.settings.change { it.copy(cast = on) } }
-        }
-        item {
             Toggle("Shuffle and repeat on the notification", "Also on the lock screen", choices.notificationModes) { on ->
                 model.graph.settings.change { it.copy(notificationModes = on) }
             }
@@ -205,11 +221,21 @@ fun OptionsScreen(model: AppModel) {
         item {
             Toggle("Keep screen on", "While the player is open", choices.screenOn) { on -> model.graph.settings.change { it.copy(screenOn = on) } }
         }
-        item { Heading("Look") }
-        item { Toggle("Pure black", "", choices.black) { on -> model.graph.settings.change { it.copy(black = on) } } }
+        if (choices.skipped.isNotEmpty()) item { Choice("Left out of shuffle", songs(choices.skipped.size)) { model.open(Page.Skipped) } }
+        item { Choice("Gestures", "") { model.open(Page.Gestures) } }
+    }
+}
+
+@Composable
+private fun Look(model: AppModel) {
+    val choices by model.graph.settings.choices.collectAsStateWithLifecycle()
+    LazyColumn(Modifier.fillMaxSize()) {
+        item { Choice("Home screen", "") { model.open(Page.HomeRows) } }
         item {
             Toggle("Open on Library", "", choices.startOnLibrary) { on -> model.graph.settings.change { it.copy(startOnLibrary = on) } }
         }
+        item { Toggle("Pure black", "", choices.black) { on -> model.graph.settings.change { it.copy(black = on) } } }
+        item { Heading("Highlight colour") }
         item {
             LazyRow(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(Tint.entries) { shade ->
@@ -217,8 +243,39 @@ fun OptionsScreen(model: AppModel) {
                 }
             }
         }
-        item { Choice("Home screen", "") { model.open(Page.HomeRows) } }
-        item { Heading("Library") }
+    }
+}
+
+@Composable
+private fun Connections(model: AppModel) {
+    val choices by model.graph.settings.choices.collectAsStateWithLifecycle()
+    val crate by model.graph.crate.server.collectAsStateWithLifecycle()
+    val extras by model.graph.crate.extras.collectAsStateWithLifecycle()
+    val diaries by model.graph.diaries.connected.collectAsStateWithLifecycle()
+    LazyColumn(Modifier.fillMaxSize()) {
+        item { Choice("Crate server", if (crate == null) "Not connected" else "Connected") { model.open(Page.Crate) } }
+        if (extras.upgrades) item { Choice("FLAC upgrades", "For songs from YouTube") { model.open(Page.Upgrades) } }
+        item {
+            Choice("Scrobbling", if (diaries.isEmpty()) "ListenBrainz, Last.fm" else diaries.keys.joinToString(" and ") { it.label }) { model.open(Page.Diary) }
+        }
+        item {
+            Toggle("Find missing lyrics", "Sends song and artist names to lrclib.net", choices.findLyrics) { on ->
+                model.graph.settings.change { it.copy(findLyrics = on) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Account(model: AppModel) {
+    val session by model.graph.session.collectAsStateWithLifecycle()
+    val choices by model.graph.settings.choices.collectAsStateWithLifecycle()
+    val sync by model.graph.sync.state.collectAsStateWithLifecycle()
+    val catalog by model.catalog.collectAsStateWithLifecycle()
+    val accounts by model.graph.accounts.collectAsStateWithLifecycle()
+    var leaving by remember { mutableStateOf(false) }
+    val unsent = model.graph.store.collectAsStateWithLifecycle().value?.waiting?.collectAsStateWithLifecycle()?.value
+    LazyColumn(Modifier.fillMaxSize()) {
         item {
             val about = when {
                 sync.running -> "Syncing now"
@@ -228,34 +285,15 @@ fun OptionsScreen(model: AppModel) {
             }
             Choice("Sync now", about) { model.sync(everything = true) }
         }
-        item { Choice("Library stats", "") { model.open(Page.Figures) } }
-        item { Choice("Downloads", "") { model.open(Page.Downloads) } }
-        if (choices.skipped.isNotEmpty()) item { Choice("Left out of shuffle", songs(choices.skipped.size)) { model.open(Page.Skipped) } }
-        item {
-            val crate by model.graph.crate.server.collectAsStateWithLifecycle()
-            Choice("Crate server", if (crate == null) "Not connected" else "Connected") { model.open(Page.Crate) }
-        }
-        item {
-            val extras by model.graph.crate.extras.collectAsStateWithLifecycle()
-            if (extras.upgrades) Choice("FLAC upgrades", "For songs from YouTube") { model.open(Page.Upgrades) }
-        }
-        item {
-            val diaries by model.graph.diaries.connected.collectAsStateWithLifecycle()
-            Choice("Scrobbling", if (diaries.isEmpty()) "ListenBrainz, Last.fm" else diaries.keys.joinToString(" and ") { it.label }) { model.open(Page.Diary) }
-        }
-        item { Heading(if (accounts.size > 1) "Servers" else "Account") }
-        if (accounts.size > 1) items(accounts, key = { "s${it.key}" }) { account ->
-            Server(account.session, account.session == session) { model.switchTo(account) }
+        if (accounts.size > 1) {
+            item { Heading("Servers") }
+            items(accounts, key = { "s${it.key}" }) { account ->
+                Server(account.session, account.session == session) { model.switchTo(account) }
+            }
         }
         item { Choice("Add a server", "", model::addServer) }
         item { Choice("Sign out", "${session?.userName.orEmpty()} on ${session?.serverName.orEmpty()}") { leaving = true } }
-        item { Heading("About") }
-        item { Update(model.graph.updates) }
-        item {
-            Toggle("Check for updates", "Daily, from GitHub", choices.updates) { on ->
-                model.graph.settings.change { it.copy(updates = on) }
-            }
-        }
+        item { Heading("Backup") }
         item {
             val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { it?.let(model::backUp) }
             Choice("Back up", "Settings, lists and history. No passwords.") {
@@ -274,11 +312,49 @@ fun OptionsScreen(model: AppModel) {
                 open.launch(arrayOf("*/*"))
             }
         }
-        item { Label("crate ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", Modifier.padding(16.dp), 14.sp, color = Muted) }
     }
     if (leaving) SignOut(unsent?.isEmpty == false) { yes, erase ->
         leaving = false
         if (yes) model.signOut(erase)
+    }
+}
+
+/** What a finger does where no button says so. */
+@Composable
+fun GesturesScreen(model: AppModel) = LazyColumn(Modifier.fillMaxSize().statusBarsPadding(), contentPadding = PaddingValues(bottom = 24.dp)) {
+    item { TopBar("Gestures", model::back) }
+    item { Heading("In a list") }
+    item { Gesture("Swipe a song right", "Adds it to the queue") }
+    item { Gesture("Swipe a song left", "Plays it next") }
+    item { Gesture("Hold a song, album or artist", "Opens its menu") }
+    item { Heading("In the player") }
+    item { Gesture("Swipe the cover sideways", "Next or previous song") }
+    item { Gesture("Swipe the cover down", "Closes the player") }
+    item { Gesture("Double-tap a side of the cover", "Back or forward 10 seconds") }
+    item { Gesture("Tap the song’s length", "Shows the time left") }
+    item { Gesture("Tap a line of the lyrics", "Plays from there") }
+}
+
+@Composable
+private fun Gesture(what: String, does: String) = Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 9.dp)) {
+    Label(what, weight = FontWeight.SemiBold, lines = 2)
+    Label(does, size = 14.sp, color = Muted)
+}
+
+/** The last copy of every playlist that is gone. */
+@Composable
+fun DeletedScreen(model: AppModel) {
+    val catalog by model.catalog.collectAsStateWithLifecycle()
+    val gone = remember(catalog?.playlists) { model.graph.store.value?.deletedPlaylists().orEmpty() }
+    val format = remember { DateFormat.getDateInstance(DateFormat.MEDIUM) }
+    LazyColumn(Modifier.fillMaxSize().statusBarsPadding(), contentPadding = PaddingValues(bottom = 24.dp)) {
+        item { TopBar("Deleted playlists", model::back) }
+        if (gone.isEmpty()) item { Message("No deleted playlists") }
+        items(gone, key = { it.playlistId }) { copy ->
+            Line(copy.name, "${songs(copy.songIds.size)}, ${format.format(Date(copy.at))}", { model.bringBack(copy) }, end = {
+                Label("Restore", Modifier.padding(end = 16.dp), 14.5.sp, FontWeight.SemiBold)
+            }) { Mosaic(copy.songIds.mapNotNull { catalog?.song(it) }) }
+        }
     }
 }
 

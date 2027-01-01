@@ -26,7 +26,7 @@ class ServersTest {
     @get:Rule
     val ui = createAndroidComposeRule<MainActivity>()
 
-    private fun settings(row: String) = ui.findSetting(row)
+    private fun settings(row: String) = ui.findSetting(SettingsPart.ACCOUNT, row)
 
     private fun playing(title: String) = ui.waitUntil("$title plays", 30_000) {
         ui.model.player.now.value?.let { it.isPlaying && it.song.title == title } == true

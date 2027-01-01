@@ -106,11 +106,26 @@ private fun BatchSheet(model: AppModel, batch: Batch) {
             if (batch.picked) model.selected = emptyList()
             close()
         }
-        SheetRow(R.drawable.ic_play_next, "Play next") { done(); model.player.playNext(batch.songs); model.say("Plays next") }
-        SheetRow(R.drawable.ic_queue, "Add to queue") { done(); model.player.addToQueue(batch.songs); model.say("Added to the queue") }
-        SheetRow(R.drawable.ic_add_to_playlist, "Add to playlist") { done(); model.adding = batch.songs }
-        SheetRow(R.drawable.ic_similar, "Play something like this") { done(); model.moreLikeThese(batch.name, batch.songs) }
         val choices by model.graph.settings.choices.collectAsStateWithLifecycle()
+        val copies by model.graph.downloads.copies.collectAsStateWithLifecycle()
+        var more by remember { mutableStateOf(false) }
+        if (!more) {
+            SheetRow(R.drawable.ic_play_next, "Play next") { done(); model.player.playNext(batch.songs); model.say("Plays next") }
+            SheetRow(R.drawable.ic_queue, "Add to queue") { done(); model.player.addToQueue(batch.songs); model.say("Added to the queue") }
+            if (!batch.onPage) {
+                SheetRow(R.drawable.ic_add_to_playlist, "Add to playlist") { done(); model.adding = batch.songs }
+                val missing = batch.songs.filter { !it.isVideo && copies[it.id]?.state != PhoneCopy.State.DONE }
+                if (missing.isNotEmpty()) {
+                    SheetRow(R.drawable.ic_download, "Download", size(missing.sumOf { it.sizeBytes })) { done(); model.download(missing) }
+                }
+                batch.songs.map { it.albumArtist }.distinct().singleOrNull()?.takeIf { !batch.picked }?.let { artist ->
+                    SheetRow(R.drawable.ic_artist, "Go to artist", artist.take(24)) { close(); model.open(Page.OfArtist(artist)) }
+                }
+                SheetRow(R.drawable.ic_more, "More") { more = true }
+                return@Sheet
+            }
+        }
+        SheetRow(R.drawable.ic_similar, "Play similar songs") { done(); model.moreLikeThese(batch.name, batch.songs) }
         val ids = batch.songs.filterNot { it.isVideo }.mapTo(mutableSetOf()) { it.id }
         if (ids.isNotEmpty()) {
             val left = choices.skipped.containsAll(ids)
@@ -120,16 +135,8 @@ private fun BatchSheet(model: AppModel, batch: Batch) {
                 model.say(if (left) "Back in shuffle" else "Left out of shuffle")
             }
         }
-        batch.songs.map { it.albumArtist }.distinct().singleOrNull()?.takeIf { !batch.picked }?.let { artist ->
-            SheetRow(R.drawable.ic_artist, "Go to artist", artist.take(24)) { close(); model.open(Page.OfArtist(artist)) }
-        }
         batch.songs.map { it.albumId to it.album }.distinct().singleOrNull()?.let { (_, album) ->
             SheetRow(R.drawable.ic_share, "Share") { done(); model.shareText("${batch.songs.first().albumArtist} - $album") }
-        }
-        val copies by model.graph.downloads.copies.collectAsStateWithLifecycle()
-        val missing = batch.songs.filter { !it.isVideo && copies[it.id]?.state != PhoneCopy.State.DONE }
-        if (missing.isNotEmpty()) {
-            SheetRow(R.drawable.ic_download, "Download", size(missing.sumOf { it.sizeBytes })) { done(); model.download(missing) }
         }
     }
 }
@@ -154,27 +161,22 @@ private fun SongMenuSheet(model: AppModel) {
                 color = if (song.favourite) Accent else Paper,
             )
         }
+        var more by remember(menu) { mutableStateOf(false) }
         Column(Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState())) {
+            if (more) {
+                MoreForSong(model, song, close)
+                return@Column
+            }
             SheetRow(R.drawable.ic_play_next, "Play next") { close(); model.player.playNext(listOf(song)); model.say("Plays next") }
             SheetRow(R.drawable.ic_queue, "Add to queue") { close(); model.player.addToQueue(listOf(song)); model.say("Added to the queue") }
             SheetRow(R.drawable.ic_add_to_playlist, "Add to playlist") { close(); model.adding = listOf(song) }
-            if (!song.isVideo) SheetRow(R.drawable.ic_similar, "Play more like this") { close(); model.moreLike(song) }
-            SheetRow(R.drawable.ic_check, "Select several") { close(); model.select(song) }
-            if (!song.isVideo) {
-                val choices by model.graph.settings.choices.collectAsStateWithLifecycle()
-                val skipped = song.id in choices.skipped
-                SheetRow(R.drawable.ic_shuffle, if (skipped) "Include in shuffle" else "Leave out of shuffle") {
-                    close()
-                    model.graph.settings.change { it.copy(skipped = if (skipped) it.skipped - song.id else it.skipped + song.id) }
-                    model.say(if (skipped) "Back in shuffle" else "Left out of shuffle")
-                }
-            }
             if (menu.playlistId != null) {
                 SheetRow(R.drawable.ic_close, "Remove from this playlist") { close(); model.removeFrom(menu.playlistId, menu.index, song.id) }
             }
             if (song.isVideo) {
                 SheetRow(R.drawable.ic_plus, "Keep in my library") { close(); model.keepVideo(song) }
                 SheetRow(R.drawable.ic_download, "Keep and download") { close(); model.keepVideo(song, download = true) }
+                SheetRow(R.drawable.ic_check, "Select several") { close(); model.select(song) }
                 return@Column
             }
             if (copies.has(song)) {
@@ -189,14 +191,30 @@ private fun SongMenuSheet(model: AppModel) {
             val album = catalog?.album(song.albumId) ?: Album(song.albumId, song.album, song.albumArtist, coverId = song.coverId)
             SheetRow(R.drawable.ic_album, "Go to album", song.album.take(24)) { model.open(Page.OfAlbum(album)) }
             SheetRow(R.drawable.ic_artist, "Go to artist", song.albumArtist.take(24)) { model.open(Page.OfArtist(song.albumArtist)) }
-            // The genre is the album's, which is what its page is made from.
-            catalog?.genres?.firstOrNull { genre -> genre.albums.any { it.id == song.albumId } }?.let { genre ->
-                SheetRow(R.drawable.ic_album, "Go to genre", genre.name.take(24)) { model.open(Page.OfGenre(genre.name)) }
-            }
-            SheetRow(R.drawable.ic_share, "Share") { close(); model.share(song) }
-            SheetRow(R.drawable.ic_info, "Details", song.format?.uppercase().orEmpty()) { close(); model.details = song }
+            SheetRow(R.drawable.ic_more, "More") { more = true }
         }
     }
+}
+
+/** What is wanted once in a while. */
+@Composable
+private fun MoreForSong(model: AppModel, song: Song, close: () -> Unit) {
+    val catalog by model.catalog.collectAsStateWithLifecycle()
+    val choices by model.graph.settings.choices.collectAsStateWithLifecycle()
+    SheetRow(R.drawable.ic_similar, "Play similar songs") { close(); model.moreLike(song) }
+    SheetRow(R.drawable.ic_check, "Select several") { close(); model.select(song) }
+    val skipped = song.id in choices.skipped
+    SheetRow(R.drawable.ic_shuffle, if (skipped) "Include in shuffle" else "Leave out of shuffle") {
+        close()
+        model.graph.settings.change { it.copy(skipped = if (skipped) it.skipped - song.id else it.skipped + song.id) }
+        model.say(if (skipped) "Back in shuffle" else "Left out of shuffle")
+    }
+    // The genre is the album's, which is what its page is made from.
+    catalog?.genres?.firstOrNull { genre -> genre.albums.any { it.id == song.albumId } }?.let { genre ->
+        SheetRow(R.drawable.ic_album, "Go to genre", genre.name.take(24)) { model.open(Page.OfGenre(genre.name)) }
+    }
+    SheetRow(R.drawable.ic_share, "Share") { close(); model.share(song) }
+    SheetRow(R.drawable.ic_info, "Details", song.format?.uppercase().orEmpty()) { close(); model.details = song }
 }
 
 /** The song's file and its history, to read. */

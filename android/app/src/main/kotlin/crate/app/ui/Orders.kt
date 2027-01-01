@@ -3,9 +3,12 @@ package crate.app.ui
 import crate.core.ArtistOrder
 import crate.core.ListOrder
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -16,6 +19,7 @@ import crate.app.R
 import crate.app.Shelf
 import crate.app.data.Choices
 import crate.core.AlbumOrder
+import crate.core.albumFilters
 import crate.core.SongOrder
 
 internal val Choices.album get() = AlbumOrder.entries.find { it.name == albumOrder } ?: AlbumOrder.NAME
@@ -50,10 +54,21 @@ fun OrderSheet(model: AppModel) {
                 }
             }
         } else {
-            AlbumOrder.entries.forEach { order ->
-                OrderRow(order.label, order == choices.album) {
-                    model.ordering = false
-                    model.graph.settings.change { it.copy(albumOrder = order.name) }
+            val catalog by model.catalog.collectAsStateWithLifecycle()
+            val filters = remember(catalog) { catalog?.albumFilters().orEmpty() }
+            LazyColumn(Modifier.heightIn(max = 520.dp)) {
+                items(AlbumOrder.entries) { order ->
+                    OrderRow(order.label, order == choices.album) {
+                        model.ordering = false
+                        model.graph.settings.change { it.copy(albumOrder = order.name) }
+                    }
+                }
+                item { Heading("Show") }
+                items(filters) { filter ->
+                    OrderRow(filter.label, filter == model.albumFilter) {
+                        model.ordering = false
+                        model.albumFilter = filter
+                    }
                 }
             }
         }

@@ -29,9 +29,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import crate.app.AppModel
-import crate.app.Batch
 import crate.app.Page
-import crate.app.R
 import crate.core.Catalog
 import crate.core.Lasting
 import crate.core.Listened
@@ -51,11 +49,18 @@ fun SmartScreen(model: AppModel, id: String) {
     val rules = choices.smart.find { it.id == id }
     // Playing changes what the rules would pick, and the list should not move under someone's thumb.
     val songs = remember(rules, catalog == null) { if (rules == null) emptyList() else catalog?.filled(rules, System.currentTimeMillis()).orEmpty() }
-    Column(Modifier.fillMaxSize().statusBarsPadding()) {
-        TopBar(rules?.name.orEmpty(), model::back) {
-            if (songs.isNotEmpty()) IconButton(R.drawable.ic_more, "More for ${rules?.name}", { model.batch = Batch(rules?.name.orEmpty(), songs) })
+    if (rules == null) {
+        Column(Modifier.fillMaxSize().statusBarsPadding()) {
+            TopBar("", model::back)
+            Message("Playlist not found")
         }
-        if (rules == null) return@Column Message("Playlist not found")
+        return
+    }
+    SongsOf(model, songs, rules.name) {
+        SongsHeader(
+            model, rules.name, songs.firstNotNullOfOrNull { it.coverId }, listOf(songs(songs.size) + ", automatic", if (songs.isEmpty()) "" else length(songs)), songs,
+            { model.player.shuffled(songs, rules.name) }, { model.player.play(songs, 0, rules.name) }, "Play ${rules.name}",
+        ) { DownloadButton(model, rules.name, songs, copies) }
         Row(Modifier.padding(horizontal = 4.dp)) {
             TextButton({ model.open(Page.Rules(id)) }) { Label("Edit rules", weight = FontWeight.SemiBold, color = Accent) }
             // What the rules pick today, kept as a playlist on the server.
@@ -63,11 +68,7 @@ fun SmartScreen(model: AppModel, id: String) {
                 Label("Save as playlist", weight = FontWeight.SemiBold, color = Muted)
             }
         }
-        if (songs.isEmpty()) return@Column Message("No matching songs")
-        Actions({ model.player.shuffled(songs, rules.name) }, { model.player.play(songs, 0, rules.name) }, "Play ${rules.name}") {
-            DownloadButton(model, rules.name, songs, copies)
-        }
-        SongsOf(model, songs, rules.name)
+        if (songs.isEmpty()) Message("No matching songs")
     }
 }
 

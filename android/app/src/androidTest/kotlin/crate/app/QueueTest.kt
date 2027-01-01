@@ -1,0 +1,246 @@
+package crate.app
+
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextClearance
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeRight
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import crate.core.Similar
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/** What comes next, and how it got there. */
+@RunWith(AndroidJUnit4::class)
+class QueueTest {
+    @get:Rule
+    val ui = createAndroidComposeRule<MainActivity>()
+
+    private val graph get() = ui.model.graph
+
+    @Test
+    fun aSongTakenOffTheQueueComesBack() {
+        ui.waitFor(hasTestTag("tab-Home"), 30_000)
+        ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }
+        val songs = ui.model.catalog.value!!.songs.take(4)
+        fun queued() = ui.model.player.queue.value.entries.map { it.song.id }
+        ui.runOnUiThread { ui.model.player.play(songs, 0, "test") }
+        ui.waitUntil("four queued", 20_000) { queued() == songs.map { it.id } }
+        ui.runOnUiThread { ui.model.player.toggle() }
+        ui.runOnUiThread { ui.model.unqueue(ui.model.player.queue.value.entries[2]) }
+        ui.waitUntil("one less", 10_000) { queued().size == 3 }
+        ui.runOnUiThread { ui.model.undo() }
+        ui.waitUntil("back in its place", 10_000) { queued() == songs.map { it.id } }
+    }
+
+    @Test
+    fun theQueueSaysHowMuchIsToCome() {
+        ui.waitFor(hasTestTag("tab-Home"), 30_000)
+        ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }
+        val songs = ui.model.catalog.value!!.songs.take(4)
+        ui.runOnUiThread { ui.model.player.play(songs, 0, "test") }
+        ui.waitUntil("all queued", 20_000) { ui.model.player.queue.value.upcoming.size == 3 }
+        ui.runOnUiThread { ui.model.player.toggle() }
+        ui.runOnUiThread { ui.model.playerOpen = true; ui.model.queueOpen = true }
+        ui.waitFor(hasText("3 songs left, ", substring = true), 10_000)
+    }
+
+    @Test
+    fun aClearedQueueComesBack() {
+        ui.waitFor(hasTestTag("tab-Home"), 30_000)
+        ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }
+        val songs = ui.model.catalog.value!!.songs.take(4)
+        fun queued() = ui.model.player.queue.value.entries.map { it.song.id }
+        ui.runOnUiThread { ui.model.player.play(songs, 0, "test") }
+        ui.waitUntil("four queued", 20_000) { queued() == songs.map { it.id } }
+        ui.runOnUiThread { ui.model.player.toggle() }
+        ui.runOnUiThread { ui.model.clearQueue() }
+        ui.waitUntil("only the playing one", 10_000) { queued() == listOf(songs[0].id) }
+        ui.runOnUiThread { ui.model.undo() }
+        ui.waitUntil("all back", 10_000) { queued() == songs.map { it.id } }
+    }
+
+    @Test
+    fun aWholeAlbumGoesOntoTheQueue() {
+        ui.waitFor(hasTestTag("tab-Home"), 30_000)
+        ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }
+        val all = ui.model.catalog.value!!
+        val tide = all.albums.first { it.name == "Low Tide" }
+        val first = all.songs.first { it.album == "Paper Moons" }
+        ui.runOnUiThread { ui.model.player.play(listOf(first), 0, "One song") }
+        ui.waitUntil("it plays", 20_000) { ui.model.player.now.value?.song?.id == first.id }
+        ui.runOnUiThread { ui.model.open(Page.OfAlbum(tide)) }
+        ui.tapButton("More for Low Tide")
+        ui.tapText("Add to queue")
+        val wanted = listOf(first.id) + all.songsOf(tide).map { it.id }
+        ui.waitUntil("the album is queued", 10_000) { ui.model.player.queue.value.entries.map { it.song.id } == wanted }
+        val swiped = all.songsOf(tide)[1]
+        ui.onAllNodes(hasText(swiped.title) and hasClickAction()).onFirst().performTouchInput { swipeRight() }
+        ui.waitUntil("the swiped song is queued", 10_000) { ui.model.player.queue.value.entries.map { it.song.id } == wanted + swiped.id }
+        // Two songs picked one by one go onto the queue together.
+        val third = all.songsOf(tide)[2]
+        ui.tapButton("More for ${swiped.title}")
+        ui.tapText("Select several")
+        ui.onAllNodes(hasText(third.title) and hasClickAction()).onFirst().performClick()
+        ui.waitFor(hasText("2 selected"))
+        ui.tapButton("What to do with them")
+        ui.tapText("Add to queue")
+        ui.waitUntil("both are queued", 10_000) {
+            ui.model.player.queue.value.entries.map { it.song.id } == wanted + swiped.id + swiped.id + third.id && ui.model.selected.isEmpty()
+        }
+        ui.runOnUiThread { ui.model.player.toggle() }
+    }
+
+    @Test
+    fun musicGoesOnWhenAskedTo() {
+        ui.waitFor(hasTestTag("tab-Home"), 30_000)
+        ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }
+        val song = ui.model.catalog.value!!.songs.first { it.album == "Paper Moons" }
+        graph.settings.change { it.copy(goOn = true) }
+        try {
+            ui.runOnUiThread { ui.model.player.play(listOf(song), 0, "One song") }
+            // What an earlier test left playing gets similar songs too, the moment the setting is on.
+            ui.waitUntil("more songs", 30_000) {
+                ui.model.player.queue.value.entries.let { it.size > 1 && it.first().song.id == song.id }
+            }
+            val more = ui.model.player.queue.value.entries.drop(1)
+            assertTrue(more.all { it.from == "Similar songs" && it.song.id != song.id })
+            ui.waitUntil("the next one plays", 20_000) { ui.model.player.now.value?.song?.id == more.first().song.id }
+        } finally {
+            graph.settings.change { it.copy(goOn = false) }
+            ui.runOnUiThread { ui.model.player.toggle() }
+        }
+    }
+
+    @Test
+    fun moreLikeASongFillsTheQueue() {
+        ui.waitFor(hasTestTag("tab-Home"), 30_000)
+        ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }
+        val song = ui.model.catalog.value!!.songs.first { it.album == "Field Notes" }
+        ui.runOnUiThread { ui.model.moreLike(song) }
+        try {
+            ui.waitUntil("a queue that starts with it", 30_000) {
+                ui.model.player.queue.value.entries.let { it.size > 1 && it.first().song.id == song.id && it[1].from == "Like ${song.title}" }
+            }
+        } catch (e: Throwable) {
+            val queue = ui.model.player.queue.value
+            throw AssertionError(
+                "wanted ${song.title}, noServer=${graph.sync.state.value.noServer}, index=${queue.index}, size=${queue.entries.size}, " +
+                    "queue=${queue.entries.take(3).map { "${it.song.title} from ${it.from}" }}", e,
+            )
+        }
+        ui.runOnUiThread { ui.model.player.toggle() }
+    }
+
+    @Test
+    fun moreLikeThePlayingSongLeavesWhatWasPlayedBehind() {
+        ui.waitFor(hasTestTag("tab-Home"), 30_000)
+        ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }
+        val songs = ui.model.catalog.value!!.songs
+        ui.runOnUiThread { ui.model.player.shuffled(songs, "test") }
+        ui.waitUntil("all queued", 20_000) { ui.model.player.queue.value.entries.size == songs.size }
+        ui.runOnUiThread { ui.model.player.toggle() }
+        // By an artist with more songs: after a shuffle some places hold a song that nothing is like.
+        val at = ui.model.player.queue.value.entries.withIndex().filter { it.value.song.artist == "Ada Finch" }[1].index
+        ui.runOnUiThread { ui.model.player.jumpTo(ui.model.player.queue.value.entries[at]) }
+        ui.waitUntil("further on", 10_000) { ui.model.player.queue.value.index == at }
+        ui.runOnUiThread { ui.model.player.toggle() }
+        val playing = ui.model.player.queue.value.entries[at].song
+        ui.waitUntil("it is the playing one", 10_000) { ui.model.player.now.value?.song?.id == playing.id }
+        ui.runOnUiThread { ui.model.moreLike(playing) }
+        try {
+            ui.waitUntil("more like it", 30_000) {
+                ui.model.player.queue.value.upcoming.firstOrNull()?.from == "Like ${playing.title}"
+            }
+        } catch (e: Throwable) {
+            val queue = ui.model.player.queue.value
+            throw AssertionError(
+                "asked for ${playing.title}, now=${ui.model.player.now.value?.song?.title}, index=${queue.index}, " +
+                    "queue=${queue.entries.map { "${it.song.title} from ${it.from}" }}", e,
+            )
+        }
+        Thread.sleep(1_000)
+        assertTrue(ui.model.player.queue.value.upcoming.all { it.from == "Like ${playing.title}" })
+    }
+
+    @Test
+    fun somethingLikeAnAlbumIsOtherMusic() {
+        ui.waitFor(hasTestTag("tab-Home"), 30_000)
+        ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }
+        // The test library has no genres and repeats its titles, so only a part of an album leaves something alike.
+        val album = ui.model.catalog.value!!.songs.filter { it.album == "Field Notes" }.take(1)
+        // Without its server the app offers only downloaded songs, and these are not.
+        ui.waitUntil("the server answers", 60_000) { !graph.sync.state.value.noServer }
+        ui.runOnUiThread { ui.model.moreLikeThese("Field Notes", album) }
+        // A note is gone again long before the wait gives up, so each one is kept.
+        val notes = mutableSetOf<String>()
+        try {
+            ui.waitUntil("a queue of other songs", 30_000) {
+                ui.model.note?.text?.let(notes::add)
+                val queue = ui.model.player.queue.value.entries
+                queue.firstOrNull()?.from == "Like Field Notes" && queue.none { entry -> album.any { it.id == entry.song.id } }
+            }
+        } catch (e: Throwable) {
+            val queue = ui.model.player.queue.value
+            val songs = ui.model.catalog.value!!.songs
+            throw AssertionError(
+                "notes=$notes, fits=${Similar.pick(ui.model.catalog.value!!, album, emptyList(), 40, emptySet()).size}, asked for ${album.map { "${it.title} by ${it.albumArtist}" }}, noServer=${graph.sync.state.value.noServer}, " +
+                    "songs=${songs.size}, loose=${songs.filter { it.loose }.map { "${it.title}/${it.albumId}" }}, index=${queue.index}, " +
+                    "queue=${queue.entries.map { "${it.song.title} by ${it.song.albumArtist} from ${it.from}" }}", e,
+            )
+        }
+        ui.runOnUiThread { ui.model.player.toggle() }
+    }
+
+    @Test
+    fun albumsAreShuffledWhole() {
+        ui.waitFor(hasTestTag("tab-Home"), 30_000)
+        ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }
+        val library = ui.model.catalog.value!!
+        ui.runOnUiThread { ui.model.shuffleAlbums(library) }
+        ui.waitUntil("every album, each in one piece", 30_000) {
+            val queue = ui.model.player.queue.value.entries
+            val runs = queue.map { it.song.albumId }.fold(listOf<String>()) { runs, id -> if (runs.lastOrNull() == id) runs else runs + id }
+            queue.firstOrNull()?.from == "Albums, shuffled" && runs.size == runs.distinct().size && runs.size > 1
+        }
+        ui.runOnUiThread { ui.model.player.toggle() }
+    }
+
+    @Test
+    fun theIconShortcutShufflesEverything() {
+        ui.waitFor(hasTestTag("tab-Home"), 30_000)
+        ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }
+        val songs = ui.model.catalog.value!!.songs.size
+        ui.runOnUiThread { ui.model.shuffleEverything(favourites = false) }
+        ui.waitUntil("everything, shuffled", 30_000) {
+            ui.model.player.queue.value.entries.let { it.size == songs && it.first().from == "Everything" }
+        }
+        ui.runOnUiThread { ui.model.player.toggle() }
+    }
+
+    @Test
+    fun aSongSwipedLeftPlaysNext() {
+        ui.waitFor(hasTestTag("tab-Home"), 30_000)
+        ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }
+        val songs = ui.model.catalog.value!!.songs
+        val part = songs.first { it.album == "Continuous" && it.title == "Part 3" }
+        ui.runOnUiThread { ui.model.player.play(songs.filter { it.album == "Paper Moons" }, 0, "test") }
+        ui.waitUntil("it plays", 20_000) { ui.model.player.now.value?.song?.album == "Paper Moons" }
+        ui.runOnUiThread { ui.model.player.toggle() }
+        ui.tapTab("Search")
+        ui.onNodeWithContentDescription("Search your music").performTextInput("part 3")
+        ui.waitFor(hasText("Part 3") and hasClickAction(), 10_000)
+        ui.onAllNodes(hasText("Part 3") and hasClickAction()).onFirst().performTouchInput { swipeLeft() }
+        ui.waitUntil("it is next", 10_000) { ui.model.player.queue.value.upcoming.firstOrNull()?.song?.id == part.id }
+        ui.onNodeWithContentDescription("Search your music").performTextClearance()
+    }
+}

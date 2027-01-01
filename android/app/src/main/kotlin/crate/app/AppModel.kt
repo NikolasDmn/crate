@@ -81,6 +81,9 @@ sealed interface Page {
     /** What was listened to on this phone. */
     data object History : Page
     data object Options : Page
+    data class OfSettings(val part: SettingsPart) : Page
+    data object Gestures : Page
+    data object Deleted : Page
     data object Crate : Page
     data object Diary : Page
     data object Upgrades : Page
@@ -88,7 +91,12 @@ sealed interface Page {
 }
 
 enum class Shelf(val label: String) {
-    PLAYLISTS("Playlists"), ALBUMS("Albums"), ARTISTS("Artists"), SONGS("Songs"), GENRES("Genres")
+    PLAYLISTS("Playlists"), ALBUMS("Albums"), ARTISTS("Artists"), SONGS("Songs"), GENRES("Genres"), DECADES("Decades")
+}
+
+/** The pages that the settings are divided into. */
+enum class SettingsPart(val title: String) {
+    PLAYING("Playing and sound"), LOOK("Look"), CONNECTIONS("Connections"), ACCOUNT("Account and backup")
 }
 
 
@@ -102,6 +110,8 @@ data class Batch(
     val coverId: String? = songs.firstNotNullOfOrNull { it.coverId },
     /** Picked one by one. The picking ends once something was done with them. */
     val picked: Boolean = false,
+    /** Opened from the album's own page, which already has buttons for half of it. */
+    val onPage: Boolean = false,
 )
 
 /** A short message at the bottom, with a way back when there is one. */
@@ -122,6 +132,7 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
     var playerOpen by mutableStateOf(false)
     var queueOpen by mutableStateOf(false)
     var lyricsOpen by mutableStateOf(false)
+    var soundOpen by mutableStateOf(false)
     var menu by mutableStateOf<SongMenu?>(null)
 
     var batch by mutableStateOf<Batch?>(null)
@@ -142,10 +153,11 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
 
     /** Whether the choice of orders is on screen. */
     var ordering by mutableStateOf(false)
+    /** Whether the library's own menu is on screen. */
+    var libraryMenu by mutableStateOf(false)
     var onlyOnPhone by mutableStateOf(false)
     /** Which albums the library shows, until the app is closed. */
     var albumFilter by mutableStateOf<AlbumFilter>(AlbumFilter.All)
-    var filtering by mutableStateOf(false)
     var typed by mutableStateOf("")
 
     var note by mutableStateOf<Note?>(null)
@@ -243,6 +255,7 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
         playerOpen = false
         queueOpen = false
         lyricsOpen = false
+        soundOpen = false
     }
 
     /** False when there is nothing left to go back from. */
@@ -250,6 +263,7 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
 
     fun back() {
         when {
+            soundOpen -> soundOpen = false
             lyricsOpen -> lyricsOpen = false
             queueOpen -> queueOpen = false
             playerOpen -> playerOpen = false

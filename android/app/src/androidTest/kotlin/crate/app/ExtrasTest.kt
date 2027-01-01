@@ -65,7 +65,7 @@ class ExtrasTest {
 
         // A song from YouTube that is played a lot by now. Asking for its FLAC ends at the stand-in for Lidarr.
         URL("http://10.0.2.2:8124/test/upgrade?video=video000002").readText()
-        ui.findSetting("FLAC upgrades")
+        ui.findSetting(SettingsPart.CONNECTIONS, "FLAC upgrades")
         ui.tapText("FLAC upgrades")
         ui.waitFor(hasText("Get FLAC"), 20_000)
         ui.shot("28-upgrades")

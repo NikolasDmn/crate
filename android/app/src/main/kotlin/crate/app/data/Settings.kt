@@ -77,8 +77,10 @@ data class Choices(
     val skipSilence: Boolean = false,
     /** The same sound in both ears. */
     val mono: Boolean = false,
-    /** Rows of the first page that were turned off, by name. */
+    /** Rows of the first page that were turned off, by name, until [rows] took over. */
     val hiddenRows: Set<String> = emptySet(),
+    /** The rows that the first page shows, by name. Null until someone picks them. */
+    val rows: Set<String>? = null,
     /** Looks for Chromecast devices. Off until asked for. */
     val cast: Boolean = false,
     /** Asks GitHub once a day whether there is a newer build of this app. */

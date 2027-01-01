@@ -76,7 +76,11 @@ adb shell wm density reset
 adb shell am force-stop "$app"
 run CastTest
 run DiaryTest
-run AheadTest
+# One test leaves its queue and settings for the next, so a process holds only what belongs together.
+for group in AheadTest QueueTest PlayerTest LibraryTest; do
+  adb shell am force-stop "$app"
+  run "$group"
+done
 adb shell am force-stop "$app"
 python3 -m http.server 8001 --directory app/build/outputs/apk >/dev/null 2>&1 &
 web=$!
@@ -97,4 +101,7 @@ grep -q "^OK (" "$out/TabletTest.txt"
 grep -q "^OK (" "$out/CastTest.txt"
 grep -q "^OK (" "$out/DiaryTest.txt"
 grep -q "^OK (" "$out/AheadTest.txt"
+grep -q "^OK (" "$out/QueueTest.txt"
+grep -q "^OK (" "$out/PlayerTest.txt"
+grep -q "^OK (" "$out/LibraryTest.txt"
 grep -q "^OK (" "$out/UpdateTest.txt"
