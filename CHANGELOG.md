@@ -8,6 +8,9 @@ All notable changes to this project are documented here. Format follows
 
 ### Added
 
+- Android Auto starts with "Shuffle all" and what was played last, groups its lists
+  under headings, finds artists, has shuffle and repeat on the playing screen, and
+  offers only what is on the phone when there is no connection.
 - Every extra has a switch on the web page: YouTube, swapping for library copies,
   Maloja, Lidarr, daily mixes and Discord. What a server already uses stays on.
 - `python3 -m crate.ytdlp_update undo` takes a yt-dlp update back.

@@ -1,5 +1,6 @@
 package crate.app.play
 
+import android.net.ConnectivityManager
 import androidx.media3.common.PlaybackException
 import crate.core.Listen
 import kotlinx.coroutines.Job
@@ -275,10 +276,12 @@ class PlaybackService : MediaLibraryService() {
         player.play()
     }
 
+    private val cars = mutableSetOf<MediaSession.ControllerInfo>()
+
     /** Puts a heart, and shuffle and repeat if wanted, on the notification and the lock screen. */
     private fun buttons() {
         val session = session ?: return
-        val modes = if (graph.settings.choices.value.notificationModes) (if (casting) queue.shuffled else player.shuffleModeEnabled) to player.repeatMode else null
+        val modes = if (graph.settings.choices.value.notificationModes || cars.isNotEmpty()) (if (casting) queue.shuffled else player.shuffleModeEnabled) to player.repeatMode else null
         val now = favouriteNow() to modes
         if (now == shown) return
         shown = now
@@ -557,9 +560,18 @@ class PlaybackService : MediaLibraryService() {
         }
 
         override fun onPostConnect(session: MediaSession, controller: MediaSession.ControllerInfo) {
+            // The car's playing screen has shuffle and repeat, whatever the notification is set to show.
+            if (session.isAutoCompanionController(controller) || session.isAutomotiveController(controller)) {
+                cars += controller
+                buttons()
+            }
             if (!session.isMediaNotificationController(controller)) return
             sharesQueue = true // what a new connection starts with
             announce(player.mediaItemCount)
+        }
+
+        override fun onDisconnected(session: MediaSession, controller: MediaSession.ControllerInfo) {
+            if (cars.remove(controller)) buttons()
         }
 
         override fun onAddMediaItems(
@@ -643,13 +655,31 @@ class PlaybackService : MediaLibraryService() {
         private fun CarLibrary.Pick.items(): List<MediaItem> =
             songs.mapIndexed { i, song -> queue.ready(song.toMediaItem(i.toDouble(), from)) }.let { if (shuffle) queue.mixed(it) else it }
 
+        // Without a connection only what is on the phone can play, so only that is offered.
+        private fun playableNow(all: Catalog): Catalog {
+            if (getSystemService(ConnectivityManager::class.java).activeNetwork != null) return all
+            val copies = graph.downloads.copies.value
+            val songs = all.songs.filter { copies.has(it) }
+            if (songs.isEmpty()) return all
+            val ids = songs.mapTo(HashSet()) { it.id }
+            val albums = songs.mapTo(HashSet()) { it.albumId }
+            return all.copy(
+                songs = songs,
+                albums = all.albums.filter { it.id in albums },
+                playlists = all.playlists.map { list -> list.copy(songIds = list.songIds.filter { it in ids }) },
+            )
+        }
+
         /** Answers once the library was read from the phone. Null when nobody is signed in. */
         private fun <T : Any> later(answer: suspend (CarLibrary?) -> T): ListenableFuture<T> {
             val future = SettableFuture.create<T>()
             scope.launch {
                 try {
                     val catalog = withTimeoutOrNull(8_000) { graph.store.value?.catalog?.filterNotNull()?.first() }
-                    future.set(answer(catalog?.let { CarLibrary(this@PlaybackService, it, graph.settings.choices.value.recent) }))
+                    future.set(answer(catalog?.let {
+                        val offered = withContext(Dispatchers.Default) { playableNow(it) }
+                        CarLibrary(this@PlaybackService, offered, graph.settings.choices.value.recent)
+                    }))
                 } catch (e: Exception) {
                     future.setException(e)
                     if (e is CancellationException) throw e

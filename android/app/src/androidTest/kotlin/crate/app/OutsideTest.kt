@@ -78,6 +78,8 @@ class OutsideTest {
         val root = main { browser.getLibraryRoot(null) }.wait().value!!
         val tabs = list(root.mediaId)
         assertEquals(listOf("Jump back in", "Playlists", "Albums", "Favourites"), tabs.map { it.mediaMetadata.title.toString() })
+        val first = list(tabs[0].mediaId)
+        assertEquals("Shuffle all", first.first().mediaMetadata.title.toString())
         val album = list(tabs[2].mediaId).single { it.mediaMetadata.title == "Continuous" }
         val cover = app.contentResolver.openInputStream(album.mediaMetadata.artworkUri!!)!!.use { BitmapFactory.decodeStream(it) }
         assertTrue("a real cover", cover.width > 100)
