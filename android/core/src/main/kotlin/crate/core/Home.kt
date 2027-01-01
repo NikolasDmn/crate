@@ -1,5 +1,7 @@
 package crate.core
 
+import java.time.Instant
+import java.time.ZoneOffset
 import kotlin.random.Random
 
 /** Songs picked from the library by how they were listened to. */
@@ -21,12 +23,16 @@ data class Home(
     val unheard: List<Album> = emptyList(),
     val artists: List<Artist> = emptyList(),
     val hearted: List<Album> = emptyList(),
+    /** Albums that came out this year or last, newest year first. */
+    val released: List<Album> = emptyList(),
 ) {
     companion object {
         private const val DAY = 24 * 3600_000L
         private const val ROW = 14
         private const val MIX = 100
         const val FEWEST = 3
+
+        private fun thisYear(now: Long) = Instant.ofEpochMilli(now).atZone(ZoneOffset.UTC).year
 
         /** [here] is false for songs that can't be played now. The picks with chance in them change once a day. */
         fun of(library: Catalog, now: Long, here: (Song) -> Boolean = { true }): Home {
@@ -56,6 +62,9 @@ data class Home(
             val byArtist = heard.groupBy { it.albumArtist.lowercase() }.mapValues { (_, mine) -> mine.sumOf { it.plays } }
             return Home(
                 mixes = mixes,
+                released = albums.map { it.album }.filter { (it.year ?: 0) in thisYear(now) - 1..thisYear(now) }
+                    .sortedWith(compareByDescending<Album> { it.year }.thenByDescending { it.added }).take(ROW)
+                    .takeIf { it.size >= FEWEST }.orEmpty(),
                 hearted = albums.filter { it.album.favourite }.map { it.album }.sortedBy { Catalog.sortName(it.name) },
                 played = row(albums.filter { it.last > 0 }.sortedByDescending { it.last }),
                 // The songs of a new library may still be on their way.
