@@ -98,7 +98,25 @@ class QueueTest {
         ui.waitUntil("both are queued", 10_000) {
             ui.model.player.queue.value.entries.map { it.song.id } == wanted + swiped.id + swiped.id + third.id && ui.model.selected.isEmpty()
         }
-        ui.runOnUiThread { ui.model.player.toggle() }
+        ui.runOnUiThread { ui.model.player.toggle(); ui.model.player.clearUpcoming() }
+    }
+
+    @Test
+    fun whatWasAddedByHandOutlivesTheAlbum() {
+        ui.waitFor(hasTestTag("tab-Home"), 30_000)
+        ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }
+        val songs = ui.model.catalog.value!!.songs.take(7).map { it.id }
+        val all = ui.model.catalog.value!!.songs.take(7)
+        fun queued() = ui.model.player.queue.value.entries.map { it.song.id }
+        ui.runOnUiThread { ui.model.player.play(all.take(2), 0, "first") }
+        ui.waitUntil("two queued", 20_000) { queued() == songs.take(2) }
+        ui.runOnUiThread { ui.model.player.toggle(); ui.model.player.addToQueue(all.subList(2, 4)) }
+        ui.waitUntil("two more by hand", 10_000) { queued().size == 4 }
+        ui.runOnUiThread { ui.model.player.play(all.subList(4, 7), 1, "second") }
+        // The second of the new ones plays, then the two that were added, then the last.
+        ui.waitUntil("they come along", 20_000) { queued() == listOf(songs[4], songs[5], songs[2], songs[3], songs[6]) }
+        assertTrue(ui.model.player.queue.value.let { it.index == 1 && it.upcoming.map { one -> one.added } == listOf(true, true, false) })
+        ui.runOnUiThread { ui.model.player.toggle(); ui.model.player.clearUpcoming() }
     }
 
     @Test
