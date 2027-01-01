@@ -360,7 +360,8 @@ class AccountsMiddleware:
             return await self.app(scope, receive, send)
         request = Request(scope)
         path = scope["path"]
-        if _cross_site(request):
+        # A guest's form carries no one's account, and some browsers hide where it was sent from.
+        if not path.startswith("/guest/") and _cross_site(request):
             return await JSONResponse({"detail": "cross-site request"}, 403)(scope, receive, send)
         if path in _PUBLIC or path.startswith(_PUBLIC_PREFIXES):
             return await self.app(scope, receive, send)

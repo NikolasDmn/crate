@@ -164,6 +164,8 @@ All notable changes to this project are documented here. Format follows
 
 ### Fixed
 
+- Guests can add songs when accounts are on. Their browser was refused as if the
+  form came from another site.
 - New songs could get a stranger's name as their artist: whatever MusicBrainz
   listed first replaced the real one. It may now only change the spelling.
 - An artist YouTube credits several times over is written once.
