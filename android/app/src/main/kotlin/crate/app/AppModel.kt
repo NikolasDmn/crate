@@ -174,7 +174,9 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
     fun shuffleQueue() {
         val before = player.queue.value.upcoming
         if (before.size < 2) return
-        player.reorder(before.shuffled())
+        // What was added by hand stays ahead of the rest, each mixed among its own.
+        val (added, rest) = before.partition { it.added }
+        player.reorder(added.shuffled() + rest.shuffled())
         say("Shuffled what’s next") { player.reorder(before) }
     }
 
