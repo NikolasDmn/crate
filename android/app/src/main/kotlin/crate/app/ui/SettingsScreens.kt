@@ -153,6 +153,11 @@ fun OptionsScreen(model: AppModel) {
             }
         }
         item {
+            Toggle("Find missing lyrics", "Sends song and artist names to lrclib.net", choices.findLyrics) { on ->
+                model.graph.settings.change { it.copy(findLyrics = on) }
+            }
+        }
+        item {
             Toggle(
                 "Save mobile data", "MP3 on mobile data. Breaks gapless albums.",
                 choices.smallOnMobile,

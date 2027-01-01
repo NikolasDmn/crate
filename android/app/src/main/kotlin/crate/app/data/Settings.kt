@@ -55,6 +55,8 @@ data class Choices(
     /** Which of the lyrics' text sizes is on. */
     val lyricsSize: Int = 1,
     /** Black in place of the dark grey behind everything. */
+    /** Asks lrclib.net for lyrics the music server does not have. Off until asked for. */
+    val findLyrics: Boolean = false,
     val black: Boolean = false,
     /** The highlight colour, by name. */
     val accent: String = "CORAL",

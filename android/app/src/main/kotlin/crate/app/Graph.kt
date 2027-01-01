@@ -1,5 +1,7 @@
 package crate.app
 
+import crate.core.ServerError
+import crate.core.LrcLib
 import crate.app.data.History
 import android.content.Context
 import android.net.ConnectivityManager
@@ -284,7 +286,17 @@ class Graph(context: Context) {
         if (isVideo(songId)) return@withContext emptyList()
         savedLyrics(songId, account)?.let { return@withContext it }
         val file = lyricsFile(songId, account)
-        val found = account(account)?.server?.lyrics(songId).orEmpty()
+        var found = account(account)?.server?.lyrics(songId).orEmpty()
+        if (found.isEmpty() && settings.choices.value.findLyrics) {
+            account(account)?.store?.catalog?.value?.song(songId)?.let { song ->
+                // A stranger's server being away is no fault of the person's.
+                found = try {
+                    LrcLib(http).lyrics(song)
+                } catch (e: ServerError) {
+                    emptyList()
+                }
+            }
+        }
         if (found.isNotEmpty()) {
             file.parentFile?.mkdirs()
             file.writeText(Json.encodeToString(found))
