@@ -362,6 +362,8 @@ class PlaybackService : MediaLibraryService() {
             loudness.set()
             if (casting) onSpeaker(reason)
             queue.save()
+            // Afterwards, for the same reason as shuffling.
+            scope.launch(Dispatchers.Main) { queue.freshRound() }
         }
 
         private fun onSpeaker(reason: Int) {

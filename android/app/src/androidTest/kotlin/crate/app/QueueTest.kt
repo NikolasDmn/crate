@@ -12,6 +12,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
+import androidx.media3.common.Player
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import crate.core.Similar
 import org.junit.After
@@ -122,6 +123,65 @@ class QueueTest {
         ui.waitUntil("they come along", 20_000) { queued() == listOf(songs[4], songs[5], songs[2], songs[3], songs[6]) }
         assertTrue(ui.model.player.queue.value.let { it.index == 1 && it.upcoming.map { one -> one.added } == listOf(true, true, false) })
         ui.runOnUiThread { ui.model.player.toggle() }
+    }
+
+    @Test
+    fun aQueueThatWasPlayedOverComesBack() {
+        ui.waitFor(hasTestTag("tab-Home"), 30_000)
+        ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }
+        val all = ui.model.catalog.value!!.songs
+        val player = ui.model.player
+        fun queued() = player.queue.value.entries.map { it.song.id }
+        ui.runOnUiThread { player.shuffled(all.take(6), "Long list") }
+        ui.waitUntil("six queued", 20_000) { queued().size == 6 && player.now.value?.shuffle == true }
+        ui.runOnUiThread { player.jumpTo(player.queue.value.entries[2]) }
+        ui.waitUntil("the third plays", 20_000) { player.queue.value.index == 2 && player.now.value?.isPlaying == true }
+        ui.runOnUiThread { player.toggle() }
+        val order = queued()
+        ui.runOnUiThread { player.play(all.subList(6, 8), 0, "Another list") }
+        ui.waitUntil("the other list", 20_000) { queued() == all.subList(6, 8).map { it.id } }
+        ui.runOnUiThread { player.toggle(); ui.model.playerOpen = true; ui.model.queueOpen = true }
+        ui.waitFor(hasText("Back to Long list"), 10_000)
+        ui.shot("queue-back")
+        ui.tapText("Back to Long list")
+        // In the same mixed order, at the same song.
+        ui.waitUntil("the long list again", 20_000) {
+            queued() == order && player.queue.value.index == 2 && player.now.value?.shuffle == true
+        }
+        ui.waitFor(hasText("Back to Another list"), 10_000)
+        Thread.sleep(1_000) // a late switch would have mixed it by now
+        assertTrue(queued() == order)
+        ui.runOnUiThread { player.toggle() }
+    }
+
+    @Test
+    fun shuffleOnRepeatIsMixedAgainEachRound() {
+        ui.waitFor(hasTestTag("tab-Home"), 30_000)
+        ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }
+        val player = ui.model.player
+        fun queued() = player.queue.value.entries.map { it.entry }
+        fun repeats(mode: Int) {
+            repeat(3) {
+                if (player.now.value?.repeat == mode) return
+                val before = player.now.value?.repeat
+                ui.runOnUiThread { player.repeat() }
+                ui.waitUntil("another way to repeat", 10_000) { player.now.value?.repeat != before }
+            }
+        }
+        // The same few songs over and over, so that an unchanged order can't be luck.
+        val many = ui.model.catalog.value!!.songs.take(8).let { it + it + it }
+        ui.runOnUiThread { player.shuffled(many, "Round and round") }
+        ui.waitUntil("all queued", 20_000) { queued().size == many.size && player.now.value?.shuffle == true }
+        repeats(Player.REPEAT_MODE_ALL)
+        try {
+            val order = queued()
+            ui.runOnUiThread { player.jumpTo(player.queue.value.entries.last()) }
+            ui.waitUntil("a new order", 20_000) { queued().let { it != order && it.toSet() == order.toSet() } }
+            assertTrue(player.queue.value.index == order.lastIndex && queued().takeLast(2) == order.takeLast(2))
+        } finally {
+            repeats(Player.REPEAT_MODE_OFF)
+            ui.runOnUiThread { player.toggle() }
+        }
     }
 
     @Test

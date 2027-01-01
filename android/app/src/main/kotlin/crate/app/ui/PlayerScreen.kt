@@ -62,6 +62,7 @@ import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.Player
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.ui.platform.testTag
 import crate.app.AppModel
 import crate.app.Page
@@ -382,6 +383,16 @@ private fun QueuePage(model: AppModel, now: NowPlaying, tone: Color) {
                 Label("${now.song.artist}, ${clock(now.durationMs - position(model, now))} left", size = 14.sp, color = Paper.copy(alpha = 0.82f))
             }
         }
+        val earlier by model.player.earlier.collectAsStateWithLifecycle()
+        earlier?.takeIf { !now.casting && it.account == model.graph.accountKey }?.let { kept ->
+            Row(
+                Modifier.fillMaxWidth().clickable { model.player.goBack() }.padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(R.drawable.ic_back, null, size = 20.dp)
+                Label("Back to ${kept.name.ifEmpty { kept.song.title }}", Modifier.weight(1f).padding(start = 12.dp), 14.5.sp, FontWeight.SemiBold)
+            }
+        }
         if (upcoming.isEmpty()) Message("Queue is empty")
         else Row(verticalAlignment = Alignment.CenterVertically) {
             Label(
@@ -432,6 +443,7 @@ private fun QueuePage(model: AppModel, now: NowPlaying, tone: Color) {
     }
 }
 
+private const val READING_MS = 5_000L
 private val LYRIC_SIZES = listOf(18, 22, 28)
 
 @Composable
@@ -451,7 +463,17 @@ private fun LyricsPage(model: AppModel, now: NowPlaying) {
     val timed = found.orEmpty().any { it.atMs != null }
     val current = if (timed) found.orEmpty().indexOfLast { (it.atMs ?: Long.MAX_VALUE) <= position + 200 } else -1
     val state = rememberLazyListState()
-    LaunchedEffect(current) { if (current >= 0) state.animateScrollToItem((current - 2).coerceAtLeast(0)) }
+    // Reading ahead or back is left alone for a few seconds before the page follows the song again.
+    var reading by remember(now.song.id) { mutableStateOf(false) }
+    val dragged by state.interactionSource.collectIsDraggedAsState()
+    LaunchedEffect(dragged) {
+        if (dragged) reading = true
+        else if (reading) {
+            delay(READING_MS)
+            reading = false
+        }
+    }
+    LaunchedEffect(current, reading) { if (current >= 0 && !reading) state.animateScrollToItem((current - 2).coerceAtLeast(0)) }
     // Lines that follow the song are there to be read along, so the screen stays on while they move.
     val view = LocalView.current
     val following = timed && now.isPlaying
@@ -498,7 +520,10 @@ private fun LyricsPage(model: AppModel, now: NowPlaying) {
                     val dim = timed && index != current
                     Label(
                         line.text.ifBlank { " " },
-                        Modifier.fillMaxWidth().clickable(enabled = line.atMs != null, onClickLabel = "Play from here") { line.atMs?.let(model.player::seek) }
+                        Modifier.fillMaxWidth().clickable(enabled = line.atMs != null, onClickLabel = "Play from here") {
+                            reading = false
+                            line.atMs?.let(model.player::seek)
+                        }
                             .padding(vertical = 8.dp),
                         LYRIC_SIZES[choices.lyricsSize.coerceIn(LYRIC_SIZES.indices)].sp, FontWeight.SemiBold, if (dim) Paper.copy(alpha = 0.6f) else Paper, 6,
                     )
