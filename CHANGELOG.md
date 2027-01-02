@@ -179,6 +179,14 @@ All notable changes to this project are documented here. Format follows
 
 ### Fixed
 
+- A playlist made in the app kept neither its download switch nor its place among
+  the last played ones once the music server had it, so new songs in it were not
+  downloaded.
+- A download that failed is tried again at the next sync. Before, it stayed
+  failed until someone tapped it.
+- A song added from YouTube is still downloaded when the connection breaks just
+  as it reaches the library.
+- A damaged app update is fetched again.
 - A new playlist is no longer made twice on the music server when the connection
   breaks at the wrong moment, and one deleted while it was being made stays gone.
 - A playlist change that the music server accepts without making it is sent

@@ -47,14 +47,25 @@ fi
 # Joined is not enough: downloads are held until Android has checked that the Wi-Fi leads somewhere.
 validated() { adb shell dumpsys connectivity | grep -q 'Transports: WIFI.*[&: ]VALIDATED'; }
 for _ in $(seq 15); do validated && break; sleep 2; done
-# A network that was already up keeps its old verdict until it is joined again.
-if ! validated; then
+# A network that was already up keeps its old verdict until it is joined again. Switching Wi-Fi on does not always
+# make the emulator join either, so its network is also asked for by name, a few times if needed.
+for _ in 1 2 3 4 5; do
+  validated && reach && break
   adb shell svc wifi disable || true
   sleep 3
   adb shell svc wifi enable || true
-  for _ in $(seq 60); do validated && reach && break; sleep 2; done
+  sleep 5
+  adb shell cmd wifi connect-network AndroidWifi open || true
+  for _ in $(seq 20); do validated && reach && break; sleep 2; done
+done
+# Without it most tests can only time out, which hides what is wrong.
+if ! { validated && reach; }; then
+  echo "The emulator's Wi-Fi never worked, so the tests were not run."
+  adb shell cmd wifi status || true
+  adb shell cmd wifi list-scan-results || true
+  adb shell dumpsys connectivity | grep "Transports:" | head -5 || true
+  exit 1
 fi
-validated || echo "The emulator's Wi-Fi was never validated; downloads may wait for Wi-Fi."
 run ListeningTest
 # For a download that never starts: which network the phone was on by then.
 grep -q "^OK (" "$out/ListeningTest.txt" || adb shell cmd wifi status || true

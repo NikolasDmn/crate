@@ -72,10 +72,15 @@ class Updates(private val app: Context, private val graph: Graph) {
         graph.scope.launch {
             _state.value = try {
                 val file = withContext(Dispatchers.IO) { fetch(release) }
-                if (withContext(Dispatchers.IO) { sameKey(file) }) {
-                    open(file)
-                    State.Ready(release)
-                } else State.Foreign(release)
+                when (withContext(Dispatchers.IO) { sameKey(file) }) {
+                    true -> {
+                        open(file)
+                        State.Ready(release)
+                    }
+                    false -> State.Foreign(release)
+                    // Kept, a damaged file would be taken for the update every time.
+                    null -> State.Failed("Download stopped").also { file.delete() }
+                }
             } catch (e: IOException) {
                 State.Failed("Download stopped")
             } catch (e: ActivityNotFoundException) {
@@ -111,11 +116,11 @@ class Updates(private val app: Context, private val graph: Graph) {
     }
 
     @Suppress("DEPRECATION") // The newer way to read signatures needs Android 9.
-    private fun sameKey(file: File): Boolean {
+    private fun sameKey(file: File): Boolean? {
         val packages = app.packageManager
-        val new = packages.getPackageArchiveInfo(file.path, PackageManager.GET_SIGNATURES)
+        val new = packages.getPackageArchiveInfo(file.path, PackageManager.GET_SIGNATURES) ?: return null
         val mine = packages.getPackageInfo(app.packageName, PackageManager.GET_SIGNATURES)
-        return new?.packageName == app.packageName && new.signatures.orEmpty().toSet() == mine.signatures.orEmpty().toSet()
+        return new.packageName == app.packageName && new.signatures.orEmpty().toSet() == mine.signatures.orEmpty().toSet()
     }
 
     private fun open(file: File) {
