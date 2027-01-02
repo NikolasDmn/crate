@@ -145,6 +145,11 @@ class PlayerLink(private val context: Context) {
         }
     }
 
+    private companion object {
+        /** Shuffle leaves songs heard within this time for last. */
+        const val LATELY_MS = 24 * 60 * 60_000L
+    }
+
     private fun act(block: (MediaController) -> Unit) {
         val ready = controller
         if (ready != null) {
@@ -212,7 +217,7 @@ class PlayerLink(private val context: Context) {
         remember(it, from)
         setShuffle(it, true)
         // Each keeps the place it had, for when shuffle is turned off.
-        val mixed = Shuffle.spread(songs.indices.toList(), { i -> songs[i] })
+        val mixed = Shuffle.fresh(songs.indices.toList(), { i -> songs[i] }, since = System.currentTimeMillis() - LATELY_MS)
         it.setMediaItems(mixed.map { i -> songs[i].toMediaItem(i.toDouble(), from) }, 0, 0)
         it.prepare()
         it.play()

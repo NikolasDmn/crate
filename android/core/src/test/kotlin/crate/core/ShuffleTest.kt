@@ -35,6 +35,22 @@ class ShuffleTest {
         }
     }
 
+    @Test fun `what was heard lately comes after the rest`() {
+        val heard = songs("A", 3).map { it.copy(playedAt = 500) }
+        val rest = songs("A", 4, "other").map { it.copy(playedAt = 50) } + songs("B", 5)
+        repeat(100) { seed ->
+            val mixed = Shuffle.fresh(heard + rest, { it }, since = 100, chance = Random(seed))
+            assertEquals(rest.toSet(), mixed.take(9).toSet())
+            assertEquals(heard.toSet(), mixed.drop(9).toSet())
+        }
+    }
+
+    @Test fun `when everything was heard lately, all of it is mixed`() {
+        val heard = (songs("A", 4) + songs("B", 4)).map { it.copy(playedAt = 500) }
+        val orders = (0..50).map { Shuffle.fresh(heard, { song -> song }, since = 100, chance = Random(it)) }
+        assertTrue(orders.all { it.toSet() == heard.toSet() } && orders.toSet().size > 10)
+    }
+
     @Test fun `it does not follow the playing song with the same artist`() {
         val songs = songs("A", 3) + songs("B", 3)
         repeat(100) { seed -> assertEquals("B", spread(songs, seed, after = songs.first()).first().artist) }

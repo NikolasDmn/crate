@@ -7,6 +7,16 @@ object Shuffle {
     /** [songs] without those left out of shuffle. When that would leave nothing, all of them were asked for. */
     fun without(songs: List<Song>, skipped: Set<String>): List<Song> = songs.filterNot { it.id in skipped }.ifEmpty { songs }
 
+    /**
+     * [spread], with songs heard after [since] behind all the others. Shuffling a playlist every day
+     * then brings up the rest of it first, in place of some of yesterday's songs again.
+     */
+    fun <T> fresh(items: List<T>, song: (T) -> Song, since: Long, chance: Random = Random): List<T> {
+        val (heard, rest) = items.partition { song(it).playedAt > since }
+        val first = spread(rest, song, chance = chance)
+        return first + spread(heard, song, after = first.lastOrNull()?.let(song), chance = chance)
+    }
+
     /** Whole albums in a random order, each from its first track, without the songs left out of shuffle. */
     fun albums(library: Catalog, skipped: Set<String>, chance: Random = Random, here: (Song) -> Boolean = { true }): List<Song> {
         val albums = library.albums.mapNotNull { album -> library.songsOf(album).filter { it.id !in skipped && here(it) }.ifEmpty { null } }
