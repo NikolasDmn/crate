@@ -9,12 +9,14 @@ object Shuffle {
 
     /**
      * [spread], with songs heard after [since] behind all the others. Shuffling a playlist every day
-     * then brings up the rest of it first, in place of some of yesterday's songs again.
+     * then brings up the rest of it first, in place of some of yesterday's songs again. Of more than [most], that
+     * many are drawn before they are spread, as spreading a whole library takes seconds on a phone.
      */
-    fun <T> fresh(items: List<T>, song: (T) -> Song, since: Long, chance: Random = Random): List<T> {
+    fun <T> fresh(items: List<T>, song: (T) -> Song, since: Long, chance: Random = Random, most: Int = Int.MAX_VALUE): List<T> {
+        fun some(of: List<T>, count: Int) = if (of.size <= count) of else of.shuffled(chance).take(count)
         val (heard, rest) = items.partition { song(it).playedAt > since }
-        val first = spread(rest, song, chance = chance)
-        return first + spread(heard, song, after = first.lastOrNull()?.let(song), chance = chance)
+        val first = spread(some(rest, most), song, chance = chance)
+        return first + spread(some(heard, most - first.size), song, after = first.lastOrNull()?.let(song), chance = chance)
     }
 
     /** Whole albums in a random order, each from its first track, without the songs left out of shuffle. */

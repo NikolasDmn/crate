@@ -48,6 +48,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -70,6 +71,8 @@ import crate.core.AlbumFilter
 import crate.core.AlbumOrder
 import crate.core.albums
 import java.time.Year
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import crate.app.Batch
 import crate.app.Page
 import crate.app.R
@@ -458,7 +461,10 @@ fun ArtistScreen(model: AppModel, name: String) {
     if (top == null && songs.isNotEmpty()) {
         top = songs.filter { it.plays > 0 }.sortedByDescending { it.plays }.take(5)
     }
-    val alike = remember(catalog, name) { catalog?.let { Similar.artists(it, name) }.orEmpty() }
+    // Goes through every song of the library, which is too much to hold the page up for.
+    val alike by produceState(emptyList<Artist>(), catalog, name) {
+        value = withContext(Dispatchers.Default) { catalog?.let { Similar.artists(it, name) }.orEmpty() }
+    }
     // Only an artist with an album here can be given a heart: that is how the server finds them.
     val heart = artist?.takeIf { it.albums.isNotEmpty() }?.let {
         (it.name.lowercase() in catalog?.favouriteArtists.orEmpty()) to { model.favouriteArtist(it.name) }

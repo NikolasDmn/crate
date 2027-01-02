@@ -65,4 +65,19 @@ class ShuffleTest {
         assertEquals(emptyList<Song>(), spread(emptyList(), 1))
         assertEquals(songs("A", 1), spread(songs("A", 1), 1))
     }
+
+    @Test fun `of a large library only as many as wanted are drawn, and still from all of it`() {
+        val heard = songs("A", 30).map { it.copy(playedAt = 500) }
+        val rest = (1..40).flatMap { songs("Artist $it", 5) }
+        val seen = (0..50).flatMapTo(mutableSetOf()) { seed ->
+            val mixed = Shuffle.fresh(heard + rest, { it }, since = 100, chance = Random(seed), most = 50)
+            assertEquals(50, mixed.toSet().size)
+            assertTrue(mixed.none { it in heard } && mixed.zipWithNext().none { (a, b) -> a.artist == b.artist })
+            mixed
+        }
+        assertEquals(rest.toSet(), seen)
+        val few = Shuffle.fresh(heard + rest, { it }, since = 100, chance = Random(1), most = 210)
+        assertEquals(rest.toSet(), few.take(200).toSet())
+        assertEquals(10, few.count { it in heard })
+    }
 }

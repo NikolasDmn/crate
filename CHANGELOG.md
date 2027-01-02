@@ -179,6 +179,14 @@ All notable changes to this project are documented here. Format follows
 
 ### Fixed
 
+- A new playlist is no longer made twice on the music server when the connection
+  breaks at the wrong moment, and one deleted while it was being made stays gone.
+- A playlist change that the music server accepts without making it is sent
+  again. Before, it was lost.
+- One playlist or song the music server refuses no longer holds up everything
+  else that waits to be sent, or what is new on the server.
+- "Shuffle" on a library of tens of thousands of songs could freeze the app for
+  seconds. Such a library also takes less memory.
 - A guest page that was stopped and started again could leave guests without an
   answer for up to 25 seconds.
 - A song that a guest gave up on, because the phone didn't answer, is no longer

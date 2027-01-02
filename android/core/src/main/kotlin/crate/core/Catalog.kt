@@ -56,6 +56,25 @@ data class Catalog(
         )
     }
 
+    /**
+     * The same library, with each name in memory once. A server repeats the artist, album and cover in every song of
+     * an album, and read as they come, they take more room than everything else together.
+     */
+    internal fun shared(): Catalog {
+        val seen = HashMap<String, String>()
+        fun one(text: String) = seen.getOrPut(text) { text }
+        return copy(
+            albums = albums.map { it.copy(id = one(it.id), name = one(it.name), artist = one(it.artist), coverId = it.coverId?.let(::one), genre = it.genre?.let(::one)) },
+            songs = songs.map {
+                it.copy(
+                    id = one(it.id), artist = one(it.artist), albumId = one(it.albumId), album = one(it.album), albumArtist = one(it.albumArtist),
+                    coverId = it.coverId?.let(::one), format = it.format?.let(::one), genre = it.genre?.let(::one),
+                )
+            },
+            playlists = playlists.map { list -> list.copy(songIds = list.songIds.map(::one)) },
+        )
+    }
+
     private class Entry<T>(val item: T, val name: String, val about: String, val latin: String?)
 
     private fun <T> entry(item: T, name: String, about: String = ""): Entry<T> {

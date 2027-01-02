@@ -244,6 +244,97 @@ class LibraryStoreTest {
         assertEquals(listOf("a", "b", "c"), server.lists.getValue("mix").second)
     }
 
+    @Test fun `a new playlist is made once, also when the answer gets lost`() {
+        val store = store()
+        store.sync()
+        val id = store.createPlaylist("Kitchen", listOf("a", "b"))
+        server.onCreate = { throw ServerError.Unreachable(IOException()) }
+        assertThrows(ServerError.Unreachable::class.java) { store.sync() }
+        store.editPlaylist(id) { it + "c" }
+        store.renamePlaylist(id, "Cooking")
+        server.onCreate = {}
+        // The app was closed meanwhile.
+        val again = store()
+        again.sync()
+        assertEquals(listOf("Mix" to listOf("a", "b", "c"), "Cooking" to listOf("a", "b", "c")), server.lists.values.toList())
+        assertEquals("abc", again.list(id))
+        assertTrue(again.waiting.value.isEmpty)
+    }
+
+    @Test fun `a new playlist is made once, also when it cannot be read back`() {
+        val store = store()
+        store.sync()
+        store.createPlaylist("Kitchen", listOf("a", "b"))
+        server.onCreate = { server.offline = true }
+        runCatching { store.sync() }
+        server.onCreate = {}
+        server.offline = false
+        store.sync()
+        assertEquals(listOf("a", "b"), server.lists.values.single { it.first == "Kitchen" }.second)
+    }
+
+    @Test fun `a second playlist with the same name is not taken for the first`() {
+        val store = store()
+        store.sync()
+        repeat(2) { store.createPlaylist("Mix", listOf("a")) }
+        store.sync()
+        assertEquals(3, server.lists.size)
+        assertEquals(3, store.catalog.value!!.playlists.size)
+    }
+
+    @Test fun `a playlist deleted while it is being made does not come back`() {
+        val store = store()
+        store.sync()
+        val id = store.createPlaylist("Kitchen", listOf("a"))
+        server.onCreate = { server.onCreate = {}; store.deletePlaylist(id) }
+        store.sync()
+        assertEquals(1, store.catalog.value!!.playlists.size)
+        time += LibraryStore.UNDO_TIME
+        store.sync()
+        assertEquals(setOf("mix"), server.lists.keys)
+    }
+
+    @Test fun `the id of a playlist made on the phone is known after a restart`() {
+        val store = store()
+        store.sync()
+        val id = store.createPlaylist("Kitchen", listOf("a"))
+        store.sync()
+        val again = store().also { runBlocking { it.open() } }
+        assertEquals(store.settled(id), again.settled(id))
+        assertFalse(again.settled(id) == id)
+    }
+
+    @Test fun `a change the server takes but does not make is sent again`() {
+        val store = store()
+        store.sync()
+        store.editPlaylist("mix") { it + "d" }
+        server.deaf = 2
+        store.sync()
+        store.sync()
+        store.sync()
+        assertEquals(listOf("a", "b", "c", "d"), server.lists.getValue("mix").second)
+        assertEquals("abcd", store.list("mix"))
+    }
+
+    @Test fun `a playlist the server refuses does not hold up the rest`() {
+        server.lists["other"] = "Other" to listOf("a")
+        val store = store()
+        store.sync()
+        store.editPlaylist("mix") { it + "d" }
+        store.editPlaylist("other") { it + "b" }
+        store.setFavourite("c", true)
+        server.refused = "mix"
+        server.lists["new"] = "New" to listOf("f")
+        assertThrows(ServerError.Failed::class.java) { store.sync() }
+        assertEquals(listOf("a", "b"), server.lists.getValue("other").second)
+        assertEquals(setOf("c"), server.favourites)
+        assertEquals("what is new on the server arrives", "f", store.list("new"))
+        assertEquals("the change stays on the phone", "abcd", store.list("mix"))
+        server.refused = null
+        store.sync()
+        assertEquals(listOf("a", "b", "c", "d"), server.lists.getValue("mix").second)
+    }
+
     @Test fun `someone putting the old order back later is respected`() {
         val store = store()
         store.sync()
@@ -362,12 +453,21 @@ class LibraryStoreTest {
         override suspend fun playlists(known: List<Playlist>) = online { lists.map { (id, list) -> Playlist(id, list.first, list.second) } }
         override suspend fun playlist(id: String) = online { lists[id]?.let { Playlist(id, it.first, it.second) } }
         override suspend fun createPlaylist(name: String, songIds: List<String>) = online {
-            "made-${lists.size}".also { lists[it] = name to songIds }
+            "made-${lists.size}".also { lists[it] = name to songIds; onCreate() }
         }
         override suspend fun renamePlaylist(id: String, name: String) = online { lists[id] = name to lists.getValue(id).second }
         var onDelete = {}
+        var onCreate = {}
+
+        /** So many writes are answered and not made. */
+        var deaf = 0
+
+        /** The playlist that can't be written. */
+        var refused: String? = null
         override suspend fun deletePlaylist(id: String) = online { onDelete(); lists.remove(id); Unit }
         override suspend fun writePlaylist(id: String, songIds: List<String>, before: List<String>) = online {
+            if (id == refused) throw ServerError.Failed("HTTP 400")
+            if (deaf > 0) { deaf--; return@online }
             halfway?.let { lists[id] = lists.getValue(id).first to it; halfway = null; throw ServerError.Unreachable(IOException()) }
             lists[id] = lists.getValue(id).first to songIds
             onWrite()
