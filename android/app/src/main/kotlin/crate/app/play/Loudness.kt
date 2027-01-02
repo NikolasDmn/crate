@@ -29,7 +29,11 @@ class Loudness(
     private var rise = 1f
     private var rising: Job? = null
 
-    /** What was measured on the phone, by song, for songs that came without a loudness: most of all those from YouTube. */
+    /**
+     * What was measured on the phone, for songs that came without a loudness: most of all those from YouTube.
+     * By song, or by album for one played in order. All of that gets the level of the song measured first,
+     * so its songs stay as loud to each other as they were made.
+     */
     private val measured = HashMap<String, Float>()
 
     /** How much of the measured level applies. Less than all of it only when that was known after the song began. */
@@ -44,7 +48,7 @@ class Loudness(
             // An album keeps its own quiet and loud songs; a mix gets every song at the same level.
             val album = inAlbum(player, player.currentMediaItemIndex)
             val own = if (album) entry.song.albumGain ?: entry.song.trackGain else entry.song.trackGain ?: entry.song.albumGain
-            if (album || entry.song.tagged) own ?: 0f else (measured[entry.song.id] ?: 0f) * share
+            if (entry.song.tagged) own ?: 0f else (measured[name(entry.song, album)] ?: 0f) * share
         }
         // Songs are only ever turned down: turning up could clip.
         val level = if (entry != null && choices.evenVolume) choices.level else 0
@@ -61,6 +65,8 @@ class Loudness(
         }
     }
 
+    private fun name(song: Song, album: Boolean) = if (album) "album ${song.albumId}" else song.id
+
     // Some servers say 0 when they don't know.
     private val Song.tagged get() = (trackGain ?: 0f) != 0f || (albumGain ?: 0f) != 0f
 
@@ -71,12 +77,14 @@ class Loudness(
             if (player === phone && phone.isPlaying && graph.settings.choices.value.evenVolume) {
                 listOf(phone.currentMediaItemIndex, phone.nextMediaItemIndex).distinct().forEach { index ->
                     // The queue can have changed during the one before.
-                    if (index == C.INDEX_UNSET || index >= phone.mediaItemCount || inAlbum(phone, index)) return@forEach
+                    if (index == C.INDEX_UNSET || index >= phone.mediaItemCount) return@forEach
                     val song = phone.getMediaItemAt(index).queueEntry()?.song ?: return@forEach
-                    if (song.tagged || song.id in measured || song.durationMs > LONGEST_MS) return@forEach
+                    if (song.tagged || name(song, inAlbum(phone, index)) in measured || song.durationMs > LONGEST_MS) return@forEach
+                    val name = name(song, inAlbum(phone, index))
                     val gain = graph.waveforms.gainOf(song) ?: return@forEach
-                    measured[song.id] = gain
-                    if (phone.currentMediaItem?.mediaId == song.id) glide()
+                    measured[name] = gain
+                    val now = phone.currentMediaItem?.queueEntry()?.song ?: return@forEach
+                    if (name(now, inAlbum(phone, phone.currentMediaItemIndex)) == name) glide()
                 }
             }
             delay(LOOK_MS)
