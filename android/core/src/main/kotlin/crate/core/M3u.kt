@@ -19,6 +19,13 @@ object M3u {
         }
     }
 
+    /** Old players write these files in the alphabet of Windows, not in UTF-8. */
+    fun text(bytes: ByteArray): String {
+        val text = String(bytes, Charsets.UTF_8)
+        // The last letter can be cut in half when only the start of a file was read.
+        return if ('\uFFFD' in text.dropLast(1)) String(bytes, charset("windows-1252")) else text
+    }
+
     fun read(text: String): List<Entry> {
         var named: Pair<String, String>? = null
         return text.removePrefix("\uFEFF").lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.mapNotNull { line ->

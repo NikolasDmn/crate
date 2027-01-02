@@ -119,6 +119,10 @@ class LibraryStore(private val folder: File, private val now: () -> Long = Syste
         if (next != current.songIds) edit(id) { it.copy(songs = next) }
     }
 
+    /** Turns [from] into [to], and keeps what was added to the playlist or taken off it since someone saw [from]. */
+    fun changePlaylist(id: String, from: List<String>, to: List<String>) =
+        editPlaylist(id) { now -> mergePlaylist(from, to, now).songIds }
+
     private fun edit(id: String, how: (PlaylistEdit) -> PlaylistEdit) = change { box ->
         val key = settled(id)
         val base = known.playlists.firstOrNull { it.id == key }?.songIds.orEmpty()

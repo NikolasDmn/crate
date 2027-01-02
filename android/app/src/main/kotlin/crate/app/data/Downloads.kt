@@ -18,6 +18,7 @@ import crate.app.Graph
 import crate.app.R
 import crate.app.graph
 import crate.app.play.songUri
+import crate.core.MusicServer
 import crate.core.Song
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -30,6 +31,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import okhttp3.Request
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 
 /** Where one song's copy on this phone stands. */
@@ -111,7 +113,7 @@ class Downloads(
         val missing = (songs.filter { it.id !in copies } + failed).distinctBy { it.id }
         if (missing.isNotEmpty() && ready) download(missing, account)
         // A song already here can be given another cover by the server.
-        catalog.songs.filter { it.id in copies }.mapNotNull { it.coverId }.distinct().forEach { keepCover(it, account) }
+        keepCovers(catalog.songs.filter { it.id in copies }, account)
     }
 
     // False until the index has been read once, so nothing already here is asked for again.
@@ -145,7 +147,7 @@ class Downloads(
             }
         }
         if (!graph.onScreen) manager.resumeDownloads()
-        fitting.mapNotNull { it.coverId }.distinct().forEach { keepCover(it, account) }
+        keepCovers(fitting, account)
         keepLyrics(fitting, account)
     }
 
@@ -184,31 +186,47 @@ class Downloads(
         }
     }
 
-    private fun keepCover(coverId: String, account: String) {
-        val file = graph.coverFile(coverId, account)
+    // A few at a time, to go easy on the server and the connection.
+    private val covers = Dispatchers.IO.limitedParallelism(4)
+
+    // Two writing the same file at once would leave a broken cover, which is never fetched again.
+    private val fetching: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    private fun keepCovers(songs: List<Song>, account: String) {
         val server = graph.account(account)?.server ?: return
-        val url = server.coverUrl(coverId)
-        if (file.exists()) return
-        graph.scope.launch(Dispatchers.IO) {
-            runCatching {
-                graph.http.newCall(Request.Builder().url(url).apply { server.authHeader?.let { header("Authorization", it) } }.build()).execute().use { response ->
-                    if (!response.isSuccessful || graph.isMessage(response.header("Content-Type"))) return@launch
-                    file.parentFile?.mkdirs()
-                    val part = File(file.path + ".part")
-                    part.outputStream().use { response.body.byteStream().copyTo(it) }
-                    part.renameTo(file)
+        songs.mapNotNull { it.coverId }.distinct().forEach { coverId ->
+            graph.scope.launch(covers) {
+                val file = graph.coverFile(coverId, account)
+                if (file.exists() || !fetching.add(file.path)) return@launch
+                try {
+                    keepCover(server, coverId, file)
+                } catch (e: IOException) {
+                    // Tried again the next time the downloads are looked over.
+                } finally {
+                    fetching.remove(file.path)
                 }
             }
         }
     }
 
-    // Reads the index again after a change, then every half second while something is moving.
+    private fun keepCover(server: MusicServer, coverId: String, file: File) {
+        val request = Request.Builder().url(server.coverUrl(coverId)).apply { server.authHeader?.let { header("Authorization", it) } }
+        graph.http.newCall(request.build()).execute().use { response ->
+            if (!response.isSuccessful || graph.isMessage(response.header("Content-Type"))) return
+            file.parentFile?.mkdirs()
+            val part = File(file.path + ".part")
+            part.outputStream().use { response.body.byteStream().copyTo(it) }
+            part.renameTo(file)
+        }
+    }
+
+    // Reads the index again after a change, then follows the running downloads every half second.
     private fun watch() {
         watching?.cancel()
         watching = graph.scope.launch {
             delay(50)
+            everyone = read()
             while (true) {
-                everyone = read()
                 _copies.value = everyone[graph.accountKey].orEmpty()
                 _used.value = everyone.values.sumOf { all -> all.values.filter { it.state == PhoneCopy.State.DONE }.sumOf { it.song.sizeBytes } }
                 if (!ready) {
@@ -225,12 +243,34 @@ class Downloads(
                 }
                 if (!busy || unmet != 0) break
                 delay(500)
+                everyone = moved(everyone)
             }
         }
     }
 
     private companion object {
         const val GB = 1_000_000_000L
+    }
+
+    /** The same copies, with the running ones as far as they are now. */
+    private fun moved(all: Map<String, Map<String, PhoneCopy>>): Map<String, Map<String, PhoneCopy>> {
+        val live = manager.currentDownloads.filter { it.state == Download.STATE_DOWNLOADING }.groupBy { it.request.id.substringBefore('/') }
+        return all.mapValues { (account, copies) ->
+            val running = live[account] ?: return@mapValues copies
+            copies + running.mapNotNull { download ->
+                val copy = copies[download.request.id.substringAfter('/')] ?: return@mapNotNull null
+                copy.song.id to copy.copy(state = PhoneCopy.State.DOWNLOADING, fraction = (download.percentDownloaded / 100f).coerceIn(0f, 1f))
+            }
+        }
+    }
+
+    // What the index says about a song doesn't change, and reading thousands of them takes a while.
+    private val songsRead = ConcurrentHashMap<String, Pair<ByteArray, Song>>()
+
+    private fun songOf(download: Download): Song? {
+        val data = download.request.data
+        songsRead[download.request.id]?.let { (then, song) -> if (then.contentEquals(data)) return song }
+        return runCatching { Json.decodeFromString<Song>(String(data)) }.getOrNull()?.also { songsRead[download.request.id] = data to it }
     }
 
     // By account, then by song id.
@@ -241,7 +281,7 @@ class Downloads(
                 manager.downloadIndex.getDownloads().use { cursor ->
                     while (cursor.moveToNext()) {
                         val download = cursor.download
-                        val song = runCatching { Json.decodeFromString<Song>(String(download.request.data)) }.getOrNull() ?: continue
+                        val song = songOf(download) ?: continue
                         val state = when (download.state) {
                             Download.STATE_COMPLETED -> PhoneCopy.State.DONE
                             Download.STATE_DOWNLOADING -> PhoneCopy.State.DOWNLOADING

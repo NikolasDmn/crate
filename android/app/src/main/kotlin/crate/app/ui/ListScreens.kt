@@ -404,12 +404,13 @@ private class EditRow(val key: Int, val songId: String)
 @Composable
 private fun EditPlaylist(model: AppModel, list: Playlist, close: () -> Unit) {
     val catalog by model.catalog.collectAsStateWithLifecycle()
-    val rows = remember { mutableStateListOf<EditRow>().apply { list.songIds.forEachIndexed { i, id -> add(EditRow(i, id)) } } }
+    val before = remember { list.songIds }
+    val rows = remember { mutableStateListOf<EditRow>().apply { before.forEachIndexed { i, id -> add(EditRow(i, id)) } } }
     val state = rememberLazyListState()
     val drag = rememberDragState(state, 62.dp)
     val done = {
         val ids = rows.map { it.songId }
-        if (ids != list.songIds) model.reorder(list, ids)
+        if (ids != before) model.reorder(list, before, ids)
         close()
     }
     fun place(key: Int, to: Int) {

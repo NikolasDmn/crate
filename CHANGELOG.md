@@ -181,6 +181,17 @@ All notable changes to this project are documented here. Format follows
 
 ### Fixed
 
+- "Undo" on a playlist, and "Done" after changing its order, keep a song that was
+  added from elsewhere in the meantime. Opening the order and leaving it as it was
+  could already take such a song away.
+- A song added after the queue ran out is what plays next. Play started the old
+  queue from the top instead.
+- Switching to another account drops the songs that were selected in the last one.
+- With thousands of downloads the Android app works much less while it downloads.
+  Covers are fetched a few at a time, and never twice at once, which could leave a
+  broken picture.
+- Playlist files from old Windows players keep their accents when imported.
+- One letter in the search no longer says that YouTube is being searched.
 - The web page catches up after the phone slept, the connection dropped or crate
   restarted. Before, finished downloads could show as busy until a reload.
 - A song being added is no longer also listed as a playlist download that never ends.

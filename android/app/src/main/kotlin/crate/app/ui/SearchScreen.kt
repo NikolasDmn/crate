@@ -169,7 +169,7 @@ fun SearchScreen(model: AppModel) {
             items(lines, key = { "l${it.first.id}" }) { (song, line) ->
                 Line(song.title, "${song.artist}: $line", { model.play(song) }) { CoverArt(song.coverId) }
             }
-            if (extras.youtube && (kind == Kind.ALL || kind == Kind.SONGS)) {
+            if (extras.youtube && model.typed.trim().length > 1 && (kind == Kind.ALL || kind == Kind.SONGS)) {
                 item { Heading("On YouTube") }
                 val answer = videos
                 if (answer == null) item { Message("Searching") }
