@@ -188,6 +188,10 @@ All notable changes to this project are documented here. Format follows
   again. Before, it took the proxy's answer for the server's: a song on its way from
   YouTube stopped as failed, a deleted playlist came back, and the connection to
   crate could end.
+- A YouTube song whose copy in the library was deleted can be added again. It said
+  "Couldn't download that song" for good.
+- Being stopped while it notes what was downloaded no longer makes crate fetch all
+  songs again.
 - With crossfade on, a song that was added to the queue and heard doesn't come
   along to the next album or playlist either.
 - Play tries for as long as the first time when the music had stopped for want
