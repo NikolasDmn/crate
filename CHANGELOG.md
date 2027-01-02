@@ -182,6 +182,8 @@ All notable changes to this project are documented here. Format follows
 ### Fixed
 
 - Headphones set to start the music leave a video, another player or a call alone.
+- Android Auto plays the song that was tapped also when the list changed since it
+  was shown, as when the connection drops in between. It could play another one.
 - With crossfade on, a song that was added to the queue and heard doesn't come
   along to the next album or playlist either.
 - Play tries for as long as the first time when the music had stopped for want

@@ -130,6 +130,11 @@ class OutsideTest {
         }
         choose(MediaItem.Builder().setRequestMetadata(MediaItem.RequestMetadata.Builder().setSearchQuery("low tide").build()).build())
         ui.waitUntil("the album that was asked for", 20_000) { ui.model.player.now.value?.song?.album == "Low Tide" }
+        // As if the list had got shorter since it was shown.
+        val moved = songs[2].mediaId.replace("#2:", "#1:")
+        assertTrue("says which song", moved != songs[2].mediaId)
+        choose(songs[2].buildUpon().setMediaId(moved).build())
+        ui.waitUntil("the chosen song, not the one in its place", 20_000) { ui.model.player.now.value?.song?.title == "Part 3" }
         choose(songs[0])
         ui.waitUntil("the first song again", 20_000) { ui.model.player.now.value?.song?.title == "Part 1" }
 
