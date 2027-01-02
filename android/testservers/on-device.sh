@@ -15,7 +15,22 @@ adb shell settings put global hide_error_dialogs 1
 # One that is up by now stays up until the launcher is gone. Android starts it again.
 adb shell am force-stop com.google.android.apps.nexuslauncher || true
 run() {
-  timeout 900 adb shell am instrument -w -e class "crate.app.$1" "$app.test/androidx.test.runner.AndroidJUnitRunner" | tee "$out/$1.txt" || true
+  local ended=0
+  timeout 600 adb shell am instrument -w -e class "crate.app.$1" "$app.test/androidx.test.runner.AndroidJUnitRunner" | tee "$out/$1.txt" || ended=$?
+  if [ "$ended" = 124 ]; then stuck "$1"; fi
+}
+# Shows in the log what a test that never ended was waiting for. None of this may stop the other tests.
+stuck() {
+  echo "$1 did not end"
+  adb exec-out screencap -p >"$out/$1-stuck.png" || true
+  adb shell dumpsys activity activities | grep -E "topResumedActivity|ResumedActivity" || true
+  adb logcat -d -t 400 | grep -E "crate|ActivityTaskManager|AndroidRuntime|TestRunner|ANR" | tail -60 || true
+  timeout 30 adb root || true
+  timeout 30 adb wait-for-device || true
+  timeout 60 adb shell "debuggerd -j \$(pidof $app)" | grep -A40 -E '^"(main|Instr|DefaultDispatcher)' | head -200 || true
+  timeout 30 adb unroot || true
+  timeout 30 adb wait-for-device || true
+  timeout 30 adb shell am force-stop "$app" || true
 }
 # Downloads wait for Wi-Fi, which a freshly booted emulator can take a while to join.
 # Android counts a network as working only after reaching the internet to check it. An emulator that booted

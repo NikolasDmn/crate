@@ -190,6 +190,9 @@ All notable changes to this project are documented here. Format follows
 - The listening history, the page with downloads and adding songs to a playlist stay
   quick with years of history or a large library.
 - An album that has no songs any more says so. It said "Loading" for good.
+- Moving along a paused song no longer shows the old place for up to a second. Search
+  finds Japanese titles with sounds such as "ga", "da", "pa", "fa" and "ti" when they
+  are typed in Latin letters.
 - The widget shows the cover of a song from YouTube. A server's error message is no
   longer kept as a cover for Android Auto and the widget, and a song without a cover
   no longer keeps the colour of the one before.

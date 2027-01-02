@@ -31,6 +31,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.MutableLongState
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
@@ -215,12 +216,12 @@ private fun mutableNote() = androidx.compose.runtime.mutableStateOf<crate.app.No
 
 /** The playing position, read again a few times a second while it moves. */
 @Composable
-fun position(model: AppModel, now: NowPlaying): Long {
-    var position by remember(now.entry.entry) { mutableLongStateOf(model.player.positionMs) }
-    LaunchedEffect(now.entry.entry, now.isPlaying) {
+fun position(model: AppModel, now: NowPlaying): MutableLongState {
+    val position = remember(now.entry.entry) { mutableLongStateOf(model.player.positionMs) }
+    LaunchedEffect(position, now.isPlaying) {
         while (true) {
-            position = model.player.positionMs
-            delay(if (now.isPlaying) 250 else 1000)
+            position.longValue = model.player.positionMs
+            delay(250)
         }
     }
     return position
@@ -228,7 +229,7 @@ fun position(model: AppModel, now: NowPlaying): Long {
 
 @Composable
 fun MiniPlayer(model: AppModel, now: NowPlaying) {
-    val position = position(model, now)
+    val position = position(model, now).longValue
     Box(
         Modifier.background(Ground).padding(start = 8.dp, end = 8.dp, bottom = 6.dp)
             .fillMaxWidth().height(62.dp).clip(RoundedCornerShape(14.dp)).background(coverTone(now.song.coverId))

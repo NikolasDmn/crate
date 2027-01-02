@@ -102,5 +102,11 @@ object Spelling {
         for ((kana, start) in "しじち".toList().zip("sh j ch".split(' '))) {
             put("${kana}ゃ", "${start}a"); put("${kana}ゅ", "${start}u"); put("${kana}ょ", "${start}o")
         }
+        // Sounds of words from other languages, such as "party" and "violin".
+        for ((kana, start) in "しじちふゔ".toList().zip("sh j ch f v".split(' '))) put("${kana}ぇ", "${start}e")
+        for ((kana, start) in "ふゔ".toList().zip("f v".split(' '))) {
+            put("${kana}ぁ", "${start}a"); put("${kana}ぃ", "${start}i"); put("${kana}ぉ", "${start}o")
+        }
+        put("てぃ", "ti"); put("でぃ", "di"); put("うぃ", "wi"); put("うぇ", "we")
     }
 }
