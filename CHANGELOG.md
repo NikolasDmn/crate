@@ -179,6 +179,8 @@ All notable changes to this project are documented here. Format follows
 
 ### Fixed
 
+- A song that a guest or the web page adds after the queue has run out starts to
+  play, every time.
 - A playlist made in the app kept neither its download switch nor its place among
   the last played ones once the music server had it, so new songs in it were not
   downloaded.
