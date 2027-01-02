@@ -126,13 +126,16 @@ class PlayerTest {
             val all = ui.model.catalog.value!!
             val album = all.songsOf(all.albums.first { it.name == "Low Tide" })
             ui.runOnUiThread { ui.model.player.play(album, 0, "Low Tide") }
-            ui.waitUntil("the second song", 40_000) { ui.model.player.now.value?.song?.id == album[1].id }
-            Thread.sleep(500)
-            val second = volume()
+            ui.waitUntil("the album turned down", 40_000) { ui.model.player.now.value?.song?.albumId == album[0].albumId && volume() < 0.7f }
+            fun levelOf(at: Int): Float {
+                ui.runOnUiThread { ui.model.player.run { jumpTo(queue.value.entries[at]) } }
+                ui.waitUntil("song ${at + 1}", 20_000) { ui.model.player.now.value.let { it?.song?.id == album[at].id && it.isPlaying } }
+                Thread.sleep(500)
+                return volume()
+            }
+            val second = levelOf(1)
             assertTrue("turned down too, was $second", second < 0.7f)
-            ui.waitUntil("the third song", 40_000) { ui.model.player.now.value?.song?.id == album[2].id }
-            Thread.sleep(500)
-            assertEquals(second, volume(), 0.01f)
+            assertEquals(second, levelOf(2), 0.01f)
             ui.runOnUiThread { graph.settings.change { it.copy(evenVolume = false) } }
             ui.waitUntil("as it was made", 10_000) { volume() > 0.98f }
         } finally {
