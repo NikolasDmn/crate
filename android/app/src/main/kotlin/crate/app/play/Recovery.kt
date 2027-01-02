@@ -3,10 +3,13 @@ package crate.app.play
 import android.content.Context
 import android.net.ConnectivityManager
 import android.os.PowerManager
+import androidx.media3.common.C
 import androidx.media3.common.DeviceInfo
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.datasource.HttpDataSource
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import crate.app.graph
 import crate.app.has
 import crate.core.ServerError
@@ -104,6 +107,16 @@ class Recovery(context: Context, private val scope: CoroutineScope, private val 
         graph.downloads.copies.value.has(song) || item.localConfiguration?.customCacheKey?.let(graph::holds) == true
     }
 
+    /** The player tries a few times by itself before it gives up. Not for a song that isn't there. */
+    object Retries : DefaultLoadErrorHandlingPolicy() {
+        override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
+            val gone = generateSequence<Throwable>(loadErrorInfo.exception) { it.cause }.take(10).any {
+                it is HttpDataSource.InvalidContentTypeException || it is HttpDataSource.InvalidResponseCodeException && it.responseCode in listOf(404, 410)
+            }
+            return if (gone) C.TIME_UNSET else super.getRetryDelayMsFor(loadErrorInfo)
+        }
+    }
+
     private companion object {
         const val ENDING_MS = 2_000L
 
@@ -125,9 +138,8 @@ class Recovery(context: Context, private val scope: CoroutineScope, private val 
             }
             return when (error.errorCode) {
                 PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED, PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT -> Why.LOST
-                PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND -> Why.GONE
+                PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND, PlaybackException.ERROR_CODE_IO_INVALID_HTTP_CONTENT_TYPE -> Why.GONE
                 PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE,
-                PlaybackException.ERROR_CODE_IO_INVALID_HTTP_CONTENT_TYPE,
                 PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED, PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
                 PlaybackException.ERROR_CODE_DECODING_FAILED, PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES,
                 PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED -> Why.BROKEN

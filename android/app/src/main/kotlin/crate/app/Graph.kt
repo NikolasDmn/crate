@@ -123,6 +123,15 @@ class Graph(context: Context) {
 
     private fun extrasAt(url: HttpUrl) = crate.server.value?.takeIf { it.owns(url) }
 
+    /**
+     * Words instead of a song or a picture. Subsonic servers answer so, with a code that says all is well, when they
+     * don't have it, and so does a login page. It must not be kept as if it were music.
+     */
+    fun isMessage(contentType: String?): Boolean {
+        val type = contentType.orEmpty().lowercase().substringBefore(';').trim()
+        return type.startsWith("text/") || type.endsWith("json") || type.endsWith("xml") && !type.startsWith("image/")
+    }
+
     val connector = Connector(http, BuildConfig.VERSION_NAME)
 
     private val database = StandaloneDatabaseProvider(app)
@@ -144,7 +153,7 @@ class Graph(context: Context) {
 
     /** Turns crate:// addresses into real ones at the last moment, so no link with a sign-in in it is stored or shown to other apps. */
     val source = ResolvingDataSource.Factory(
-        DefaultDataSource.Factory(app, OkHttpDataSource.Factory(http)),
+        DefaultDataSource.Factory(app, OkHttpDataSource.Factory(http).setContentTypePredicate { !isMessage(it) }),
         object : ResolvingDataSource.Resolver {
             override fun resolveDataSpec(dataSpec: DataSpec) = resolve(dataSpec).also { standsFor.put(it.uri.toString(), dataSpec.uri) }
             override fun resolveReportedUri(uri: Uri): Uri = standsFor[uri.toString()] ?: uri.buildUpon().clearQuery().build()

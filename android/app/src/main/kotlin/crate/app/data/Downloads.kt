@@ -190,7 +190,7 @@ class Downloads(
         graph.scope.launch(Dispatchers.IO) {
             runCatching {
                 graph.http.newCall(Request.Builder().url(url).apply { server.authHeader?.let { header("Authorization", it) } }.build()).execute().use { response ->
-                    if (!response.isSuccessful) return@launch
+                    if (!response.isSuccessful || graph.isMessage(response.header("Content-Type"))) return@launch
                     file.parentFile?.mkdirs()
                     val part = File(file.path + ".part")
                     part.outputStream().use { response.body.byteStream().copyTo(it) }

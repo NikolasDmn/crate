@@ -13,6 +13,7 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import crate.app.data.PhoneCopy
 import crate.app.play.LookAhead
 import crate.app.play.songUri
 import crate.app.play.toMediaItem
@@ -208,6 +209,23 @@ class AheadTest {
         val missing = song.copy(id = "00000000000000000000000000000000", title = "Not there")
         ui.runOnUiThread { ui.model.player.play(listOf(missing, song), 0, "Two songs") }
         ui.waitUntil("the next song plays", 30_000) { ui.model.player.now.value?.let { it.isPlaying && it.song.id == song.id } == true }
+    }
+
+    /** Navidrome answers for a song it doesn't have with a message, and a code that says all is well. */
+    @Test
+    fun aMessageIsNotKeptAsASong() {
+        ui.waitFor(hasTestTag("tab-Home"), 30_000)
+        ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }
+        val missing = ui.model.catalog.value!!.songs.first().copy(id = "00000000000000000000000000000001", title = "Not there")
+        fun state() = graph.downloads.copies.value[missing.id]?.state
+        ui.runOnUiThread { graph.downloads.download(listOf(missing)) }
+        try {
+            ui.waitUntil("the download ends", 90_000) { state() == PhoneCopy.State.FAILED || state() == PhoneCopy.State.DONE }
+            assertEquals(PhoneCopy.State.FAILED, state())
+        } finally {
+            ui.runOnUiThread { graph.downloads.remove(listOf(missing)) }
+            ui.waitUntil("nothing is left of it", 30_000) { state() == null }
+        }
     }
 
     @Test
