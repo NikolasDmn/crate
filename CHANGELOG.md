@@ -181,6 +181,19 @@ All notable changes to this project are documented here. Format follows
 
 ### Fixed
 
+- Headphones set to start the music leave a video, another player or a call alone.
+- Android Auto plays the song that was tapped also when the list changed since it
+  was shown, as when the connection drops in between. It could play another one.
+- While crate or the music server restarts behind a proxy, the app waits and tries
+  again. Before, it took the proxy's answer for the server's: a song on its way from
+  YouTube stopped as failed, a deleted playlist came back, and the connection to
+  crate could end.
+- With crossfade on, a song that was added to the queue and heard doesn't come
+  along to the next album or playlist either.
+- Play tries for as long as the first time when the music had stopped for want
+  of a connection. Before, it gave up at the first failure.
+- The sleep timer is on time while a Chromecast plays and the phone sleeps, and
+  "At the end of this song" holds when the next song can't be loaded.
 - A guest can pick a song that a long queue would have come to hours later. It moves
   up. Before, the page said that it was already coming up.
 - The page for guests goes on when Android has ended the app and it is opened again.

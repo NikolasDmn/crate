@@ -17,13 +17,14 @@ import crate.core.Genre
 import crate.core.Catalog
 import crate.core.Playlist
 import crate.core.Song
+import kotlin.math.abs
 
 /**
  * The library as Android Auto and other system players browse it: four short lists, with other ways
  * into the albums (artists, genres, favourites, newest, most played) at the top of Albums.
  *
- * A list is named "album/ID", "playlist/ID" or by its kind. A song in it is "LIST#INDEX", so that
- * choosing one plays the whole list from there. "LIST#shuffle" plays the list shuffled.
+ * A list is named "album/ID", "playlist/ID" or by its kind. A song in it is "LIST#INDEX:SONG", so that
+ * choosing one plays the whole list from there, also when the list has changed since it was shown. "LIST#shuffle" plays the list shuffled.
  */
 class CarLibrary(private val context: Context, private val catalog: Catalog, private val recent: List<Recent>) {
     /** Songs to play, and where to start. */
@@ -63,7 +64,7 @@ class CarLibrary(private val context: Context, private val catalog: Catalog, pri
             listOfNotNull(playable("$id#$SHUFFLE", "Shuffle", null, null).takeIf { albums.isNotEmpty() }) + albums.map(::album)
         } else songs(id).let { songs ->
             val shuffle = playable("$id#$SHUFFLE", "Shuffle", null, null).takeIf { songs.size > 1 && !id.startsWith(ALBUM) }
-            listOfNotNull(shuffle) + songs.mapIndexed { i, song -> playable("$id#$i", song.title, song.artist, song.coverId) }
+            listOfNotNull(shuffle) + songs.mapIndexed { i, song -> playable("$id#$i:${song.id}", song.title, song.artist, song.coverId) }
         }
     }
 
@@ -119,7 +120,7 @@ class CarLibrary(private val context: Context, private val catalog: Catalog, pri
     /** What choosing this item should play. */
     fun pick(id: String): Pick? {
         if (id == SHUFFLE_ALL) return asked("")
-        val place = id.substringAfterLast('#', "").takeIf { it == SHUFFLE || it.toIntOrNull() != null }
+        val place = id.substringAfterLast('#', "").takeIf { it == SHUFFLE || it.substringBefore(':').toIntOrNull() != null }
         val list = if (place == null) id else id.substringBeforeLast('#')
         val songs = songs(list).ifEmpty { return null }
         val at = place ?: "0"
@@ -136,7 +137,11 @@ class CarLibrary(private val context: Context, private val catalog: Catalog, pri
             list.startsWith(ALBUM) -> Recent(Recent.Kind.ALBUM, list.removePrefix(ALBUM))
             else -> null
         }
-        return Pick(songs, (at.toIntOrNull() ?: 0).coerceIn(songs.indices), from, at == SHUFFLE, recent)
+        // A tunnel or a sync in between leaves other songs in front of the chosen one. A playlist can hold it twice.
+        val index = at.substringBefore(':').toIntOrNull() ?: 0
+        val chosen = at.substringAfter(':', "")
+        val start = songs.indices.filter { songs[it].id == chosen }.minByOrNull { abs(it - index) } ?: index.coerceIn(songs.indices)
+        return Pick(songs, start, from, at == SHUFFLE, recent)
     }
 
     /** What to play for a spoken request. Nothing in particular means a shuffle of everything. */

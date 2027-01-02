@@ -61,6 +61,28 @@ class OtherNetworkTest {
         }
     }
 
+    @Test fun `a proxy whose server is away does not refuse a change`() {
+        serve { MockResponse.Builder().code(502).setHeader("Content-Type", "text/html").body("<h1>Bad gateway</h1>").build() }
+        for (kind in ServerKind.entries) assertThrows(ServerError.Unreachable::class.java) { runBlocking { server(kind).setFavourite("1", true) } }
+    }
+
+    @Test fun `only crate itself ends the connection to crate`() {
+        var answer = MockResponse.Builder().code(401).body("").build()
+        serve { answer }
+        val crate = CrateServer(CrateLink(web.url("/").toString(), "key"), OkHttpClient())
+        val song = Song("yt:abc", "Night train", "Ada", "", "YouTube", "Ada")
+        for (code in listOf(401, 404, 502, 530)) {
+            answer = MockResponse.Builder().code(code).setHeader("Content-Type", "text/plain").body("away").build()
+            assertThrows("$code", ServerError.Unreachable::class.java) { runBlocking { crate.keep(song) } }
+        }
+        answer = reply("""{"detail":"This phone isn't connected"}""", 401)
+        assertThrows(ServerError.WrongLogin::class.java) { runBlocking { crate.extras() } }
+        answer = reply("""{"detail":"not found"}""", 404)
+        assertThrows(ServerError.Gone::class.java) { runBlocking { crate.extras() } }
+        answer = reply("""{"detail":"YouTube gave no answer"}""", 502)
+        assertThrows(ServerError.Failed::class.java) { runBlocking { crate.extras() } }
+    }
+
     @Test fun `a web server without the song does not say that the song is gone`() {
         serve { reply("", 404) }
         assertThrows(ServerError.NotAMusicServer::class.java) {

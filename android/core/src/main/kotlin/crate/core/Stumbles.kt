@@ -44,6 +44,12 @@ class Stumbles {
     /** The song is loaded. */
     fun loaded() { waits = 0 }
 
+    /** Somebody pressed play again, so it is worth trying as long as the first time. */
+    fun asked() {
+        waits = 0
+        skipped = 0
+    }
+
     /** Another song is up. */
     fun moved() {
         waits = 0

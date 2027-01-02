@@ -1,5 +1,7 @@
 package crate.app
 
+import android.media.AudioManager
+import android.media.ToneGenerator
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -14,9 +16,15 @@ import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
 import androidx.media3.common.Player
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import crate.app.data.Habit
+import crate.app.play.Crossfader
+import crate.app.play.Habits
+import crate.app.play.Output
 import crate.core.Similar
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -68,6 +76,55 @@ class QueueTest {
         ui.waitUntil("it starts over", 20_000) { plays(0) }
         ui.runOnUiThread { player.play(songs.subList(2, 5), 0, "test") }
         ui.waitUntil("only the new ones", 20_000) { player.queue.value.entries.map { it.song.id } == songs.subList(2, 5).map { it.id } }
+    }
+
+    @Test
+    fun anAddedSongThatWasFadedOutStaysBehind() {
+        ui.waitFor(hasTestTag("tab-Home"), 30_000)
+        ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }
+        val songs = ui.model.catalog.value!!.songs
+        val added = songs.first { it.album == "Continuous" && it.durationMs >= 7_000 }
+        val first = songs.first { it.album == "Paper Moons" }
+        val others = songs.filter { it.id != added.id && it.id != first.id }.take(3)
+        val player = ui.model.player
+        fun plays(id: String) = player.now.value?.let { it.isPlaying && it.song.id == id } == true
+        graph.settings.change { it.copy(crossfade = 3) }
+        try {
+            ui.runOnUiThread { player.play(listOf(first), 0, "test") }
+            ui.waitUntil("the first plays", 20_000) { plays(first.id) }
+            ui.runOnUiThread { player.repeat(); player.addToQueue(listOf(added)) }
+            ui.waitUntil("one is added", 10_000) { player.queue.value.upcoming.singleOrNull()?.added == true && player.now.value?.repeat == Player.REPEAT_MODE_ALL }
+            val before = Crossfader.done
+            ui.runOnUiThread { player.next() }
+            ui.waitUntil("the added one plays", 20_000) { plays(added.id) }
+            ui.runOnUiThread { player.seek(500) }
+            ui.waitUntil("it runs into the first", 30_000) { Crossfader.done > before && plays(first.id) }
+            ui.runOnUiThread { player.play(others, 0, "test") }
+            ui.waitUntil("another queue", 20_000) { plays(others[0].id) }
+            assertEquals(others.map { it.id }, player.queue.value.entries.map { it.song.id })
+        } finally {
+            graph.settings.change { it.copy(crossfade = 0) }
+            ui.runOnUiThread { player.repeat(); player.repeat() }
+        }
+    }
+
+    @Test
+    fun headphonesDontStartMusicOverAVideo() {
+        val audio = ui.activity.getSystemService(AudioManager::class.java)
+        val output = Output("bluetooth Test", "Test")
+        ui.runOnUiThread { if (ui.model.player.now.value?.isPlaying == true) ui.model.player.toggle() }
+        graph.settings.change { it.copy(habits = it.habits + (output.key to Habit(play = true))) }
+        val video = ToneGenerator(AudioManager.STREAM_MUSIC, 10)
+        try {
+            ui.waitUntil("it is quiet", 20_000) { !audio.isMusicActive }
+            assertTrue("starts when it is quiet", runBlocking { Habits.greet(ui.activity, output) })
+            video.startTone(ToneGenerator.TONE_SUP_DIAL)
+            ui.waitUntil("another app plays", 10_000) { audio.isMusicActive }
+            assertFalse("leaves it alone", runBlocking { Habits.greet(ui.activity, output) })
+        } finally {
+            video.release()
+            graph.settings.change { it.copy(habits = it.habits - output.key) }
+        }
     }
 
     @Test
