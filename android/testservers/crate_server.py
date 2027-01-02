@@ -40,7 +40,7 @@ def search(term):
         names[video] = f"{term} {word}"
     return {"albums": [], "artists": [], "songs": [
         {"video_id": v, "title": names[v], "artist": "The Uploaders", "album": None, "duration_ms": 12000, "art": None}
-        for v in SONGS]}
+        for v in [*SONGS, next(iter(SONGS))]]}  # the first one comes twice
 
 
 def encode(path, *args):

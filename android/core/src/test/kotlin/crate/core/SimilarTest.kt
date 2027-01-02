@@ -37,4 +37,13 @@ class SimilarTest {
         val next = pick(jazz.take(1)) { it.id.endsWith("2") }
         assertTrue(next.isNotEmpty() && next.all { it.id.endsWith("2") })
     }
+
+    // Sorting by something that changes between two looks makes Java's sort give up with an exception.
+    @Test fun `a large library can be mixed any number of times`() {
+        val songs = List(5_000) { Song("$it", "Title $it", "Artist ${it % 400}", "album ${it % 900}", "Album", "Artist ${it % 400}", genre = "Rock") }
+        val library = Catalog(songs = songs)
+        repeat(50) { seed ->
+            assertEquals(40, Similar.pick(library, songs.take(1), emptyList(), 40, emptySet(), Random(seed)).size)
+        }
+    }
 }

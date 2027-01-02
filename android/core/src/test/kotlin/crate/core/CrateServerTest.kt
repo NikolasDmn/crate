@@ -66,7 +66,9 @@ class CrateServerTest {
 
         val crate = CrateServer(link, http)
         assertTrue(crate.extras().youtube)
-        val song = crate.searchVideos("night train").first()
+        val found = crate.searchVideos("night train")
+        assertEquals(found.distinctBy { it.id }, found)
+        val song = found.first()
         assertTrue(song.isVideo)
         assertEquals("night train one", song.title)
 

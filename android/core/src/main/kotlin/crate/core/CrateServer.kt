@@ -165,7 +165,7 @@ class CrateServer(val link: CrateLink, private val http: OkHttpClient) {
                 durationMs = found.long("duration_ms") ?: 0,
                 coverId = found.str("art")?.takeIf { it.startsWith("https://") },
             )
-        }
+        }.distinctBy { it.id } // YouTube may name a song twice, and a list on screen takes each only once
 
     /** Waits until crate has fetched the song, and returns where its audio is. */
     suspend fun audioOf(songId: String): HttpUrl {
