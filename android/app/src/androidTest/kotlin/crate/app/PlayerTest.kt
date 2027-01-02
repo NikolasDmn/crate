@@ -64,6 +64,45 @@ class PlayerTest {
         ui.runOnUiThread { ui.model.playerOpen = false }
     }
 
+    /** The test songs have no loudness tags. This one is louder than tagged songs are brought to. */
+    @Test
+    fun aLoudSongWithoutATagIsTurnedDown() {
+        ui.waitFor(hasTestTag("tab-Home"), 30_000)
+        ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }
+        // The first song of each album is the same recording. Together they last long enough to watch.
+        val songs = ui.model.catalog.value!!.songs.filter { it.track == 1 && it.album != "Continuous" }
+        val song = songs.first()
+        val context = ui.activity
+        val built = MediaController.Builder(context, SessionToken(context, ComponentName(context, PlaybackService::class.java))).buildAsync()
+        ui.waitUntil("connected", 20_000) { built.isDone }
+        val controller = built.get()
+        fun volume(): Float {
+            var now = 1f
+            ui.runOnUiThread { now = controller.volume }
+            return now
+        }
+        ui.runOnUiThread {
+            graph.settings.change { it.copy(evenVolume = true, level = 0) }
+            ui.model.player.play(songs, 0, "test")
+        }
+        try {
+            var gain: Float? = null
+            ui.waitUntil("measured", 30_000) { runBlocking { graph.waveforms.gainOf(song) }.also { gain = it } != null }
+            android.util.Log.i("crate-test", "GAIN $gain")
+            assertTrue("a loud song, was $gain", gain!! < -3f)
+            val wanted = Math.pow(10.0, gain!! / 20.0).toFloat()
+            ui.waitUntil("turned down", 30_000) { volume() in wanted - 0.02f..wanted + 0.02f }
+            ui.runOnUiThread { graph.settings.change { it.copy(evenVolume = false) } }
+            ui.waitUntil("as it was made", 10_000) { volume() > 0.98f }
+        } finally {
+            ui.runOnUiThread {
+                graph.settings.change { it.copy(evenVolume = true) }
+                controller.pause()
+                controller.release()
+            }
+        }
+    }
+
     @Test
     fun tappingTheCoverTwiceJumpsWithinTheSong() {
         ui.waitFor(hasTestTag("tab-Home"), 30_000)
