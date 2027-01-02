@@ -34,14 +34,15 @@ object Habits {
         val habit = context.graph.settings.choices.value.habits[output.key] ?: return false
         // The phone brings back its own volume for the new output first.
         delay(1_000)
+        val audio = context.getSystemService(AudioManager::class.java)
         habit.volume?.let { share ->
-            val audio = context.getSystemService(AudioManager::class.java)
             // Refused by some phones while they are set to do not disturb.
             runCatching {
                 audio.setStreamVolume(AudioManager.STREAM_MUSIC, (share * audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)).roundToInt(), 0)
             }
         }
-        return habit.play
+        // Headphones put on for a video or a call are not for music.
+        return habit.play && !audio.isMusicActive && audio.mode == AudioManager.MODE_NORMAL
     }
 
     /** Starts the music the way a headphone button does, or offers to when Android won't allow it from here. */
@@ -94,7 +95,7 @@ class HeadphoneReceiver : BroadcastReceiver() {
         graph.scope.launch {
             try {
                 // Connected comes first, and ready for music a moment later.
-                val output = withTimeoutOrNull(7_000) { graph.outputs.now.first { it.key in graph.settings.choices.value.habits } }
+                val output = withTimeoutOrNull(7_000) { graph.outputs.now.first { it.key.startsWith("bluetooth") && it.key in graph.settings.choices.value.habits } }
                 if (output != null && Habits.greet(context, output) && PlaybackService.audioSession == 0) Habits.play(context, output)
             } finally {
                 pending.finish()

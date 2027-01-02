@@ -25,12 +25,24 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** Keeps the music going when a song doesn't play. [Stumbles] has the rules. Main thread only. */
-class Recovery(context: Context, private val scope: CoroutineScope, private val player: () -> Player) {
+class Recovery(
+    context: Context,
+    private val scope: CoroutineScope,
+    /** The sleep timer ends the music with this song. */
+    private val stopsHere: () -> Boolean,
+    private val player: () -> Player,
+) {
     private val graph = context.graph
     private val network = context.getSystemService(ConnectivityManager::class.java)
     private val power = context.getSystemService(PowerManager::class.java)
     private val stumbles = Stumbles()
     private var again: Job? = null
+    private var byItself = false
+
+    /** Play was pressed after the music had stopped, unless this class did it. */
+    fun loading() {
+        if (!byItself) stumbles.asked()
+    }
 
     fun loaded() = stumbles.loaded()
     fun moved() = stumbles.moved()
@@ -41,7 +53,11 @@ class Recovery(context: Context, private val scope: CoroutineScope, private val 
         val why = why(error)
         val more = player.hasNextMediaItem() && player.repeatMode != Player.REPEAT_MODE_ONE
         // The next song is opened while this one still plays, so its trouble can show in the last seconds of this one.
-        if (why != Why.OTHER && more && player.duration > ENDING_MS && player.currentPosition > player.duration - ENDING_MS) return go(player.nextMediaItemIndex)
+        if (why != Why.OTHER && more && player.duration > ENDING_MS && player.currentPosition > player.duration - ENDING_MS) {
+            if (!stopsHere()) return go(player.nextMediaItemIndex)
+            player.pause()
+            return SleepTimer.off()
+        }
         // A speaker plays nothing from the phone.
         val here = if (player.deviceInfo.playbackType == DeviceInfo.PLAYBACK_TYPE_REMOTE) null else nextHere(player)
         when (val step = stumbles.next(why, network.activeNetwork == null, player.currentPosition > 1_000, here != null)) {
@@ -70,7 +86,7 @@ class Recovery(context: Context, private val scope: CoroutineScope, private val 
             awake.acquire(step.afterS * 1_000L + 5_000)
             try {
                 await(player, step.afterS * 1_000L)
-                if (player.playWhenReady && player.playerError != null) player.prepare()
+                if (player.playWhenReady && player.playerError != null) prepare(player)
                 delay(1_000) // from here on the player keeps it awake
             } finally {
                 if (awake.isHeld) awake.release()
@@ -96,8 +112,14 @@ class Recovery(context: Context, private val scope: CoroutineScope, private val 
             // Somebody chose another song meanwhile.
             if (player.playerError == null || player.currentMediaItem?.queueEntry()?.entry != entry || index >= player.mediaItemCount) return@launch
             player.seekToDefaultPosition(index)
-            player.prepare()
+            prepare(player)
         }
+    }
+
+    private fun prepare(player: Player) {
+        byItself = true
+        player.prepare()
+        byItself = false
     }
 
     /** The first song after this one that plays without a connection. */

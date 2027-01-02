@@ -33,6 +33,7 @@ import androidx.media3.session.SessionResult
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.CommandButton
 import android.os.Bundle
+import android.os.PowerManager
 import androidx.media3.session.SessionError
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
@@ -73,7 +74,7 @@ class PlaybackService : MediaLibraryService() {
     private var session: MediaLibrarySession? = null
 
     private lateinit var queue: PlayQueue
-    private val recovery by lazy { Recovery(this, scope) { player } }
+    private val recovery by lazy { Recovery(this, scope, ::stopsHere) { player } }
 
     private val shaper = Shaper()
     /** The same for the player that plays out a song's end while crossfading. */
@@ -349,11 +350,12 @@ class PlaybackService : MediaLibraryService() {
         override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
             if (oldPosition.mediaItem?.queueEntry()?.entry != newPosition.mediaItem?.queueEntry()?.entry) {
                 queue.note(oldPosition.mediaItem, oldPosition.positionMs)
-                if (reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION) queue.heard(oldPosition.mediaItem)
+                if (reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION || crossfader.moving) queue.heard(oldPosition.mediaItem)
             }
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
+            if (playbackState == Player.STATE_BUFFERING) recovery.loading()
             if (playbackState == Player.STATE_READY) recovery.loaded()
             if (playbackState == Player.STATE_ENDED) queue.heard(player.currentMediaItem)
         }
@@ -442,9 +444,17 @@ class PlaybackService : MediaLibraryService() {
         loudness.back()
         holdAtEnd()
         if (sleep !is Sleep.At) return
-        delay((sleep.time - System.currentTimeMillis() - Loudness.FADE_MS).coerceAtLeast(0))
-        loudness.fadeOut()
-        player.pause()
+        val left = (sleep.time - System.currentTimeMillis() - Loudness.FADE_MS).coerceAtLeast(0)
+        // While a speaker plays nothing else keeps the phone awake, and the time stands still on a sleeping phone.
+        val awake = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "crate:sleep")
+        awake.acquire(left + Loudness.FADE_MS + 5_000)
+        try {
+            delay(left)
+            loudness.fadeOut()
+            player.pause()
+        } finally {
+            if (awake.isHeld) awake.release()
+        }
         SleepTimer.off() // starts this function again, which restores the volume
     }
 

@@ -37,7 +37,10 @@ class Crossfader(
     /** What [tail] holds: the queue entry, and where in it the overlap begins. */
     private var ready: Pair<String, Long>? = null
     private var fading = false
-    private var moving = false
+
+    /** The player is being moved on to the next song by this class, not by the listener. */
+    var moving = false
+        private set
     private var interrupted = false
 
     /** Runs until cancelled. */

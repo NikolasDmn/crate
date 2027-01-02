@@ -21,6 +21,15 @@ class StumblesTest {
     }
 
     @Test
+    fun `tries as long again when play is pressed after giving up`() {
+        repeat(14) { next(Why.LOST) }
+        repeat(4) { next(Why.GONE) }
+        stumbles.asked()
+        assertEquals(Step.Again(2), next(Why.LOST))
+        assertEquals(Step.Next, next(Why.GONE))
+    }
+
+    @Test
     fun `without a network a song on the phone goes first`() {
         assertEquals(Step.NextHere, next(Why.LOST, offline = true, here = true))
         assertEquals(Step.Again(2), next(Why.LOST, offline = true, here = false))
