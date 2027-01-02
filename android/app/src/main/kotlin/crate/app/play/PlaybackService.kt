@@ -127,6 +127,7 @@ class PlaybackService : MediaLibraryService() {
             { !casting && !stopsHere() }, loudness::set,
         )
         scope.launch { crossfader.run() }
+        scope.launch { loudness.measure() }
         tellEqualiser(AudioEffect.ACTION_OPEN_AUDIO_EFFECT_CONTROL_SESSION)
         scope.launch { everySecond() }
         scope.launch { LookAhead(this@PlaybackService, graph).run { if (casting) null else player } }
@@ -359,7 +360,7 @@ class PlaybackService : MediaLibraryService() {
             counted = false
             queue.resume(reason)
             holdAtEnd()
-            loudness.set()
+            loudness.songChanged()
             if (casting) onSpeaker(reason)
             queue.save()
             // Afterwards, for the same reason as shuffling.
