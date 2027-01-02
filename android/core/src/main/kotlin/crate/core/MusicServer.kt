@@ -1,7 +1,8 @@
 package crate.core
 
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
@@ -120,18 +121,24 @@ internal fun JsonObject.needed(key: String): String = str(key) ?: throw ServerEr
 internal fun Iterable<JsonElement>?.objects(): List<JsonObject> = this?.filterIsInstance<JsonObject>().orEmpty()
 
 /** Runs a request off the main thread and turns network failures into [ServerError]s. */
-internal suspend fun <T> OkHttpClient.ask(request: Request, read: (Response, String) -> T): T =
-    runInterruptible(Dispatchers.IO) {
-        try {
-            newCall(request).execute().use { read(it, it.body.string()) }
-        } catch (e: ServerError) {
-            throw e
-        } catch (e: SSLException) {
-            throw ServerError.NotSecure()
-        } catch (e: IOException) {
-            throw ServerError.Unreachable(e)
-        }
+internal suspend fun <T> OkHttpClient.ask(request: Request, read: (Response, String) -> T): T = withContext(Dispatchers.IO) {
+    suspendCancellableCoroutine { waiting ->
+        val call = newCall(request)
+        // A request that nobody needs any more would hold up what comes next. Changes are left to finish.
+        if (request.method == "GET") waiting.invokeOnCancellation { call.cancel() }
+        waiting.resumeWith(runCatching {
+            try {
+                call.execute().use { read(it, it.body.string()) }
+            } catch (e: ServerError) {
+                throw e
+            } catch (e: SSLException) {
+                throw ServerError.NotSecure()
+            } catch (e: IOException) {
+                throw ServerError.Unreachable(e)
+            }
+        })
     }
+}
 
 internal fun parse(response: Response, body: String): JsonElement {
     if (response.header("Content-Type").orEmpty().startsWith("text/html")) throw ServerError.LoginPageInFront()

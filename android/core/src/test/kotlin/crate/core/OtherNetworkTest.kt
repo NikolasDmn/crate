@@ -1,6 +1,11 @@
 package crate.core
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
@@ -11,6 +16,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.concurrent.TimeUnit
 
 /** Another network can have some other device at the music server's address. */
 class OtherNetworkTest {
@@ -73,5 +79,19 @@ class OtherNetworkTest {
         serve { reply("""{"Items":[],"TotalRecordCount":0}""") }
         assertEquals(emptyList<Album>(), runBlocking { server(ServerKind.JELLYFIN).albums() })
         assertTrue(runBlocking { server(ServerKind.JELLYFIN).playlists() }.isEmpty())
+    }
+
+    @Test fun `a request that is not needed any more ends at once`() {
+        serve { MockResponse.Builder().headersDelay(20, TimeUnit.SECONDS).build() }
+        val server = server(ServerKind.JELLYFIN)
+        val began = System.nanoTime()
+        var failed: Throwable? = null
+        runBlocking {
+            val asking = launch { try { server.albums() } catch (e: Throwable) { failed = e } }
+            withContext(Dispatchers.IO) { web.takeRequest() }
+            asking.cancelAndJoin()
+        }
+        assertTrue("$failed", failed is CancellationException)
+        assertTrue(System.nanoTime() - began < 5_000_000_000)
     }
 }

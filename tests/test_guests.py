@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+import time
 
 import pytest
 from test_accounts import _client, server, server_mode  # noqa: F401
@@ -111,3 +112,31 @@ def test_guests_at_one_address_are_counted_apart_and_a_quiet_phone_is_not_waited
         now = guests.time.monotonic()
         monkeypatch.setattr(guests.time, "monotonic", lambda: now + guests.QUIET + 1)
         assert "did not answer" in two.get(f"/guest/{token}?q=x").text
+
+
+def test_a_song_the_guest_gave_up_on_is_not_added_later(server, monkeypatch):
+    with _client() as phone:
+        key, token = _open(phone)
+        monkeypatch.setattr(guests, "ANSWER", 0.1)
+        monkeypatch.setattr(guests, "POLL", 0.1)
+        assert phone.post(f"/guest/{token}", data={"id": "7"}).status_code == 503
+        assert phone.get(f"/app/api/guests/{token}/next", headers=key).json()["asks"] == []
+
+
+def test_a_request_the_phone_left_behind_does_not_take_a_guests_question(server):
+    with _client() as phone, _client() as guest:
+        guest.portal = phone.portal
+        key, token = _open(phone)
+        left = []
+        old = threading.Thread(target=lambda: left.append(phone.get(f"/app/api/guests/{token}/next", headers=key).json()))
+        old.start()
+        while guests._sessions[token].listening is None:
+            time.sleep(0.01)
+        first = guests._sessions[token].listening
+        thread, seen = _phone_answers(phone, key, token, said="added")
+        while guests._sessions[token].listening in (first, None):
+            time.sleep(0.01)
+        assert guest.post(f"/guest/{token}", data={"id": "7"}, follow_redirects=False).status_code == 303
+        thread.join()
+        old.join()
+        assert left == [{"asks": []}] and seen[0]["song"] == "7"
