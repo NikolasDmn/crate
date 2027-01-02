@@ -1,0 +1,77 @@
+package crate.core
+
+import kotlinx.coroutines.runBlocking
+import mockwebserver3.Dispatcher
+import mockwebserver3.MockResponse
+import mockwebserver3.MockWebServer
+import mockwebserver3.RecordedRequest
+import okhttp3.OkHttpClient
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** Another network can have some other device at the music server's address. */
+class OtherNetworkTest {
+    private val web = MockWebServer()
+
+    @After fun stop() = web.close()
+
+    private fun serve(answer: (String) -> MockResponse) {
+        web.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest) = answer(request.url.encodedPath)
+        }
+        web.start()
+    }
+
+    private fun reply(body: String, code: Int = 200) =
+        MockResponse.Builder().code(code).setHeader("Content-Type", "application/json").body(body).build()
+
+    private fun server(kind: ServerKind) = musicServer(
+        Session(kind, web.url("/").toString(), "Attic", "sam", userId = "u", token = "t", salt = "s", deviceId = "d"),
+        OkHttpClient(), "test",
+    )
+
+    private fun assertRefused(kind: ServerKind) {
+        val server = server(kind)
+        assertThrows(ServerError::class.java) { runBlocking { server.albums() } }
+        assertThrows(ServerError::class.java) { runBlocking { server.allSongs() } }
+        assertThrows(ServerError::class.java) { runBlocking { server.playlists() } }
+        assertThrows(ServerError::class.java) { runBlocking { server.playlist("1") } }
+    }
+
+    @Test fun `an answer with nothing in it is not an empty library`() {
+        serve { reply("") }
+        ServerKind.entries.forEach(::assertRefused)
+    }
+
+    @Test fun `an answer about something else is not an empty library`() {
+        var body = "{}"
+        serve { reply(body) }
+        for (other in listOf("{}", "[]", "null", "\"ok\"", """{"Items":{}}""", """{"Items":[{"Type":"Audio"}]}""")) {
+            body = other
+            ServerKind.entries.forEach(::assertRefused)
+        }
+    }
+
+    @Test fun `a web server without the song does not say that the song is gone`() {
+        serve { reply("", 404) }
+        assertThrows(ServerError.NotAMusicServer::class.java) {
+            runBlocking { server(ServerKind.JELLYFIN).setFavourite("1", true) }
+        }
+    }
+
+    @Test fun `jellyfin says itself that a song is gone`() {
+        serve { path -> if (path == "/System/Info/Public") reply("""{"ProductName":"Jellyfin Server"}""") else reply("", 404) }
+        assertThrows(ServerError.Gone::class.java) {
+            runBlocking { server(ServerKind.JELLYFIN).setFavourite("1", true) }
+        }
+    }
+
+    @Test fun `an empty library is still an empty library`() {
+        serve { reply("""{"Items":[],"TotalRecordCount":0}""") }
+        assertEquals(emptyList<Album>(), runBlocking { server(ServerKind.JELLYFIN).albums() })
+        assertTrue(runBlocking { server(ServerKind.JELLYFIN).playlists() }.isEmpty())
+    }
+}
