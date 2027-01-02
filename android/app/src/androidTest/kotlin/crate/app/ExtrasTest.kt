@@ -137,6 +137,10 @@ class ExtrasTest {
         ui.waitFor(hasText("lantern two"))
         Thread.sleep(1_500)
         assertFalse(ui.shown(hasText("YouTube", substring = true)))
-        ui.runOnUiThread { ui.model.player.toggle() }
+        // Leaves nothing for the next test: once the queue has run out, the button would start it over.
+        ui.runOnUiThread {
+            if (ui.model.player.now.value?.isPlaying == true) ui.model.player.toggle()
+            ui.model.player.clearUpcoming()
+        }
     }
 }
