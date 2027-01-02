@@ -80,6 +80,11 @@ class ExtrasTest {
         ui.waitUntil("the notification", 10_000) { told() }
         val page = ui.model.graph.guests.open.value!!.page
         val wanted = ui.model.catalog.value!!.songs.first { it.title != "lantern two" }
+        // A song that would have come later anyway moves up when a guest asks for it.
+        val others = ui.model.catalog.value!!.songs.filter { it.id != wanted.id }.take(3)
+        ui.runOnUiThread { ui.model.player.play(listOf(others[0], others[1], wanted, others[2]), 0, "test") }
+        ui.waitUntil("four are queued", 20_000) { ui.model.player.queue.value.entries.size == 4 }
+        ui.runOnUiThread { ui.model.player.toggle() }
         val shown = URL("$page?q=${Uri.encode(wanted.title)}").readText()
         assertTrue("the guest sees the song: $shown", wanted.title in shown)
         val adding = URL(page).openConnection() as HttpURLConnection
@@ -90,6 +95,7 @@ class ExtrasTest {
         ui.waitFor(hasText("1 song added"))
         ui.runOnUiThread { ui.model.playerOpen = true; ui.model.queueOpen = true }
         ui.waitFor(hasText("Added by guests"))
+        assertEquals(listOf(wanted, others[1], others[2]).map { it.id }, ui.model.player.queue.value.upcoming.map { it.song.id })
         ui.shot("41-added-by-guests")
         ui.runOnUiThread { ui.model.player.clearUpcoming() } // or the song comes along to the next queue
         ui.runOnUiThread { ui.model.queueOpen = false; ui.model.playerOpen = false }

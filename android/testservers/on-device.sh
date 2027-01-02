@@ -81,7 +81,6 @@ released() {
   "$tools/apksigner" sign --ks ~/.android/debug.keystore --ks-pass pass:android "$apk"
   ls -l "$apk"
   adb install -r "$apk"
-  rm "$apk"
   adb shell am force-stop "$app"
   for _ in 1 2 3 4 5; do
     adb shell am start -W -n "$app/crate.app.MainActivity" | grep TotalTime
@@ -140,12 +139,16 @@ adb pull "/sdcard/Android/data/$app/files/shots" "$out/" || true
 # The log is only for reading. An emulator that died after the last test must not turn passes into a failure.
 adb logcat -d >"$out/log.txt" || echo "The emulator was gone before its log could be read"
 grep -E "crate-test:|D Crossfade" "$out/log.txt" || true
+# The same release build as above, now on a phone that never had the app.
+python3 testservers/released.py "$out/release.apk" "$out" | tee "$out/Fresh.txt" || true
+rm -f "$out/release.apk"
 # Why a song would not play.
 grep -A 12 "Playback error" "$out/log.txt" | head -60 || true
 grep -A 12 "FATAL EXCEPTION" "$out/log.txt" || true
 grep -q "^OK (" "$out/ListeningTest.txt"
 grep -q "^OK (" "$out/ResumeTest.txt"
 grep -q "^OK (" "$out/Release.txt"
+grep -q "^OK (" "$out/Fresh.txt"
 grep -q "^OK (" "$out/OutsideTest.txt"
 grep -q "^OK (" "$out/ExtrasTest.txt"
 grep -q "^OK (" "$out/ServersTest.txt"

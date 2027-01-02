@@ -1,5 +1,7 @@
 package crate.app.play
 
+import android.content.Context
+import androidx.core.content.edit
 import crate.app.Graph
 import crate.core.CrateServer
 import crate.core.GuestDesk
@@ -21,11 +23,12 @@ import kotlinx.coroutines.withTimeoutOrNull
  * Lets guests add songs to the queue, on a page that the crate server shows to whoever scans its code.
  * The server only passes on what they ask. This phone searches and decides, so it works while it has a connection.
  */
-class Guests(private val graph: Graph) {
+class Guests(private val graph: Graph, context: Context) {
     data class Open(val crate: CrateServer, val token: String, val added: Int = 0, val lost: Boolean = false) {
         val page = crate.guestPage(token)
     }
 
+    private val prefs = context.getSharedPreferences("guests", Context.MODE_PRIVATE)
     private val _open = MutableStateFlow<Open?>(null)
 
     /** The page that is open to guests now. */
@@ -35,18 +38,32 @@ class Guests(private val graph: Graph) {
     suspend fun start() {
         val crate = graph.crate.server.value ?: return
         if (_open.value != null) return
-        _open.value = Open(crate, crate.openGuests())
+        val token = crate.openGuests()
+        prefs.edit { putString(TOKEN, token).putString(ACCOUNT, graph.accountKey).putLong(OPENED, System.currentTimeMillis()) }
+        _open.value = Open(crate, token)
+    }
+
+    /** Android can end the app in the middle of a party. The same page goes on then, as its code is on a wall. */
+    private fun reopen(): Boolean {
+        val crate = graph.crate.server.value ?: return false
+        val token = prefs.getString(TOKEN, null) ?: return false
+        if (_open.value != null || prefs.getString(ACCOUNT, null) != graph.accountKey) return false
+        if (System.currentTimeMillis() - prefs.getLong(OPENED, 0) !in 0..GuestService.LASTS_MS) return false
+        _open.value = Open(crate, token)
+        return true
     }
 
     fun stop() {
         val was = _open.value ?: return
         _open.value = null
+        prefs.edit { clear() }
         // crate closes a page by itself as well, when no phone has answered there for a while.
         graph.scope.launch { runCatching { was.crate.closeGuests(was.token) } }
     }
 
     /** Answers guests for as long as a page is open. [PlaybackService] runs this, as the queue is there. */
-    suspend fun serve(queue: PlayQueue): Unit = coroutineScope {
+    suspend fun serve(context: Context, queue: PlayQueue): Unit = coroutineScope {
+        if (reopen()) GuestService.start(context)
         // The page belongs to the account it was opened with.
         launch { graph.crate.server.collectLatest { if (_open.value != null && _open.value?.crate !== it) stop() } }
         open.distinctUntilChangedBy { it?.token }.collectLatest { page ->
@@ -81,5 +98,8 @@ class Guests(private val graph: Graph) {
 
     private companion object {
         const val YOUTUBE_MS = 9_000L
+        const val TOKEN = "token"
+        const val ACCOUNT = "account"
+        const val OPENED = "opened"
     }
 }

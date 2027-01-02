@@ -51,6 +51,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -413,7 +414,8 @@ private fun EditPlaylist(model: AppModel, list: Playlist, close: () -> Unit) {
     }
     fun place(key: Int, to: Int) {
         val from = rows.indexOfFirst { it.key == key }
-        if (from >= 0 && to in rows.indices) rows.add(to, rows.removeAt(from))
+        // In one step: a list drawn without the row in between would take it from under the finger.
+        if (from >= 0 && to in rows.indices) Snapshot.withMutableSnapshot { rows.add(to, rows.removeAt(from)) }
     }
     androidx.activity.compose.BackHandler { done() }
     DragEdges(drag) { to -> (drag.dragging as? Int)?.let { place(it, to) } }
@@ -438,7 +440,7 @@ private fun EditPlaylist(model: AppModel, list: Playlist, close: () -> Unit) {
                     }
                     Grip(drag, row.key, title, { place(row.key, it) }, {}) { by ->
                         val to = index + by
-                        if (to in rows.indices) rows.add(to, rows.removeAt(index))
+                        place(row.key, to)
                     }
                 }
             }

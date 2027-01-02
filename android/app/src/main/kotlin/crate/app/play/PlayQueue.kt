@@ -129,14 +129,19 @@ class PlayQueue(private val context: Context, private val phone: ExoPlayer, priv
         // Stays next to the playing song when shuffle is turned off.
         val items = adding(listOf(ready(song.toMediaItem(now.place + (1 + ahead) / 10_000.0, from ?: now.from, added = true))))
         player.addMediaItems(at + 1 + ahead, items)
+        // It moves up rather than playing twice, when an album or a long shuffle would have come to it later.
+        if (!casting) (player.mediaItemCount - 1 downTo at + 2 + ahead).forEach { if (player.getMediaItemAt(it).mediaId == song.id) player.removeMediaItem(it) }
         // The music had stopped for want of songs, so it goes on with this one.
         if (ranOut && items.isNotEmpty()) player.seekToDefaultPosition(at + 1)
         return items.isNotEmpty()
     }
 
-    /** The songs still to come, by id, with the playing one. */
-    fun coming(): Set<String> =
-        (player.currentMediaItemIndex until player.mediaItemCount).mapTo(mutableSetOf()) { player.getMediaItemAt(it).mediaId }
+    /** The playing song and those added by hand or by guests that wait behind it, by id. The rest of a queue can be hours away. */
+    fun coming(): Set<String> {
+        val at = player.currentMediaItemIndex
+        return (at until player.mediaItemCount).map { player.getMediaItemAt(it) }
+            .filterIndexed { i, item -> i == 0 || item.queueEntry()?.added == true }.mapTo(mutableSetOf()) { it.mediaId }
+    }
 
     // --- Moving to a speaker and back ---
 

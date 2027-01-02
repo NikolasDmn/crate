@@ -88,9 +88,9 @@ class GuestService : Service() {
         const val CHANNEL = "guests"
         private const val STOP = "crate.app.STOP_GUESTS"
         private const val NOTICE = 7_002
-        private const val LASTS_MS = 12 * 3_600_000L
+        const val LASTS_MS = 12 * 3_600_000L
 
-        /** From the page in the app, as Android allows it only from there. */
+        /** Android allows it only while the app is on screen. */
         fun start(context: Context) {
             try {
                 ContextCompat.startForegroundService(context, Intent(context, GuestService::class.java))

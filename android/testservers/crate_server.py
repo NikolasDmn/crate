@@ -27,7 +27,7 @@ import uvicorn  # noqa: E402
 from fastapi import Request  # noqa: E402
 from fastapi.responses import JSONResponse, PlainTextResponse  # noqa: E402
 
-from crate import db, devices, downloader, integrations, upgrade_requests, ytmusic  # noqa: E402
+from crate import db, devices, downloader, guests, integrations, upgrade_requests, ytmusic  # noqa: E402
 from crate.accounts import EVERYONE  # noqa: E402
 from crate.api import app  # noqa: E402
 
@@ -78,6 +78,11 @@ downloader.download_new_tracks = download
 @app.get("/test/code")
 def code():
     return PlainTextResponse(devices.new_code(EVERYONE))
+
+
+@app.get("/test/guests")
+def pages():
+    return [token for token, session in guests._sessions.items() if not session.own]
 
 
 listens: list[dict] = []

@@ -181,6 +181,9 @@ All notable changes to this project are documented here. Format follows
 
 ### Fixed
 
+- A guest can pick a song that a long queue would have come to hours later. It moves
+  up. Before, the page said that it was already coming up.
+- The page for guests goes on when Android has ended the app and it is opened again.
 - A song that was added to the queue and played to its end doesn't come along to
   the next album or playlist any more.
 - A song that a guest or the web page adds after the queue has run out starts to
