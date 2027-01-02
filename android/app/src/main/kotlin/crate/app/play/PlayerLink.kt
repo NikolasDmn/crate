@@ -216,7 +216,7 @@ class PlayerLink(private val context: Context) {
         remember(it, from)
         setShuffle(it, true)
         // Each keeps the place it had, for when shuffle is turned off.
-        val mixed = Shuffle.fresh(songs.indices.toList(), { i -> songs[i] }, since = System.currentTimeMillis() - LATELY_MS).take(LONGEST)
+        val mixed = Shuffle.fresh(songs.indices.toList(), { i -> songs[i] }, since = System.currentTimeMillis() - LATELY_MS, most = LONGEST)
         it.setMediaItems(mixed.map { i -> songs[i].toMediaItem(i.toDouble(), from) }, 0, 0)
         it.prepare()
         it.play()

@@ -54,6 +54,8 @@ data class Outbox(
     val copied: Boolean = false,
     /** Playlists to delete, with the time that was asked for. */
     val deleted: Map<String, Long> = emptyMap(),
+    /** The server's ids for playlists that were made on the phone. Settings and screens may still know the first one. */
+    val arrived: Map<String, String> = emptyMap(),
 ) {
     val isEmpty get() = edits.isEmpty() && deleted.isEmpty() && favourites.isEmpty() && albumFavourites.isEmpty() && artistFavourites.isEmpty() && plays.isEmpty()
 }
@@ -96,7 +98,7 @@ class LibraryStore(private val folder: File, private val now: () -> Long = Syste
             if (_catalog.value != null) return@withContext
             outbox = read(OUTBOX, Outbox.serializer()) ?: Outbox()
             versions = read(VERSIONS, ListSerializer(PlaylistVersion.serializer())).orEmpty()
-            read(CATALOG, Catalog.serializer())?.let { known = it; saved = it }
+            read(CATALOG, Catalog.serializer())?.shared()?.let { known = it; saved = it }
             if (known.albums.isNotEmpty() || known.playlists.isNotEmpty() || outbox.edits.isNotEmpty()) show()
         }
     }
@@ -172,10 +174,8 @@ class LibraryStore(private val folder: File, private val now: () -> Long = Syste
     fun versionsOf(playlistId: String): List<PlaylistVersion> =
         synchronized(lock) { versions.filter { it.playlistId == settled(playlistId) }.asReversed().sortedByDescending { it.at } }
 
-    private val arrived = mutableMapOf<String, String>()
-
     /** The server's id for a playlist that was made on the phone, once it has one. */
-    fun settled(id: String): String = synchronized(lock) { arrived[id] ?: id }
+    fun settled(id: String): String = synchronized(lock) { outbox.arrived[id] ?: id }
 
     private fun change(how: (Outbox) -> Outbox) {
         synchronized(lock) {
@@ -185,23 +185,35 @@ class LibraryStore(private val folder: File, private val now: () -> Long = Syste
         write(OUTBOX, Outbox.serializer()) { outbox }
     }
 
+    // Both at once, so that nothing is counted twice or missed in between. The library with the phone's changes in it
+    // is the same before and after, so there is nothing new to show.
+    private fun delivered(there: (Catalog) -> Catalog, left: (Outbox) -> Outbox) {
+        synchronized(lock) {
+            known = there(known)
+            outbox = left(outbox)
+            _waiting.value = outbox
+        }
+        write(OUTBOX, Outbox.serializer()) { outbox }
+    }
+
     // --- Sync ---
 
     /** Sends what is waiting, then reads what changed. */
-    suspend fun sync(server: MusicServer, everything: Boolean = false) = syncing.withLock {
+    suspend fun sync(server: MusicServer, everything: Boolean = false): Unit = syncing.withLock {
         open()
         copyOnce()
-        send(server)
+        var refused = send(server)
         receive(server, everything)
         // Reading can show that the server lost a write, which puts it back in the outbox.
-        if (synchronized(lock) { outbox.edits.isNotEmpty() }) send(server)
+        if (refused == null && synchronized(lock) { outbox.edits.isNotEmpty() }) refused = send(server)
+        refused?.let { throw it }
     }
 
     /** Sends what is waiting, without reading the library again. */
-    suspend fun sendWaiting(server: MusicServer) = syncing.withLock {
+    suspend fun sendWaiting(server: MusicServer): Unit = syncing.withLock {
         open()
         copyOnce()
-        send(server)
+        send(server)?.let { throw it }
     }
 
     private fun copyOnce() {
@@ -211,38 +223,49 @@ class LibraryStore(private val folder: File, private val now: () -> Long = Syste
         if (!_unsaved.value) change { it.copy(copied = true) }
     }
 
-    private suspend fun send(server: MusicServer) {
-        for ((id, at) in synchronized(lock) { outbox.deleted.toMap() }) if (now() - at >= UNDO_TIME) delete(server, id)
+    /**
+     * What the server refuses stays here and holds up nothing else. Returns the first refusal. Anything that says more
+     * about the server than about one change, such as no connection, is thrown, and so are refusals that keep coming.
+     */
+    private suspend fun send(server: MusicServer): ServerError? {
+        var first: ServerError? = null
+        var refusals = 0
+        suspend fun each(block: suspend () -> Unit) = try {
+            block()
+        } catch (e: ServerError) {
+            if (e !is ServerError.Failed && e !is ServerError.Gone || ++refusals > MOST_REFUSALS) throw e
+            first = first ?: e
+        }
+        for ((id, at) in synchronized(lock) { outbox.deleted.toMap() }) if (now() - at >= UNDO_TIME) each { delete(server, id) }
         for (id in synchronized(lock) { outbox.edits.keys.toList() }) {
             val edit = synchronized(lock) { outbox.edits[id] } ?: continue
-            if (edit.isNew) create(server, id, edit) else update(server, id, edit)
+            each { if (edit.isNew) create(server, id, edit) else update(server, id, edit) }
         }
-        for ((songId, favourite) in synchronized(lock) { outbox.favourites.toMap() }) {
+        for ((songId, favourite) in synchronized(lock) { outbox.favourites.toMap() }) each {
             skipGone { server.setFavourite(songId, favourite) }
-            synchronized(lock) {
-                known = known.copy(songs = known.songs.map { if (it.id == songId) it.copy(favourite = favourite) else it })
+            delivered({ it.copy(songs = it.songs.map { song -> if (song.id == songId) song.copy(favourite = favourite) else song }) }) {
+                if (it.favourites[songId] == favourite) it.copy(favourites = it.favourites - songId) else it
             }
-            change { if (it.favourites[songId] == favourite) it.copy(favourites = it.favourites - songId) else it }
         }
-        for ((albumId, favourite) in synchronized(lock) { outbox.albumFavourites.toMap() }) {
+        for ((albumId, favourite) in synchronized(lock) { outbox.albumFavourites.toMap() }) each {
             skipGone { server.setAlbumFavourite(albumId, favourite) }
-            synchronized(lock) {
-                known = known.copy(albums = known.albums.map { if (it.id == albumId) it.copy(favourite = favourite) else it })
+            delivered({ it.copy(albums = it.albums.map { album -> if (album.id == albumId) album.copy(favourite = favourite) else album }) }) {
+                if (it.albumFavourites[albumId] == favourite) it.copy(albumFavourites = it.albumFavourites - albumId) else it
             }
-            change { if (it.albumFavourites[albumId] == favourite) it.copy(albumFavourites = it.albumFavourites - albumId) else it }
         }
-        for ((key, heart) in synchronized(lock) { outbox.artistFavourites.toMap() }) {
+        for ((key, heart) in synchronized(lock) { outbox.artistFavourites.toMap() }) each {
             skipGone { server.setArtistFavourite(heart.name, heart.albumId, heart.favourite) }
-            synchronized(lock) {
-                known = known.copy(favouriteArtists = if (heart.favourite) known.favouriteArtists + key else known.favouriteArtists - key)
+            delivered({ it.copy(favouriteArtists = if (heart.favourite) it.favouriteArtists + key else it.favouriteArtists - key) }) {
+                if (it.artistFavourites[key] == heart) it.copy(artistFavourites = it.artistFavourites - key) else it
             }
-            change { if (it.artistFavourites[key] == heart) it.copy(artistFavourites = it.artistFavourites - key) else it }
         }
-        for (play in synchronized(lock) { outbox.plays.toList() }) {
+        for (play in synchronized(lock) { outbox.plays.toList() }) each {
             skipGone { server.reportPlay(play.songId, play.at) }
-            synchronized(lock) { known = known.copy(songs = known.songs.map { if (it.id == play.songId) it.with(listOf(play)) else it }) }
-            change { it.copy(plays = it.plays - play) }
+            delivered({ it.copy(songs = it.songs.map { song -> if (song.id == play.songId) song.with(listOf(play)) else song }) }) {
+                it.copy(plays = it.plays - play)
+            }
         }
+        return first
     }
 
     // A song that left the server takes its waiting favourite or play with it.
@@ -276,22 +299,37 @@ class LibraryStore(private val folder: File, private val now: () -> Long = Syste
     }
 
     private suspend fun create(server: MusicServer, id: String, edit: PlaylistEdit) {
+        val name = edit.name ?: "Playlist"
         val songs = edit.songs.orEmpty()
-        val newId = server.createPlaylist(edit.name ?: "Playlist", songs)
-        val made = server.playlist(newId) ?: Playlist(newId, edit.name ?: "Playlist", songs)
-        synchronized(lock) {
-            arrived[id] = newId
-            known = known.copy(playlists = known.playlists.filter { it.id != newId } + made)
+        // Asked for before, without seeing an answer: it may be there already. What was there before the first time is not it.
+        val asked = synchronized(lock) { outbox.sending[id] }
+        val made = asked?.let {
+            server.playlists(synchronized(lock) { known.playlists })
+                .filter { it.id !in asked.before }
+                .let { new ->
+                    new.firstOrNull { it.name == name && asked.after.containsAll(it.songIds) }
+                        // Renamed on the phone since.
+                        ?: new.firstOrNull { it.songIds.isNotEmpty() && it.songIds == asked.after }
+                }
         }
+        val first = asked ?: Written(synchronized(lock) { known.playlists.map { it.id } }, songs, now())
+        if (asked == null) change { it.copy(sending = it.sending + (id to first)) }
+        val newId = made?.id ?: server.createPlaylist(name, songs)
+        // From here on it is a playlist like any other, with a write that was not seen to arrive.
+        synchronized(lock) { known = known.copy(playlists = known.playlists.filter { it.id != newId } + Playlist(newId, made?.name ?: name, first.after)) }
         change { box ->
             val latest = box.edits[id]
-            val rest = box.edits - id
-            // More changes may have been made while this one was on its way.
-            if (latest == null || latest == edit) box.copy(edits = rest)
-            else box.copy(edits = rest + (newId to PlaylistEdit(made.songIds, latest.songs, latest.name.takeIf { it != edit.name })))
+            val rest = box.copy(edits = box.edits - id, sending = box.sending - id, arrived = box.arrived + (id to newId))
+            // Deleted on the phone while it was on its way.
+            if (latest == null) rest.copy(deleted = rest.deleted + (newId to now()))
+            else rest.copy(
+                edits = rest.edits + (newId to PlaylistEdit(first.after, latest.songs.orEmpty(), latest.name.takeIf { it != (made?.name ?: name) })),
+                sending = rest.sending + (newId to Written(emptyList(), first.after, now())),
+            )
         }
         renumber(id, newId)
         save()
+        synchronized(lock) { outbox.edits[newId] }?.let { update(server, newId, it) }
     }
 
     private suspend fun update(server: MusicServer, id: String, edit: PlaylistEdit) {
@@ -301,7 +339,7 @@ class LibraryStore(private val folder: File, private val now: () -> Long = Syste
             val copy = synchronized(lock) { known.playlists.firstOrNull { it.id == id } }
             change { box ->
                 val lost = PlaylistEdit(songs = edit.songs ?: copy?.songIds, name = edit.name ?: copy?.name, isNew = true)
-                box.copy(edits = box.edits - id + (NEW + id to lost))
+                box.copy(edits = box.edits - id + (NEW + id to lost), sending = box.sending - id)
             }
             create(server, NEW + id, synchronized(lock) { outbox.edits.getValue(NEW + id) })
             return
@@ -349,7 +387,8 @@ class LibraryStore(private val folder: File, private val now: () -> Long = Syste
                 edits = if (left == null) box.edits - id else box.edits + (id to left),
                 sending = box.sending - id,
                 written = if (wanted == null || wanted == there.songIds) box.written
-                else box.written + (id to Written(there.songIds, after.songIds, now(), tries + 1)),
+                // A server that took the change and did not make it is asked again, like one that undid it.
+                else box.written + (id to Written(there.songIds, if (after.songIds == there.songIds) wanted else after.songIds, now(), tries + 1)),
             )
         }
         save()
@@ -381,6 +420,7 @@ class LibraryStore(private val folder: File, private val now: () -> Long = Syste
         }
         synchronized(lock) {
             known = Catalog(albums, songs, lists, if (stale) now() else before.songsReadAt, playsRead = true, favouriteArtists = artists)
+                .let { if (stale) it.shared() else it }
         }
         change { box -> recoverLost(box, lists) }
         save()
@@ -489,6 +529,7 @@ class LibraryStore(private val folder: File, private val now: () -> Long = Syste
         private const val NEW = "new-"
         private const val MAX_PLAYS = 5000
         private const val MAX_TRIES = 4
+        private const val MOST_REFUSALS = 5
         private const val WATCH_WRITES = 10 * 60_000L
         private const val SONGS_MAX_AGE = 24 * 3600_000L
         private const val KEEP_VERSIONS = 30L * 24 * 3600_000
