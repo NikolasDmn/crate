@@ -181,6 +181,8 @@ All notable changes to this project are documented here. Format follows
 
 ### Fixed
 
+- A song that was added to the queue and played to its end doesn't come along to
+  the next album or playlist any more.
 - A song that a guest or the web page adds after the queue has run out starts to
   play, every time.
 - A playlist made in the app kept neither its download switch nor its place among

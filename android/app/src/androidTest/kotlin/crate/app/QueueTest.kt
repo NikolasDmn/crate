@@ -50,6 +50,27 @@ class QueueTest {
     }
 
     @Test
+    fun anAddedSongThatWasHeardStaysBehind() {
+        ui.waitFor(hasTestTag("tab-Home"), 30_000)
+        ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }
+        val songs = ui.model.catalog.value!!.songs.take(5)
+        val player = ui.model.player
+        fun plays(at: Int) = player.now.value?.let { it.isPlaying && it.song.id == songs[at].id } == true
+        ui.runOnUiThread { player.play(songs.take(1), 0, "test") }
+        ui.waitUntil("the first plays", 20_000) { plays(0) }
+        ui.runOnUiThread { player.addToQueue(listOf(songs[1])) }
+        ui.waitUntil("one is added", 10_000) { player.queue.value.upcoming.singleOrNull()?.added == true }
+        ui.runOnUiThread { player.next() }
+        ui.waitUntil("the added one plays", 20_000) { plays(1) }
+        ui.runOnUiThread { player.seek(player.now.value!!.durationMs - 500) }
+        ui.waitUntil("the queue has run out", 20_000) { player.now.value?.let { !it.isPlaying && !it.isLoading } == true }
+        ui.runOnUiThread { player.resume() }
+        ui.waitUntil("it starts over", 20_000) { plays(0) }
+        ui.runOnUiThread { player.play(songs.subList(2, 5), 0, "test") }
+        ui.waitUntil("only the new ones", 20_000) { player.queue.value.entries.map { it.song.id } == songs.subList(2, 5).map { it.id } }
+    }
+
+    @Test
     fun theQueueSaysHowMuchIsToCome() {
         ui.waitFor(hasTestTag("tab-Home"), 30_000)
         ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }
