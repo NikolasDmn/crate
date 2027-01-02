@@ -112,9 +112,11 @@ fun CoverArt(coverId: String?, modifier: Modifier = Modifier, corner: Dp = 6.dp)
 @Composable
 fun coverTone(coverId: String?): Color {
     val context = LocalContext.current
-    var tone by remember { mutableStateOf(Color(0xFF38332F)) }
+    val plain = Color(0xFF38332F)
+    var tone by remember { mutableStateOf(plain) }
     LaunchedEffect(coverId) {
-        if (coverId == null) return@LaunchedEffect
+        // Not the colour of the song before.
+        if (coverId == null) return@LaunchedEffect run { tone = plain }
         val request = ImageRequest.Builder(context).data(Cover(coverId)).size(96).allowHardware(false).build()
         val result = SingletonImageLoader.get(context).execute(request) as? SuccessResult ?: return@LaunchedEffect
         tone = withContext(Dispatchers.Default) {

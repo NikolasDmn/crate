@@ -22,6 +22,7 @@ import androidx.media3.session.MediaButtonReceiver
 import crate.app.MainActivity
 import crate.app.R
 import crate.app.data.CoverProvider
+import okhttp3.Request
 import crate.app.graph
 import crate.core.Song
 import kotlinx.coroutines.Dispatchers
@@ -30,8 +31,13 @@ import kotlinx.coroutines.withContext
 
 /** The middle of a cover, [side] pixels wide and high. Reads from storage or the server. */
 internal fun squareCover(context: Context, coverId: String, side: Int): Bitmap? = runCatching {
-    val address: Uri = CoverProvider.address(context, coverId) ?: return null
-    val bytes = context.contentResolver.openInputStream(address)?.use { it.readBytes() } ?: return null
+    val bytes = if (coverId.startsWith("https://")) {
+        // A song from YouTube, whose cover is not the library's.
+        context.graph.http.newCall(Request.Builder().url(coverId).build()).execute().use { if (it.isSuccessful) it.body.bytes() else return null }
+    } else {
+        val address: Uri = CoverProvider.address(context, coverId) ?: return null
+        context.contentResolver.openInputStream(address)?.use { it.readBytes() } ?: return null
+    }
     val size = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, size)
     val options = BitmapFactory.Options().apply { inSampleSize = (minOf(size.outWidth, size.outHeight) / side).coerceAtLeast(1) }
