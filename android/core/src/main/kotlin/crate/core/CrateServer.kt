@@ -10,7 +10,6 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -93,7 +92,7 @@ class CrateServer(val link: CrateLink, private val http: OkHttpClient) {
     suspend fun guestAsks(token: String): List<GuestAsk> {
         val patient = http.newBuilder().readTimeout(GUEST_WAIT_SECONDS, TimeUnit.SECONDS).build()
         val answer = send(request("guests/$token/next").build(), patient)
-        return (answer["asks"] as? JsonArray).orEmpty().map { it.jsonObject }.mapNotNull { ask ->
+        return (answer["asks"] as? JsonArray).objects().mapNotNull { ask ->
             GuestAsk(
                 id = ask.str("id") ?: return@mapNotNull null, guest = ask.str("guest").orEmpty(),
                 search = ask.str("q").takeIf { ask.str("kind") == "search" },
@@ -136,7 +135,7 @@ class CrateServer(val link: CrateLink, private val http: OkHttpClient) {
     suspend fun confirm(id: String, right: Boolean): Upgrades = read(post("upgrades/$id/confirm") { put("accept", right) })
 
     private fun read(answer: JsonObject): Upgrades {
-        fun songs(name: String) = (answer[name] as? JsonArray).orEmpty().map { it.jsonObject }.mapNotNull { song ->
+        fun songs(name: String) = (answer[name] as? JsonArray).objects().mapNotNull { song ->
             Upgrade(
                 id = song.str("video_id") ?: return@mapNotNull null,
                 title = song.str("title") ?: "Unknown title", artist = song.str("artist").orEmpty(),
@@ -155,7 +154,7 @@ class CrateServer(val link: CrateLink, private val http: OkHttpClient) {
 
     /** Songs on YouTube Music that the library does not have. */
     suspend fun searchVideos(typed: String): List<Song> =
-        (get("youtube/search", "q" to typed)["songs"] as? JsonArray).orEmpty().map { it.jsonObject }.mapNotNull { found ->
+        (get("youtube/search", "q" to typed)["songs"] as? JsonArray).objects().mapNotNull { found ->
             val artist = found.str("artist") ?: "Unknown artist"
             Song(
                 id = VIDEO + (found.str("video_id") ?: return@mapNotNull null),

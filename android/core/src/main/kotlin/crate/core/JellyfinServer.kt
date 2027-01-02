@@ -34,11 +34,11 @@ class JellyfinServer(
     override suspend fun playlists(known: List<Playlist>): List<Playlist> =
         items("includeItemTypes" to "Playlist", "sortBy" to "SortName", "fields" to "CanDelete")
             .filter { it.str("MediaType").let { type -> type == null || type == "Audio" || type == "Unknown" } }
-            .mapNotNull { playlist(it.str("Id")!!, it.str("Name") ?: "Playlist", it.bool("CanDelete") ?: true) }
+            .mapNotNull { playlist(it.needed("Id"), it.str("Name") ?: "Playlist", it.bool("CanDelete") ?: true) }
 
     override suspend fun playlist(id: String): Playlist? {
         val item = try {
-            send("GET", url("Items/$id", "userId" to session.userId))!!.jsonObject
+            send("GET", url("Items/$id", "userId" to session.userId)).body()
         } catch (e: ServerError.Gone) {
             return null
         }
@@ -46,9 +46,9 @@ class JellyfinServer(
     }
 
     private suspend fun playlist(id: String, name: String, editable: Boolean): Playlist? = try {
-        val answer = send("GET", url("Playlists/$id/Items", "userId" to session.userId))!!.jsonObject
-        val songs = (answer["Items"] as? JsonArray).orEmpty().map { it.jsonObject }.filter { it.str("Type") == "Audio" }
-        Playlist(id, name, songs.map { it.str("Id")!! }, editable)
+        val answer = send("GET", url("Playlists/$id/Items", "userId" to session.userId)).body()
+        val songs = listed(answer).filter { it.str("Type") == "Audio" }
+        Playlist(id, name, songs.map { it.needed("Id") }, editable)
     } catch (e: ServerError.Gone) {
         null
     }
@@ -58,7 +58,7 @@ class JellyfinServer(
             "Name" to JsonPrimitive(name), "Ids" to JsonArray(songIds.map { JsonPrimitive(it) }),
             "UserId" to JsonPrimitive(session.userId), "MediaType" to JsonPrimitive("Audio"), "IsPublic" to JsonPrimitive(false),
         )
-        return send("POST", url("Playlists"), JsonObject(body))!!.jsonObject.str("Id")!!
+        return send("POST", url("Playlists"), JsonObject(body)).body().needed("Id")
     }
 
     override suspend fun renamePlaylist(id: String, name: String) {
@@ -67,7 +67,7 @@ class JellyfinServer(
 
     override suspend fun deletePlaylist(id: String) {
         // The same address deletes songs and albums, files included, so only what is a playlist gets there.
-        val item = send("GET", url("Items/$id", "userId" to session.userId))!!.jsonObject
+        val item = send("GET", url("Items/$id", "userId" to session.userId)).body()
         if (item.str("Type") != "Playlist") throw ServerError.Gone()
         send("DELETE", url("Items/$id"))
     }
@@ -99,7 +99,7 @@ class JellyfinServer(
     }
 
     override suspend fun favouriteSongs(): Set<String> =
-        pages("includeItemTypes" to "Audio", "filters" to "IsFavorite").mapTo(mutableSetOf()) { it.str("Id")!! }
+        pages("includeItemTypes" to "Audio", "filters" to "IsFavorite").mapTo(mutableSetOf()) { it.needed("Id") }
 
     override suspend fun setFavourite(songId: String, favourite: Boolean) {
         send(if (favourite) "POST" else "DELETE", url("UserFavoriteItems/$songId", "userId" to session.userId))
@@ -110,12 +110,12 @@ class JellyfinServer(
 
     override suspend fun favouriteArtists(): Set<String> {
         val answer = send("GET", url("Artists/AlbumArtists", "userId" to session.userId, "filters" to "IsFavorite", "recursive" to "true"))
-        return (answer?.jsonObject?.get("Items") as? JsonArray).orEmpty().mapNotNullTo(mutableSetOf()) { it.jsonObject.str("Name") }
+        return listed(answer.body()).mapNotNullTo(mutableSetOf()) { it.str("Name") }
     }
 
     override suspend fun setArtistFavourite(name: String, albumId: String, favourite: Boolean) {
-        val album = send("GET", url("Items/$albumId", "userId" to session.userId))?.jsonObject
-        val artists = (album?.get("AlbumArtists") as? JsonArray).orEmpty().map { it.jsonObject }
+        val album = send("GET", url("Items/$albumId", "userId" to session.userId)) as? JsonObject
+        val artists = (album?.get("AlbumArtists") as? JsonArray).objects()
         val artist = artists.firstOrNull { it.str("Name").equals(name, ignoreCase = true) } ?: artists.firstOrNull() ?: return
         setFavourite(artist.str("Id") ?: return, favourite)
     }
@@ -126,14 +126,14 @@ class JellyfinServer(
 
     override suspend fun similar(songId: String, count: Int): List<String> = try {
         val answer = send("GET", url("Items/$songId/InstantMix", "userId" to session.userId, "limit" to "$count"))
-        (answer?.jsonObject?.get("Items") as? JsonArray).orEmpty().mapNotNull { it.jsonObject.str("Id") }
+        (answer as? JsonObject)?.get("Items").let { it as? JsonArray }.objects().mapNotNull { it.str("Id") }
     } catch (e: ServerError.Gone) {
         emptyList()
     }
 
     override suspend fun lyrics(songId: String): List<LyricLine> = try {
-        val lines = send("GET", url("Audio/$songId/Lyrics"))!!.jsonObject["Lyrics"] as? JsonArray
-        lines.orEmpty().map { it.jsonObject }.map { LyricLine(it.str("Text").orEmpty(), it.long("Start")?.div(10_000)) }
+        val lines = send("GET", url("Audio/$songId/Lyrics")).body()["Lyrics"] as? JsonArray
+        lines.objects().map { LyricLine(it.str("Text").orEmpty(), it.long("Start")?.div(10_000)) }
     } catch (e: ServerError.Gone) {
         emptyList()
     }
@@ -177,21 +177,29 @@ class JellyfinServer(
     private suspend fun send(method: String, url: HttpUrl, body: JsonObject? = null): JsonElement? {
         val content = (body?.toString() ?: "").toRequestBody("application/json".toMediaType()).takeIf { method == "POST" }
         val request = Request.Builder().url(url).header("Authorization", authHeader).method(method, content).build()
-        return http.ask(request) { response, text ->
-            when {
-                response.code == 401 -> throw ServerError.WrongLogin()
-                response.code == 404 -> throw ServerError.Gone()
-                !response.isSuccessful -> throw ServerError.Failed("Jellyfin answered HTTP ${response.code}")
-                text.isEmpty() -> null
-                else -> parse(response, text)
+        return try {
+            http.ask(request) { response, text ->
+                when {
+                    response.code == 401 -> throw ServerError.WrongLogin()
+                    response.code == 404 -> throw ServerError.Gone()
+                    !response.isSuccessful -> throw ServerError.Failed("Jellyfin answered HTTP ${response.code}")
+                    text.isEmpty() -> null
+                    else -> parse(response, text)
+                }
             }
+        } catch (e: ServerError.Gone) {
+            // Any web server answers 404. Only Jellyfin's own says that a song or playlist is gone.
+            if (find(session.baseUrl.toHttpUrl(), http) == null) throw ServerError.NotAMusicServer()
+            throw e
         }
     }
 
     private suspend fun items(vararg query: Pair<String, String>): List<JsonObject> {
-        val answer = send("GET", url("Items", "userId" to session.userId, "recursive" to "true", *query))!!.jsonObject
-        return (answer["Items"] as? JsonArray).orEmpty().map { it.jsonObject }
+        val answer = send("GET", url("Items", "userId" to session.userId, "recursive" to "true", *query)).body()
+        return listed(answer)
     }
+
+    private fun listed(answer: JsonObject) = (answer["Items"] as? JsonArray ?: throw ServerError.NotAMusicServer()).objects()
 
     private suspend fun pages(vararg query: Pair<String, String>): List<JsonObject> {
         val found = mutableListOf<JsonObject>()
@@ -203,7 +211,7 @@ class JellyfinServer(
     }
 
     private fun JsonObject.toAlbum() = Album(
-        id = str("Id")!!,
+        id = needed("Id"),
         name = str("Name") ?: "Unknown album",
         artist = str("AlbumArtist") ?: "Unknown artist",
         year = int("ProductionYear"),
@@ -221,7 +229,7 @@ class JellyfinServer(
         val source = (this["MediaSources"] as? JsonArray)?.firstOrNull() as? JsonObject
         val artists = (this["Artists"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.content }
         return Song(
-            id = str("Id")!!,
+            id = needed("Id"),
             title = str("Name") ?: "Unknown song",
             artist = artists.joinToString(", ").ifEmpty { albumArtist ?: "Unknown artist" },
             albumId = album?.id ?: str("AlbumId").orEmpty(),
@@ -283,7 +291,7 @@ class JellyfinServer(
             return http.ask(request) { response, body ->
                 if (response.code == 401) throw ServerError.WrongLogin()
                 if (!response.isSuccessful) throw ServerError.Failed("Jellyfin answered HTTP ${response.code}")
-                val answer = parse(response, body).jsonObject
+                val answer = parse(response, body).body()
                 Session(
                     kind = ServerKind.JELLYFIN,
                     baseUrl = base.toString(),

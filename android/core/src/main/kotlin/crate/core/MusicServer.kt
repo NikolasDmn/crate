@@ -111,6 +111,14 @@ internal fun JsonObject.time(key: String): Long =
     str(key)?.let { runCatching { OffsetDateTime.parse(it).toInstant().toEpochMilli() }.getOrNull() } ?: 0
 internal fun JsonObject.obj(key: String): JsonObject? = this[key] as? JsonObject
 
+/**
+ * Another network can have some other device at the music server's address, and it may answer with nothing or anything.
+ * That must count as a failure: read as an empty library, it would take the music off this phone.
+ */
+internal fun JsonElement?.body(): JsonObject = this as? JsonObject ?: throw ServerError.NotAMusicServer()
+internal fun JsonObject.needed(key: String): String = str(key) ?: throw ServerError.NotAMusicServer()
+internal fun Iterable<JsonElement>?.objects(): List<JsonObject> = this?.filterIsInstance<JsonObject>().orEmpty()
+
 /** Runs a request off the main thread and turns network failures into [ServerError]s. */
 internal suspend fun <T> OkHttpClient.ask(request: Request, read: (Response, String) -> T): T =
     runInterruptible(Dispatchers.IO) {
