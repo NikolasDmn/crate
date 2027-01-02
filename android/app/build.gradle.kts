@@ -19,6 +19,13 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    buildTypes {
+        release {
+            isMinifyEnabled = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "shrink.pro")
+        }
+    }
+
     buildFeatures {
         compose = true
         buildConfig = true
@@ -35,6 +42,8 @@ android {
     }
 
     packaging {
+        // Packed, Android unpacks all code again at every start until it has compiled the app.
+        dex.useLegacyPackaging = false
         resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
     }
 }

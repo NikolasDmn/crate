@@ -70,7 +70,7 @@ jobs:
           CRATE_TEST_JELLYFIN: http://localhost:8096
           CRATE_TEST_MUSIC: ${{ runner.temp }}/servers/music
           CRATE_TEST_CRATE: http://localhost:8124
-        run: ./gradlew :core:test :app:assembleDebug :app:assembleDebugAndroidTest --console=plain
+        run: ./gradlew :core:test :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease --console=plain
       - name: Listen on an emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:

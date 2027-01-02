@@ -72,6 +72,43 @@ grep -q "^OK (" "$out/ListeningTest.txt" || adb shell cmd wifi status || true
 # The second test starts in a new process, as after the phone was restarted.
 adb shell am force-stop "$app"
 run ResumeTest
+# The other tests need the debug build. This is the one people get, with the unused code left out: it has to open
+# on the same library and go on with the same queue.
+released() {
+  local tools apk=$out/release.apk
+  tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+  "$tools/zipalign" -f -P 16 4 app/build/outputs/apk/release/app-release-unsigned.apk "$apk"
+  "$tools/apksigner" sign --ks ~/.android/debug.keystore --ks-pass pass:android "$apk"
+  ls -l "$apk"
+  adb install -r "$apk"
+  rm "$apk"
+  adb shell am force-stop "$app"
+  for _ in 1 2 3 4 5; do
+    adb shell am start -W -n "$app/crate.app.MainActivity" | grep TotalTime
+    sleep 5
+    adb shell am force-stop "$app"
+  done
+  adb shell am start -W -n "$app/crate.app.MainActivity"
+  sleep 8
+  adb shell uiautomator dump /data/local/tmp/window.xml
+  adb exec-out screencap -p >"$out/release.png"
+  adb shell cat /data/local/tmp/window.xml >"$out/release.xml"
+  grep -q "Continue listening" "$out/release.xml" || return 1
+  # Shown when reading from the server went wrong.
+  if grep -q "Offline" "$out/release.xml"; then return 1; fi
+  adb shell input keyevent KEYCODE_MEDIA_PLAY
+  for _ in $(seq 15); do
+    adb shell dumpsys media_session | grep -q "state=PLAYING" && return 0
+    sleep 1
+  done
+  return 1
+}
+if released; then echo "OK (release)" >"$out/Release.txt"; else
+  echo "The release build did not open and play."
+  grep -oE '(text|content-desc)="[^"]+"' "$out/release.xml" | head -40 || true
+fi
+adb shell am force-stop "$app"
+adb install -r app/build/outputs/apk/debug/app-debug.apk
 adb shell appwidget grantbind --package "$app" --user 0
 run OutsideTest
 adb shell am force-stop "$app"
@@ -108,6 +145,7 @@ grep -A 12 "Playback error" "$out/log.txt" | head -60 || true
 grep -A 12 "FATAL EXCEPTION" "$out/log.txt" || true
 grep -q "^OK (" "$out/ListeningTest.txt"
 grep -q "^OK (" "$out/ResumeTest.txt"
+grep -q "^OK (" "$out/Release.txt"
 grep -q "^OK (" "$out/OutsideTest.txt"
 grep -q "^OK (" "$out/ExtrasTest.txt"
 grep -q "^OK (" "$out/ServersTest.txt"
