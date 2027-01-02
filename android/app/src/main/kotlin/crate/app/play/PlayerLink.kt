@@ -149,8 +149,8 @@ class PlayerLink(private val context: Context) {
         /** Shuffle leaves songs heard within this time for last. */
         const val LATELY_MS = 24 * 60 * 60_000L
 
-        /** Days of music. The whole queue is read and saved at every song, which a whole large library makes slow. */
-        const val LONGEST = 2_000
+        /** Weeks of music. Each entry is decoded once and kept, up to 10,000 of them; a longer queue would be decoded at every change. */
+        const val LONGEST = 5_000
     }
 
     private fun act(block: (MediaController) -> Unit) {
