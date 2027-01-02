@@ -1,6 +1,11 @@
 package crate.core
 
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
@@ -120,18 +125,32 @@ internal fun JsonObject.needed(key: String): String = str(key) ?: throw ServerEr
 internal fun Iterable<JsonElement>?.objects(): List<JsonObject> = this?.filterIsInstance<JsonObject>().orEmpty()
 
 /** Runs a request off the main thread and turns network failures into [ServerError]s. */
-internal suspend fun <T> OkHttpClient.ask(request: Request, read: (Response, String) -> T): T =
-    runInterruptible(Dispatchers.IO) {
-        try {
-            newCall(request).execute().use { read(it, it.body.string()) }
-        } catch (e: ServerError) {
-            throw e
-        } catch (e: SSLException) {
-            throw ServerError.NotSecure()
-        } catch (e: IOException) {
-            throw ServerError.Unreachable(e)
-        }
+internal suspend fun <T> OkHttpClient.ask(request: Request, read: (Response, String) -> T): T = coroutineScope {
+    val call = newCall(request)
+    // Interrupting the thread doesn't end a wait for the network, so a request that nobody needs any more would hold
+    // up what comes next. Changes are left to finish.
+    val ender = if (request.method != "GET") null else launch(Dispatchers.IO, CoroutineStart.UNDISPATCHED) {
+        try { awaitCancellation() } finally { call.cancel() }
     }
+    try {
+        runInterruptible(Dispatchers.IO) {
+            try {
+                call.execute().use { read(it, it.body.string()) }
+            } catch (e: ServerError) {
+                throw e
+            } catch (e: SSLException) {
+                throw ServerError.NotSecure()
+            } catch (e: IOException) {
+                throw ServerError.Unreachable(e)
+            }
+        }
+    } catch (e: ServerError) {
+        ensureActive() // or a request that was ended here would look like a lost connection
+        throw e
+    } finally {
+        ender?.cancel()
+    }
+}
 
 internal fun parse(response: Response, body: String): JsonElement {
     if (response.header("Content-Type").orEmpty().startsWith("text/html")) throw ServerError.LoginPageInFront()

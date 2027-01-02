@@ -47,6 +47,7 @@ class Session:
         self.made = self.seen = time.monotonic()
         self.asks: asyncio.Queue[dict] = asyncio.Queue()
         self.waiting: dict[str, asyncio.Future] = {}
+        self.listening: asyncio.Task | None = None
         self.guests: dict[str, list[float]] = {}
         self.recent: list[float] = []
         # What each guest was shown last, to show again after adding one of them.
@@ -97,15 +98,23 @@ async def open_session(body: Opening, request: Request, who: accounts.Viewer = D
 @router.get("/app/api/guests/{token}/next")
 async def next_asks(token: str, request: Request, who: accounts.Viewer = Depends(phone)):
     session = _mine(token, request)
+    # A phone that changed networks asks again while its old request still hangs here. That one must not take the answer.
+    if session.listening is not None:
+        session.listening.cancel()
+    mine = session.listening = asyncio.ensure_future(session.asks.get())
+    await asyncio.wait({mine}, timeout=POLL)
+    if session.listening is mine:
+        session.listening = None
+    if not mine.done():
+        mine.cancel()
     asks = []
-    try:
-        asks.append(await asyncio.wait_for(session.asks.get(), POLL))
+    if mine.done() and not mine.cancelled():
+        asks.append(mine.result())
         while not session.asks.empty():
             asks.append(session.asks.get_nowait())
-    except asyncio.TimeoutError:
-        pass
     session.seen = time.monotonic()
-    return {"asks": asks}
+    # Whoever stopped waiting was told that it didn't work, so it must not happen later after all.
+    return {"asks": [ask for ask in asks if ask["id"] in session.waiting]}
 
 
 class Found(BaseModel):

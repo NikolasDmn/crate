@@ -177,6 +177,10 @@ All notable changes to this project are documented here. Format follows
 
 ### Fixed
 
+- A guest page that was stopped and started again could leave guests without an
+  answer for up to 25 seconds.
+- A song that a guest gave up on, because the phone didn't answer, is no longer
+  added to the queue later.
 - The first start on an empty folder could fail with "database is locked".
 - A guest's search shows the songs of the library also when YouTube is slow.
 - A YouTube song could be handed to the phone while its file was still being
