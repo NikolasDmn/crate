@@ -15,7 +15,7 @@ import kotlinx.coroutines.launch
 class GuestDesk(
     private val find: suspend (String) -> List<Song>,
     private val known: (String) -> Song?,
-    /** The songs still to come. */
+    /** The songs that need no adding, as they play now or soon. */
     private val coming: () -> Set<String>,
     /** False when the song can't be played where the music is now. */
     private val add: (Song) -> Boolean,

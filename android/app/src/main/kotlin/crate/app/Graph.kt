@@ -218,7 +218,7 @@ class Graph(context: Context) {
 
     private val waves = File(app.filesDir, "waves")
     val outputs = Outputs(app)
-    val guests = Guests(this)
+    val guests = Guests(this, app)
     val waveforms = Waveforms(waves, this)
 
     private val _news = MutableSharedFlow<String>(extraBufferCapacity = 4)

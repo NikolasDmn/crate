@@ -169,9 +169,18 @@ def steps():
     key("MEDIA_PLAY")
     plays("Part 2")
     key("MEDIA_PAUSE")
+    # Android can end the app at any time. The page goes on, as its code is on a wall.
+    shell(f"am force-stop {APP}")
+    shell(f"am start -W -n {APP}/crate.app.MainActivity")
+    until("the page did not come back", lambda: "Part 2" in http(page + "?q=Part+2"), 60)
+    said("the guest page outlived the app")
     found = http(page + "?q=willow")
     assert "willow one" in found, found
     said("a guest searched, and the song they added played")
+    see("Continue listening")
+    tap("Part 2", last=True)
+    tap("Queue")
+    tap("Let guests add songs")
     tap("Stop")
     see("Start")
     assert "Part 2" not in http(page + "?q=Part+2"), "the page must be closed"

@@ -121,7 +121,7 @@ class PlaybackService : MediaLibraryService() {
                 Habits.offer(this@PlaybackService, graph.outputs.now.value)
             }
         })
-        scope.launch { graph.guests.serve(queue) }
+        scope.launch { graph.guests.serve(this@PlaybackService, queue) }
         scope.launch { PageSongs(this@PlaybackService, graph, queue) { player.isPlaying }.serve() }
         // The heart follows changes made in the app or brought in by a sync.
         scope.launch { graph.store.collectLatest { store -> store?.catalog?.collect { buttons() } } }
