@@ -120,6 +120,11 @@ internal fun JsonElement?.body(): JsonObject = this as? JsonObject ?: throw Serv
 internal fun JsonObject.needed(key: String): String = str(key) ?: throw ServerError.NotAMusicServer()
 internal fun Iterable<JsonElement>?.objects(): List<JsonObject> = this?.filterIsInstance<JsonObject>().orEmpty()
 
+// What a proxy, or Cloudflare from 520 on, answers when it can't get through. Not when it took too long: one heavy request can do that.
+private val AWAY = setOf(502, 503, 520, 521, 522, 523, 530)
+
+internal fun isObject(body: String) = runCatching { json.parseToJsonElement(body) }.getOrNull() is JsonObject
+
 /** Runs a request off the main thread and turns network failures into [ServerError]s. */
 internal suspend fun <T> OkHttpClient.ask(request: Request, read: (Response, String) -> T): T = withContext(Dispatchers.IO) {
     suspendCancellableCoroutine { waiting ->
@@ -128,7 +133,12 @@ internal suspend fun <T> OkHttpClient.ask(request: Request, read: (Response, Str
         if (request.method == "GET") waiting.invokeOnCancellation { call.cancel() }
         waiting.resumeWith(runCatching {
             try {
-                call.execute().use { read(it, it.body.string()) }
+                call.execute().use {
+                    val body = it.body.string()
+                    // The server behind this is starting again. That says nothing about the song or playlist that was asked for.
+                    if (it.code in AWAY && !isObject(body)) throw IOException("HTTP ${it.code}")
+                    read(it, body)
+                }
             } catch (e: ServerError) {
                 throw e
             } catch (e: SSLException) {

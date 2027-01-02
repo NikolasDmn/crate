@@ -196,7 +196,12 @@ class CrateHub(private val context: Context, private val graph: Graph, private v
         graph.sync.sync(everything = true).join()
         if (account != mine) return true
         val store = graph.store.value ?: return true
-        if (store.catalog.value?.song(songId) == null && graph.sync.state.value.noServer) return false
+        if (store.catalog.value?.song(songId) == null) {
+            if (graph.sync.state.value.noServer) return false
+            // That can have been a sync that was under way before the song was there.
+            graph.sync.sync(everything = true).join()
+            if (account != mine) return true
+        }
         task.playlists.forEach { id -> store.editPlaylist(id) { if (songId in it) it else it + songId } }
         drop(task)
         if (task.playlists.isNotEmpty()) graph.sync.soon()

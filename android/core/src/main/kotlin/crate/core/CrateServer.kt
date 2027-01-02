@@ -1,5 +1,6 @@
 package crate.core
 
+import java.io.IOException
 import java.security.MessageDigest
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
@@ -235,6 +236,8 @@ class CrateServer(val link: CrateLink, private val http: OkHttpClient) {
         Request.Builder().url(url(path, *query)).header("Authorization", authHeader)
 
     private suspend fun send(request: Request, with: OkHttpClient = http) = with.ask(request) { response, body ->
+        // A proxy answers so as well while crate is away. Only crate's own word takes this phone's key or a song away.
+        if (response.code in listOf(401, 404) && !isObject(body)) throw ServerError.Unreachable(IOException("HTTP ${response.code}"))
         when (response.code) {
             401 -> throw ServerError.WrongLogin()
             404 -> throw ServerError.Gone()
