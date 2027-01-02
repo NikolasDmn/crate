@@ -115,11 +115,14 @@ class PlayQueue(private val context: Context, private val phone: ExoPlayer, priv
             player.play()
             return true
         }
+        val ranOut = player.playbackState == Player.STATE_ENDED
         val at = player.currentMediaItemIndex
         val ahead = (at + 1 until player.mediaItemCount).takeWhile { player.getMediaItemAt(it).queueEntry()?.added == true }.size
         // Stays next to the playing song when shuffle is turned off.
         val items = adding(listOf(ready(song.toMediaItem(now.place + (1 + ahead) / 10_000.0, from ?: now.from, added = true))))
         player.addMediaItems(at + 1 + ahead, items)
+        // The music had stopped for want of songs, so it goes on with this one.
+        if (ranOut && items.isNotEmpty()) player.seekToDefaultPosition(at + 1)
         return items.isNotEmpty()
     }
 

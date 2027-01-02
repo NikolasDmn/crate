@@ -97,14 +97,21 @@ class ExtrasTest {
         ui.waitFor(hasText("Start"))
         ui.waitUntil("the notification is gone", 10_000) { !told() }
 
-        // The same from crate's own web page, picked by whoever owns this phone.
+        // The same from crate's own web page, picked by whoever owns this phone. The queue has run out by now,
+        // so the music goes on with it.
+        ui.runOnUiThread { ui.model.player.resume() }
+        ui.waitUntil("it plays again", 15_000) { ui.model.player.now.value?.isPlaying == true }
+        ui.runOnUiThread { ui.model.player.seek(ui.model.player.now.value!!.durationMs - 500) }
+        ui.waitUntil("the queue has run out", 15_000) {
+            ui.model.player.queue.value.upcoming.isEmpty() && ui.model.player.now.value?.let { !it.isPlaying && !it.isLoading } == true
+        }
         val picking = URL("http://10.0.2.2:8124/listen/api/queue").openConnection() as HttpURLConnection
         picking.doOutput = true
         picking.setRequestProperty("Content-Type", "application/json")
         picking.outputStream.use { it.write("""{"item_id":"${wanted.id}"}""".toByteArray()) }
         assertEquals(200, picking.responseCode)
-        ui.waitUntil("the song from the web page is next", 10_000) {
-            ui.model.player.queue.value.upcoming.firstOrNull()?.let { it.song.id == wanted.id && it.added && !it.byGuest } == true
+        ui.waitUntil("the song from the web page plays", 15_000) {
+            ui.model.player.now.value?.let { it.isPlaying && it.entry.song.id == wanted.id && it.entry.added && !it.entry.byGuest } == true
         }
         ui.runOnUiThread { ui.model.player.clearUpcoming() }
 
@@ -130,6 +137,10 @@ class ExtrasTest {
         ui.waitFor(hasText("lantern two"))
         Thread.sleep(1_500)
         assertFalse(ui.shown(hasText("YouTube", substring = true)))
-        ui.runOnUiThread { ui.model.player.toggle() }
+        // Leaves nothing for the next test: once the queue has run out, the button would start it over.
+        ui.runOnUiThread {
+            if (ui.model.player.now.value?.isPlaying == true) ui.model.player.toggle()
+            ui.model.player.clearUpcoming()
+        }
     }
 }

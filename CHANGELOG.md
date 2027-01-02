@@ -154,6 +154,8 @@ All notable changes to this project are documented here. Format follows
 
 ### Changed
 
+- The Android app leaves out library code it doesn't use. An update is a much
+  smaller download, and the app opens faster right after one.
 - On Wi-Fi the Android app fetches the next 12 songs ahead instead of 4, as far as
   its storage for streamed songs allows. A song that can't be fetched no longer
   holds up the ones after it.
@@ -179,6 +181,8 @@ All notable changes to this project are documented here. Format follows
 
 ### Fixed
 
+- A song that a guest or the web page adds after the queue has run out starts to
+  play, every time.
 - A playlist made in the app kept neither its download switch nor its place among
   the last played ones once the music server had it, so new songs in it were not
   downloaded.
