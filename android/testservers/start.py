@@ -18,6 +18,7 @@ import urllib.request
 
 RATE = 44100
 LYRICS = "[00:00.00]A steady tone\n[00:02.50]with a little noise\n[00:05.00]and no words at all"
+LONG_LYRICS = "\n".join(f"[00:{n * 0.15:05.2f}]Passing stop {n + 1}" for n in range(40))  # more than a screen
 PARTS = (8 * RATE + 1234, 7 * RATE + 777, 8 * RATE)  # cuts that fall inside FLAC blocks
 work = pathlib.Path(sys.argv[1]).resolve()
 music = work / "music"
@@ -45,7 +46,7 @@ def make_music():
     songs = {n: shaped(signal[:RATE * 6], n) for n in range(1, 4)}
     for album, artist, colour in names:
         for n in range(1, 4):
-            encode(songs[n], artist, album, n, f"Song {n}", colour)
+            encode(songs[n], artist, album, n, f"Song {n}", colour, LONG_LYRICS if (album, n) == ("Night Bus Home", 2) else None)
 
 
 def shaped(sound, n):

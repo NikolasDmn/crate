@@ -5,12 +5,14 @@ import android.os.Bundle
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.media3.common.Player
 import androidx.media3.session.CommandButton
 import androidx.media3.session.MediaController
@@ -64,6 +66,34 @@ class PlayerTest {
         ui.runOnUiThread { ui.model.playerOpen = false }
     }
 
+    @Test
+    fun lyricsStayWhereTheyWereScrolled() {
+        ui.waitFor(hasTestTag("tab-Home"), 30_000)
+        ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }
+        val song = ui.model.catalog.value!!.songs.first { it.album == "Night Bus Home" && it.track == 2 }
+        val player = ui.model.player
+        fun seen(line: String) = ui.onAllNodes(hasText(line)).fetchSemanticsNodes().isNotEmpty()
+        ui.runOnUiThread { player.play(listOf(song), 0, "test"); ui.model.playerOpen = true; ui.model.lyricsOpen = true }
+        ui.waitUntil("it plays", 20_000) { player.now.value.let { it?.song?.id == song.id && it.isPlaying } }
+        // Over and over, so that there is always a line to follow.
+        ui.runOnUiThread { player.repeat(); player.repeat() }
+        ui.waitUntil("on repeat", 10_000) { player.now.value?.repeat == Player.REPEAT_MODE_ONE }
+        try {
+            ui.waitFor(hasText("Passing stop", substring = true), 20_000)
+            repeat(4) { if (!seen("Passing stop 40")) ui.onNode(hasScrollToIndexAction()).performTouchInput { swipeUp() } }
+            assertTrue("at the end", seen("Passing stop 40"))
+            // Several lines go by meanwhile.
+            val until = System.currentTimeMillis() + 2_500
+            while (System.currentTimeMillis() < until) {
+                assertTrue("left alone", seen("Passing stop 40"))
+                Thread.sleep(200)
+            }
+            ui.waitUntil("following again", 20_000) { seen("Passing stop 1") }
+        } finally {
+            ui.runOnUiThread { player.repeat(); player.toggle(); ui.model.lyricsOpen = false; ui.model.playerOpen = false }
+        }
+    }
+
     /** The test songs have no loudness tags. This one is louder than tagged songs are brought to. */
     @Test
     fun aLoudSongWithoutATagIsTurnedDown() {
@@ -92,6 +122,20 @@ class PlayerTest {
             assertTrue("a loud song, was $gain", gain!! < -3f)
             val wanted = Math.pow(10.0, gain!! / 20.0).toFloat()
             ui.waitUntil("turned down", 30_000) { volume() in wanted - 0.02f..wanted + 0.02f }
+            // An album in order is turned down as one: the next song doesn't change the level.
+            val all = ui.model.catalog.value!!
+            val album = all.songsOf(all.albums.first { it.name == "Low Tide" })
+            ui.runOnUiThread { ui.model.player.play(album, 0, "Low Tide") }
+            ui.waitUntil("the album turned down", 40_000) { ui.model.player.now.value?.song?.albumId == album[0].albumId && volume() < 0.7f }
+            fun levelOf(at: Int): Float {
+                ui.runOnUiThread { ui.model.player.run { jumpTo(queue.value.entries[at]) } }
+                ui.waitUntil("song ${at + 1}", 20_000) { ui.model.player.now.value.let { it?.song?.id == album[at].id && it.isPlaying } }
+                Thread.sleep(500)
+                return volume()
+            }
+            val second = levelOf(1)
+            assertTrue("turned down too, was $second", second < 0.7f)
+            assertEquals(second, levelOf(2), 0.01f)
             ui.runOnUiThread { graph.settings.change { it.copy(evenVolume = false) } }
             ui.waitUntil("as it was made", 10_000) { volume() > 0.98f }
         } finally {
