@@ -7,6 +7,10 @@ the phone searches, counts and queues. The page is the one thing here that
 anyone can reach, so it is built by crate from plain fields, runs no script, and
 ends with the session. Sessions live in memory; after a restart the phone opens
 the same one again, so a code that was already scanned keeps working.
+
+A phone also opens a session of its own, without a guest page, while it can take
+songs for its queue. Those come from the web page, from the person signed in
+there, and only for a phone of the same account.
 """
 
 from __future__ import annotations
@@ -42,8 +46,11 @@ router = APIRouter()
 
 
 class Session:
-    def __init__(self, owner: str):
+    def __init__(self, owner: str, person: str, own: bool = False):
         self.owner = owner
+        # Whose phone it is, and whether the session is theirs alone: then there is no page for guests.
+        self.person = person
+        self.own = own
         self.made = self.seen = time.monotonic()
         self.asks: asyncio.Queue[dict] = asyncio.Queue()
         self.waiting: dict[str, asyncio.Future] = {}
@@ -75,6 +82,8 @@ def _mine(token: str, request: Request) -> Session:
 class Opening(BaseModel):
     # The phone opens the page it had before, when crate or the phone was restarted.
     token: str = Field("", pattern=r"^([A-Za-z0-9_-]{20,64})?$")
+    # For songs from the web page instead of from guests.
+    own: bool = False
 
 
 @router.post("/app/api/guests")
@@ -82,16 +91,16 @@ async def open_session(body: Opening, request: Request, who: accounts.Viewer = D
     owner = _key(request)
     there = _live(body.token)
     if there is not None:
-        if there.owner != owner:
+        if there.owner != owner or there.own != body.own:
             raise HTTPException(409, "taken")
         there.seen = time.monotonic()
         return {"token": body.token}
-    for token in [t for t, s in _sessions.items() if s.owner == owner]:
+    for token in [t for t, s in _sessions.items() if s.owner == owner and s.own == body.own]:
         del _sessions[token]
     if len(_sessions) >= MOST_SESSIONS:
         raise HTTPException(429, "Too many guest pages are open.")
     token = body.token or secrets.token_urlsafe(16)
-    _sessions[token] = Session(owner)
+    _sessions[token] = Session(owner, who.user_id, body.own)
     return {"token": token}
 
 
@@ -226,7 +235,7 @@ _BUSY = "<p>The phone that plays the music did not answer. Try again in a moment
 @router.get("/guest/{token}", response_class=HTMLResponse)
 async def guest_page(token: str, request: Request, q: str = "", said: str = ""):
     session = _live(token)
-    if session is None:
+    if session is None or session.own:
         return _ended()
     q = q.strip()[:80]
     rows = ""
@@ -263,7 +272,7 @@ async def guest_page(token: str, request: Request, q: str = "", said: str = ""):
 @router.post("/guest/{token}")
 async def guest_adds(token: str, request: Request):
     session = _live(token)
-    if session is None:
+    if session is None or session.own:
         return _ended()
     sent = b""
     async for chunk in request.stream():
@@ -279,3 +288,37 @@ async def guest_adds(token: str, request: Request):
         return _named(_page(f'{_BUSY}<p><a href="{html.escape(token)}?q={quote_plus(q)}&amp;said=-">Back</a></p>', 503), guest)
     # Sent back to the results, so that reloading the page adds nothing.
     return _named(RedirectResponse(f"{token}?q={quote_plus(q)}&said={quote_plus(answered.said)}", status_code=303), guest)
+
+
+# --- songs from the web page --------------------------------------------------
+
+
+class Wanted(BaseModel):
+    # Exactly one: a song the music server has, or one from YouTube. The rest is how the page showed it.
+    item_id: str | None = Field(None, pattern=r"^[A-Za-z0-9_-]{1,64}$")
+    video_id: str | None = Field(None, pattern=r"^[A-Za-z0-9_-]{11}$")
+    title: str = Field("", max_length=300)
+    artist: str = Field("", max_length=300)
+    duration_ms: int = Field(0, ge=0)
+
+
+@router.post("/listen/api/queue")
+async def add_to_queue(body: Wanted, request: Request):
+    """Puts a song on the queue of this person's phone. Needs a sign-in, like the rest of the web page."""
+    if bool(body.item_id) == bool(body.video_id):
+        raise HTTPException(400, "Give one song.")
+    person = accounts.viewer(request).user_id
+    now = time.monotonic()
+    there = [s for t, s in list(_sessions.items()) if _live(t) and s.own and s.person == person and now - s.seen <= QUIET]
+    if not there:
+        raise HTTPException(409, _NO_PHONE)
+    # With two phones it goes to the one that was opened last.
+    answered = await _ask(max(there, key=lambda s: s.made), "", {"kind": "add", "song": body.item_id, "video": body.video_id, **body.model_dump(include={"title", "artist", "duration_ms"})})
+    if answered is None:
+        raise HTTPException(409, _NO_PHONE)
+    if answered.said != "added":
+        raise HTTPException(409, _SAID["already"] if answered.said == "already" else "Your phone can't play that song.")
+    return {"status": "added"}
+
+
+_NO_PHONE = "Your phone didn't answer. Open crate on it and try again."

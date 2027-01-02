@@ -95,7 +95,7 @@ def sign_in(body: SignIn, request: Request):
 @router.get("/about")
 def about(who: accounts.Viewer = Depends(phone)):
     """What this crate offers, so the app shows nothing that is switched off."""
-    return {"version": __version__, "name": who.name, "youtube": integrations.youtube(), "cast": True, "guests": True, "upgrades": _sees_upgrades(who)}
+    return {"version": __version__, "name": who.name, "youtube": integrations.youtube(), "cast": True, "guests": True, "queue": True, "upgrades": _sees_upgrades(who)}
 
 
 def _sees_upgrades(who: accounts.Viewer) -> bool:

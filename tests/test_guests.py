@@ -6,7 +6,7 @@ import threading
 import time
 
 import pytest
-from test_accounts import _client, server, server_mode  # noqa: F401
+from test_accounts import _client, _signed_in, server, server_mode  # noqa: F401
 from test_app_api import _pair
 
 from crate import guests
@@ -140,3 +140,56 @@ def test_a_request_the_phone_left_behind_does_not_take_a_guests_question(server)
         thread.join()
         old.join()
         assert left == [{"asks": []}] and seen[0]["song"] == "7"
+
+
+# --- songs from the web page ---------------------------------------------------
+
+
+def _own(client, key):
+    return client.post("/app/api/guests", json={"own": True}, headers=key).json()["token"]
+
+
+def test_a_song_from_the_web_page_reaches_the_phone(server):
+    with _client() as phone, _client() as browser:
+        browser.portal = phone.portal
+        key = _pair(phone)
+        song = {"item_id": "abc123", "title": "Night Train", "artist": "Ada", "duration_ms": 1000}
+        refused = browser.post("/listen/api/queue", json=song)
+        assert refused.status_code == 409 and "Open crate" in refused.json()["detail"]
+        token = _own(phone, key)
+        thread, seen = _phone_answers(phone, key, token, said="added")
+        assert browser.post("/listen/api/queue", json=song).json() == {"status": "added"}
+        thread.join()
+        assert seen[0]["kind"] == "add" and seen[0]["song"] == "abc123" and seen[0]["title"] == "Night Train"
+        thread, seen = _phone_answers(phone, key, token, said="already")
+        told = browser.post("/listen/api/queue", json={"video_id": "video000001", "title": "T"})
+        thread.join()
+        assert told.status_code == 409 and "already" in told.json()["detail"]
+        assert seen[0]["video"] == "video000001" and seen[0]["song"] is None
+        assert browser.post("/listen/api/queue", json={}).status_code == 400
+        assert browser.post("/listen/api/queue", json={"item_id": "../x"}).status_code == 422
+
+
+def test_the_phones_own_session_has_no_page_and_lives_beside_the_guests_one(server):
+    phone = _client()
+    key, guests_token = _open(phone)
+    token = _own(phone, key)
+    assert _client().get(f"/guest/{token}").status_code == 404
+    assert _client().post(f"/guest/{token}", data={"id": "7"}).status_code == 404
+    assert _client().get(f"/guest/{guests_token}").status_code == 200
+    # It can't be turned into a page for guests later.
+    assert phone.post("/app/api/guests", json={"token": token}, headers=key).status_code == 409
+
+
+def test_the_web_page_needs_a_sign_in_and_reaches_only_ones_own_phone(server_mode):
+    with _signed_in("Ana") as ana, _signed_in("Ben") as other:
+        other.portal = ana.portal
+        key = _pair(ana)
+        token = _own(ana, key)
+        song = {"item_id": "abc123"}
+        assert _client().post("/listen/api/queue", json=song).status_code == 401
+        assert other.post("/listen/api/queue", json=song).status_code == 409
+        assert guests._sessions[token].asks.empty()
+        thread, _ = _phone_answers(ana, key, token, said="added")
+        assert ana.post("/listen/api/queue", json=song).status_code == 200
+        thread.join()

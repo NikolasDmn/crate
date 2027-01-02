@@ -8,6 +8,8 @@ All notable changes to this project are documented here. Format follows
 
 ### Added
 
+- A song on the web page can be added to the queue of your phone. The phone takes
+  it while the app is open, or while it plays on Wi-Fi.
 - The phone goes on answering guests while the music is paused and the screen is
   off. A notification shows that the page is open and can close it. It closes by
   itself after 12 hours.

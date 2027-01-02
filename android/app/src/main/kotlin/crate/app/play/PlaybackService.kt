@@ -122,6 +122,7 @@ class PlaybackService : MediaLibraryService() {
             }
         })
         scope.launch { graph.guests.serve(queue) }
+        scope.launch { PageSongs(this@PlaybackService, graph, queue) { player.isPlaying }.serve() }
         // The heart follows changes made in the app or brought in by a sync.
         scope.launch { graph.store.collectLatest { store -> store?.catalog?.collect { buttons() } } }
         loudness = Loudness(this, scope, phone, { player }, { crossfader.level })
