@@ -113,8 +113,9 @@ class AheadTest {
             ui.runOnUiThread { ui.model.player.play(listOf(absent, here), 0, "A tunnel") }
             ui.waitUntil("the song that is here plays", 20_000) { ui.model.player.now.value?.let { it.isPlaying && it.song.id == here.id } == true }
 
-            // With nothing here to go on with, it waits for the connection.
-            ui.runOnUiThread { ui.model.player.play(listOf(absent), 0, "A longer tunnel") }
+            // With nothing here to go on with, it waits for the connection. These songs are short, and
+            // the connection can be back before the phone says so, hence several.
+            ui.runOnUiThread { ui.model.player.play(List(10) { absent }, 0, "A longer tunnel") }
             ui.waitUntil("it can't load", 20_000) { ui.model.player.problem.value != null }
         } finally {
             shell("svc wifi enable")
