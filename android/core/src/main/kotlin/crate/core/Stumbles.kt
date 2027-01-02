@@ -29,7 +29,7 @@ class Stumbles {
 
     /** [offline]: the phone has no network at all. [underWay]: part of the song was heard. [here]: a later song is on the phone. */
     fun next(why: Why, offline: Boolean, underWay: Boolean, here: Boolean): Step = when (why) {
-        // For a few minutes, so music goes on by itself. Not for longer, as music starting by itself much
+        // For nine minutes, a long tunnel, so music goes on by itself. Not for longer, as music starting by itself much
         // later would be a surprise.
         Why.LOST -> if (here && (waits >= PATIENCE || offline && !underWay)) Step.NextHere
             else WAITS_S.getOrNull(waits++)?.let { Step.Again(it) } ?: Step.Stop
@@ -54,7 +54,7 @@ class Stumbles {
     fun heard() { skipped = 0 }
 
     private companion object {
-        val WAITS_S = listOf(2, 5, 10, 20, 30, 60, 60)
+        val WAITS_S = listOf(2, 5, 10, 20, 30) + List(8) { 60 }
         const val PATIENCE = 2
         const val MOST_SKIPPED = 3
     }
