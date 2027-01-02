@@ -920,11 +920,12 @@ def get_job(conn: sqlite3.Connection, job_id: str) -> Optional[dict]:
 def latest_active_job(conn: sqlite3.Connection, slug: str) -> Optional[dict]:
     """The in-flight job (if any) for a playlist -- used so a page reload
     mid-download can immediately resume showing live progress instead of
-    the deck just disappearing."""
+    the deck just disappearing. Songs being added one by one are listed by
+    recent_add_jobs() instead."""
     row = conn.execute(
         "SELECT * FROM jobs WHERE slug = ? AND status IN ('pending', 'running') "
-        "ORDER BY created_at DESC LIMIT 1",
-        (slug,),
+        "AND (url IS NULL OR url NOT LIKE ?) ORDER BY created_at DESC LIMIT 1",
+        (slug, f"{ADD_JOB_PREFIX}%"),
     ).fetchone()
     return dict(row) if row else None
 

@@ -359,3 +359,14 @@ def listen_api_version_prefix():
     from crate import __version__
 
     return __version__
+
+
+def test_a_song_being_added_is_not_listed_as_a_playlist_download(client):
+    client.post("/listen/api/playlists", json={"title": "Gym"})
+    with db.get_conn() as conn:
+        db.create_job(conn, url=f"{db.ADD_JOB_PREFIX}vid00000001", slug="gym")
+    assert client.get("/listen/api/playlists").json()[0]["active_job"] is None
+    assert [a["status"] for a in client.get("/listen/api/adds").json()] == ["queued"]
+    with db.get_conn() as conn:
+        check = db.create_job(conn, slug="gym")
+    assert client.get("/listen/api/playlists").json()[0]["active_job"]["id"] == check

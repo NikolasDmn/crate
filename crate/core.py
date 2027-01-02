@@ -699,6 +699,11 @@ def _fill(
                     add_to_archive(video_id)
                 batch = download(entries, external)
                 finish_downloads(batch)
+                # Downloading can take an hour. Writing on would bring a
+                # playlist removed meanwhile back on the media server.
+                with db.get_conn() as conn:
+                    if db.get_playlist_by_slug(conn, slug) is None:
+                        raise ValueError("The playlist was removed while it was being filled.")
                 # Still locked, so no prune sees the new files as unused.
                 adopt_server_additions(slug)
                 arrange(entries, external)

@@ -61,9 +61,13 @@ async function api(path, opts = {}) {
   if (!res.ok) {
     let detail = "";
     try { detail = (await res.json()).detail; } catch { /* not json */ }
-    throw new Error(detail || `Something went wrong (${res.status})`);
+    // A refused form comes back as a list, which is no use to a reader.
+    const e = new Error(typeof detail === "string" && detail ? detail : `Something went wrong (${res.status})`);
+    e.status = res.status;
+    throw e;
   }
-  return res.json();
+  // A login page in front of crate answers with a page of its own.
+  try { return await res.json(); } catch { throw new Error("Couldn't read the answer. Try reloading the page."); }
 }
 const L = (path, opts) => api(`/listen/api${path}`, opts);
 
@@ -101,13 +105,20 @@ function openOverlay(name, show, hide) {
   overlays.push({ name, hide });
   history.pushState({ o: name }, "");
 }
-function closeTop() { if (overlays.length) history.back(); }
+// Going back takes a moment, and a second tap in it would leave the page.
+let closing = false;
+function closeTop() {
+  if (!overlays.length || closing) return;
+  closing = true;
+  history.back();
+}
 function closeAllOverlays() {
   const n = overlays.length;
   while (overlays.length) overlays.pop().hide();
   if (n) { ignorePops += 1; history.go(-n); }
 }
 window.addEventListener("popstate", () => {
+  closing = false;
   if (ignorePops) { ignorePops -= 1; return; }
   const top = overlays.pop();
   if (top) top.hide();
@@ -231,8 +242,15 @@ function openDetail({ title, sub, cover, tracks, extra, from }) {
       extra),
     tracks.length ? songList(tracks, from) : h("p", { class: "hint" }, "Nothing here yet."),
   );
-  if ($("#detail").hidden) openOverlay("detail", () => { el.hidden = false; }, () => { el.hidden = true; });
-  el.scrollTop = 0;
+  if (el.hidden) openOverlay("detail", () => { el.hidden = false; }, () => { el.hidden = true; });
+  // The same playlist again, with its songs changed: stay where the reader is.
+  if (!from || state.open?.slug !== from.slug) el.scrollTop = 0;
+  state.open = from || null;
+}
+
+// A playlist that changed while it is on screen is read again.
+function refreshOpen(slug) {
+  if (!$("#detail").hidden && $("#sheet").hidden && state.open?.slug === slug) openPlaylist(state.open, true);
 }
 
 async function openAlbum(a) {
@@ -242,9 +260,11 @@ async function openAlbum(a) {
   } catch (err) { toast(err.message); }
 }
 
-async function openPlaylist(p) {
+async function openPlaylist(p, again = false) {
   try {
     const tracks = await L(`/playlists/${encodeURIComponent(p.slug)}/tracks`);
+    // Left in the meantime: don't bring it back.
+    if (again && ($("#detail").hidden || state.open?.slug !== p.slug)) return;
     const upkeep = h("div", { class: "hero-actions" });
     if (!p.local && state.youtube) {
       upkeep.append(
@@ -253,20 +273,35 @@ async function openPlaylist(p) {
           catch (err) { toast(err.message); }
         } }, `Auto-sync ${p.synced ? "on" : "off"}`),
         h("button", { class: "ghost", onclick: async () => {
-          try { const j = await api(`/playlists/${p.slug}/check`, { method: "POST" }); state.jobs.set(j.id, { slug: p.slug, status: "running", title: p.title, message: "" }); refreshActivity(); toast("Checking for new songs"); }
+          try { const j = await api(`/playlists/${p.slug}/check`, { method: "POST" }); startJob(j.id, { slug: p.slug, status: "running", title: p.title, message: "" }); refreshActivity(); toast("Checking for new songs"); }
           catch (err) { toast(err.message); }
         } }, "Check now"),
       );
     }
     upkeep.append(h("button", { class: "ghost", onclick: async () => {
-      if (!confirm(`Remove “${p.title}” from crate? Songs stay on disk.`)) return;
-      try { await api(`/playlists/${p.slug}`, { method: "DELETE" }); closeTop(); renderPlaylists(); }
+      if (!confirm(`Remove “${p.title}”? It also goes from your music server and the app. Songs stay on disk.`)) return;
+      try {
+        await api(`/playlists/${p.slug}`, { method: "DELETE" });
+        for (const known of [state.jobs, state.adds]) for (const [id, j] of known) if (j.slug === p.slug) known.delete(id);
+        closeTop();
+        renderPlaylists();
+      }
       catch (err) { toast(err.message); }
     } }, "Remove"));
     const sub = [`${tracks.length} song${tracks.length === 1 ? "" : "s"}`, p.local ? "made here" : p.synced ? "synced" : "one-off",
       !p.local && p.last_checked && `checked ${p.last_checked}`.replace("checked never checked", "never checked")].filter(Boolean).join(" · ");
     openDetail({ title: p.title, sub, cover: p.cover, tracks, extra: upkeep, from: p });
   } catch (err) { toast(err.message); }
+}
+
+// An update can arrive before the answer that names the job: keep what it said.
+const startJob = (id, job) => state.jobs.set(id, { ...job, ...state.jobs.get(id) });
+
+function takeJobs() {
+  for (const p of state.playlists) {
+    const j = p.active_job;
+    if (j) startJob(j.id, { slug: p.slug, title: p.title, status: j.status, current: j.current, total: j.total, message: j.message });
+  }
 }
 
 // --- playlists tab --------------------------------------------------------------------------------
@@ -276,11 +311,7 @@ async function renderPlaylists() {
   if (!box.childElementCount) box.replaceChildren(h("p", { class: "hint wide" }, "loading…"));
   try { state.playlists = await L("/playlists"); }
   catch (err) { box.replaceChildren(h("p", { class: "hint error" }, err.message)); return; }
-  for (const p of state.playlists) {
-    if (p.active_job && !state.jobs.has(p.active_job.id)) {
-      state.jobs.set(p.active_job.id, { slug: p.slug, title: p.title, status: p.active_job.status, current: p.active_job.current, total: p.active_job.total, message: p.active_job.message });
-    }
-  }
+  takeJobs();
   box.replaceChildren(
     ...state.playlists.map((p) =>
       h("button", { class: "card tile", onclick: () => openPlaylist(p) }, art(p.cover, "art sq"), h("b", {}, p.title),
@@ -417,7 +448,7 @@ $("#import-form").addEventListener("submit", async (e) => {
   for (const url of links) {
     try {
       const { id } = await api("/jobs", { method: "POST", body: { url } });
-      state.jobs.set(id, { slug: null, title: "Importing playlist", status: "pending", message: url });
+      startJob(id, { slug: null, title: "Importing playlist", status: "pending", message: url });
     } catch (err) { left.push(url); problem = err.message; }
   }
   // Links that were refused stay in the box, to be fixed or tried again.
@@ -626,8 +657,37 @@ document.addEventListener("keydown", (e) => {
 
 // --- live updates -----------------------------------------------------------------------------------------------------
 
+// What happened while nobody was listening: before the page was open, while
+// the phone slept, or during a restart of the server.
+async function catchUp() {
+  try {
+    const adds = (await L("/adds")).reverse();
+    const listed = new Set(adds.map((j) => j.video_id));
+    for (const [id, a] of state.adds) if (!listed.has(id) && !["added", "error"].includes(a.status)) state.adds.delete(id);
+    for (const j of adds) state.adds.set(j.video_id, { status: j.status, message: j.message, slug: j.slug, title: j.title, at: j.at });
+    state.playlists = await L("/playlists");
+    takeJobs();
+    for (const [id, known] of [...state.jobs]) {
+      if (!["pending", "running"].includes(known.status)) continue;
+      try {
+        const { status, message, current, total } = await api(`/jobs/${id}`);
+        state.jobs.set(id, { ...known, status, message, current, total });
+      } catch (err) { if (err.status === 404) state.jobs.delete(id); }
+    }
+  } catch { /* the page still works without history */ }
+  refreshActivity();
+}
+
 function listenForEvents() {
   const es = new EventSource("/events");
+  es.onopen = async () => {
+    await catchUp();
+    if (!$("#view-playlists").hidden) renderPlaylists();
+    if (state.open) refreshOpen(state.open.slug);
+  };
+  // The browser connects again by itself, except after an error page, such as
+  // a proxy's while crate restarts.
+  es.onerror = () => { if (es.readyState === EventSource.CLOSED) setTimeout(listenForEvents, 15000); };
   es.onmessage = (m) => {
     let ev;
     try { ev = JSON.parse(m.data); } catch { return; }
@@ -642,8 +702,9 @@ function listenForEvents() {
       state.jobs.set(ev.id, { ...known, slug: ev.slug, status: ev.status, current: ev.current ?? known.current, total: ev.total ?? known.total, message: ev.message, title });
       if (ev.status === "success") toast(ev.message || "Playlist updated");
       refreshActivity();
-    } else if (ev.type === "playlist" && !$("#view-playlists").hidden) {
-      renderPlaylists();
+    } else if (ev.type === "playlist") {
+      if (!$("#view-playlists").hidden) renderPlaylists();
+      refreshOpen(ev.slug);
     }
   };
 }
@@ -676,6 +737,7 @@ function openPanel(title, ...parts) {
     h("header", { class: "detail-top" }, h("button", { class: "icon-btn", "aria-label": "Back", onclick: closeTop }, icon("back", true)), h("span", {}, title)),
     h("div", { class: "panel" }, h("h1", {}, title), ...parts));
   if (el.hidden) openOverlay("detail", () => { el.hidden = false; }, () => { el.hidden = true; });
+  state.open = null;
   el.scrollTop = 0;
 }
 
@@ -765,7 +827,7 @@ function showSwaps(box, plan) {
     go.textContent = "Swapping…";
     let done;
     try { done = await api("/reconcile/apply", { method: "POST", timeout: 300000, body: { plan_token: plan.plan_token, video_ids: [...chosen] } }); }
-    catch (err) { toast(err.message); openSwaps(); return; }
+    catch (err) { toast(err.message); if (box.isConnected && !$("#detail").hidden) openSwaps(); return; }
     const failed = done.failed || [];
     const title = (id) => plan.proposals.find((p) => p.video_id === id)?.title || id;
     box.replaceChildren(
@@ -826,14 +888,6 @@ async function boot() {
   }
   await showAccount();
   try { applyIntegrations(await L("/integrations")); } catch { showHome(); }
-  try {
-    for (const j of (await L("/adds")).reverse()) state.adds.set(j.video_id, { status: j.status, message: j.message, slug: j.slug, title: j.title, at: j.at });
-    state.playlists = await L("/playlists");
-    for (const p of state.playlists) {
-      if (p.active_job) state.jobs.set(p.active_job.id, { slug: p.slug, title: p.title, status: p.active_job.status, current: p.active_job.current, total: p.active_job.total, message: p.active_job.message });
-    }
-    refreshActivity();
-  } catch { /* the page still works without history */ }
   show("playlists");
   listenForEvents();
   takeShared();
