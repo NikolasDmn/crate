@@ -79,6 +79,23 @@ class QueueTest {
     }
 
     @Test
+    fun aSongAddedAfterTheEndIsNext() {
+        ui.waitFor(hasTestTag("tab-Home"), 30_000)
+        ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }
+        val songs = ui.model.catalog.value!!.songs.take(3)
+        val player = ui.model.player
+        fun plays(at: Int) = player.now.value?.let { it.isPlaying && it.song.id == songs[at].id } == true
+        ui.runOnUiThread { player.play(songs.take(2), 1, "test") }
+        ui.waitUntil("the last plays", 20_000) { plays(1) }
+        ui.runOnUiThread { player.seek(player.now.value!!.durationMs - 500) }
+        ui.waitUntil("the queue has run out", 20_000) { player.now.value?.let { !it.isPlaying && !it.isLoading } == true }
+        ui.runOnUiThread { player.addToQueue(listOf(songs[2])) }
+        ui.waitUntil("one is added", 10_000) { player.queue.value.upcoming.size == 1 }
+        ui.runOnUiThread { player.toggle() }
+        ui.waitUntil("the added one plays", 20_000) { plays(2) }
+    }
+
+    @Test
     fun anAddedSongThatWasFadedOutStaysBehind() {
         ui.waitFor(hasTestTag("tab-Home"), 30_000)
         ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }

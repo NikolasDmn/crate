@@ -304,6 +304,11 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
         closePlayer()
         menu = null
         adding = null
+        // Songs and albums of the other library.
+        selected = emptyList()
+        batch = null
+        details = null
+        albumFilter = AlbumFilter.All
         note = null
         pages.clear()
         tab = Tab.HOME

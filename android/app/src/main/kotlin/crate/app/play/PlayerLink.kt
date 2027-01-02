@@ -251,11 +251,17 @@ class PlayerLink(private val context: Context) {
         it.addMediaItems(it.currentMediaItemIndex + skip, items)
     }
 
+    /** After the last song: on with what was added since, or from the top when nothing was. */
+    private fun onward(player: Player) {
+        val next = player.currentMediaItemIndex + 1
+        player.seekToDefaultPosition(if (next < player.mediaItemCount) next else 0)
+    }
+
     /** Carries on with the queue where it stopped. Nothing happens without one. */
     fun resume() = act {
         if (it.mediaItemCount == 0) return@act
         if (it.playbackState == Player.STATE_IDLE) it.prepare()
-        if (it.playbackState == Player.STATE_ENDED) it.seekToDefaultPosition(0)
+        if (it.playbackState == Player.STATE_ENDED) onward(it)
         it.play()
     }
 
@@ -266,7 +272,7 @@ class PlayerLink(private val context: Context) {
         } else {
             // After an error or a restart the player has to load first, from where it stopped.
             if (it.playbackState == Player.STATE_IDLE) it.prepare()
-            if (it.playbackState == Player.STATE_ENDED) it.seekToDefaultPosition(0)
+            if (it.playbackState == Player.STATE_ENDED) onward(it)
             it.play()
         }
     }

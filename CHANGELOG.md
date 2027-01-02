@@ -184,6 +184,9 @@ All notable changes to this project are documented here. Format follows
 - "Undo" on a playlist, and "Done" after changing its order, keep a song that was
   added from elsewhere in the meantime. Opening the order and leaving it as it was
   could already take such a song away.
+- A song added after the queue ran out is what plays next. Play started the old
+  queue from the top instead.
+- Switching to another account drops the songs that were selected in the last one.
 - With thousands of downloads the Android app works much less while it downloads.
   Covers are fetched a few at a time, and never twice at once, which could leave a
   broken picture.
