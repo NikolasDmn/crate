@@ -118,6 +118,15 @@ class LibraryStoreTest {
         assertEquals(listOf("a", "b", "c", "e"), store.versionsOf("mix").first().songIds)
     }
 
+    @Test fun `taking a change back leaves a song that came in between`() {
+        val store = store()
+        store.sync()
+        store.editPlaylist("mix") { it - "b" }
+        store.editPlaylist("mix") { it + "d" }
+        store.changePlaylist("mix", listOf("a", "c"), listOf("a", "b", "c"))
+        assertEquals("abcd", store.list("mix"))
+    }
+
     @Test fun `a change made while the last one is being sent is not lost`() {
         val store = store()
         store.sync()

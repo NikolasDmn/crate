@@ -37,6 +37,7 @@ import crate.core.Playlist
 import crate.core.ServerError
 import crate.core.Song
 import crate.core.isVideo
+import crate.core.mergePlaylist
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.Dispatchers
@@ -581,7 +582,7 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
                     val name = app.contentResolver.query(from, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
                         ?.use { if (it.moveToFirst()) it.getString(0) else null }
                     val bytes = app.contentResolver.openInputStream(from)!!.use { it.readNBytesCompat(MOST_M3U) }
-                    (name?.substringBeforeLast('.') ?: "Imported") to M3u.match(M3u.read(String(bytes)), library)
+                    (name?.substringBeforeLast('.') ?: "Imported") to M3u.match(M3u.read(M3u.text(bytes)), library)
                 }.getOrNull()
             }
             val (name, found) = read ?: return@launch say("Import failed")
@@ -767,7 +768,9 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun reorder(list: Playlist, ids: List<String>) = edit(list, "New order saved") { ids }
+    /** The playlist can have changed while it was being edited, so only what was done to it counts. */
+    fun reorder(list: Playlist, from: List<String>, to: List<String>) =
+        edit(list, "New order saved") { now -> mergePlaylist(from, to, now).songIds }
 
     fun restore(list: Playlist, ids: List<String>) = edit(list, "Earlier version restored") { ids }
 
@@ -775,9 +778,10 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
         val store = graph.store.value ?: return
         val before = catalog.value?.playlists?.firstOrNull { it.id == store.settled(list.id) }?.songIds ?: list.songIds
         store.editPlaylist(list.id, how)
+        val after = how(before)
         graph.sync.soon()
         say(said) {
-            store.editPlaylist(list.id) { before }
+            store.changePlaylist(list.id, after, before)
             graph.sync.soon()
         }
     }
@@ -787,7 +791,6 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
         if (keep) graph.downloads.keepUp()
     }
 
-    /** Downloads the favourite songs, now and as more are added. */
     /** Switches one of the [AutoKeep] sets. Switching it off leaves what is on the phone. */
     fun keepSet(set: String, keep: Boolean) {
         graph.settings.change { it.copy(kept = if (keep) it.kept + set else it.kept - set) }

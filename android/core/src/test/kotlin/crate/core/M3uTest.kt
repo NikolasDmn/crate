@@ -23,6 +23,13 @@ class M3uTest {
         assertEquals(listOf("3", "2") to 0, match("03. sigur ros.mp3\r\nMusic\\Bo\\Album\\1-02 - Night Train.flac\r\n"))
     }
 
+    @Test fun `a file from an old player keeps its accents`() {
+        val old = "Bo - Sigur Rós.mp3\n".toByteArray(charset("windows-1252"))
+        assertEquals(listOf("3") to 0, match(M3u.text(old)))
+        val cut = "Bo - Sigur Rós.mp3\nÓ".toByteArray().dropLast(1).toByteArray()
+        assertEquals("Bo - Sigur Rós.mp3", M3u.text(cut).lines().first())
+    }
+
     @Test fun `a song that could be two, or is not there, is left out`() {
         assertEquals(emptyList<String>() to 3, match("Night Train.mp3\n#EXTINF:1,Dee - Night Train\nx.mp3\nUnknown.mp3\n"))
     }
