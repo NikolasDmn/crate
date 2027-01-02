@@ -49,7 +49,6 @@ import crate.app.data.Choices
 import crate.app.data.PhoneCopy
 import crate.app.data.Updates
 import crate.app.data.WeeklyBackup
-import crate.app.has
 import crate.app.SettingsPart
 import crate.core.Session
 import kotlinx.coroutines.launch
@@ -69,6 +68,15 @@ fun DownloadsScreen(model: AppModel) {
     val pending = copies.values.filter { it.state != PhoneCopy.State.DONE }.sortedBy { it.state.ordinal * -1 }
     val all = catalog
     var bySize by rememberSaveable { mutableStateOf(false) }
+    // Goes through the whole library, so not at every step of a download.
+    val done = remember(copies) { copies.values.filter { it.state == PhoneCopy.State.DONE }.mapTo(mutableSetOf()) { it.song.id } }
+    val albums = remember(all, done) {
+        all?.albums.orEmpty().filter { album -> all?.songsOf(album).orEmpty().let { songs -> songs.isNotEmpty() && songs.all { it.id in done } } }
+    }
+    val listed = remember(albums, bySize) {
+        if (bySize) albums.sortedByDescending { album -> all?.songsOf(album).orEmpty().sumOf { it.sizeBytes } }
+        else albums.sortedBy { Catalog.sortName(it.name) }
+    }
 
     fun change(how: (Choices) -> Choices) {
         model.graph.settings.change(how)
@@ -135,7 +143,6 @@ fun DownloadsScreen(model: AppModel) {
             }
         }
         if (all != null) {
-            val albums = all.albums.filter { album -> all.songsOf(album).let { songs -> songs.isNotEmpty() && songs.all { copies.has(it) } } }
             if (albums.isNotEmpty()) item {
                 Row(Modifier.fillMaxWidth().padding(end = 8.dp), verticalAlignment = Alignment.Bottom) {
                     Heading("Albums", Modifier.weight(1f))
@@ -145,8 +152,6 @@ fun DownloadsScreen(model: AppModel) {
                     }
                 }
             }
-            val listed = if (bySize) albums.sortedByDescending { album -> all.songsOf(album).sumOf { it.sizeBytes } }
-            else albums.sortedBy { Catalog.sortName(it.name) }
             items(listed, key = { "a${it.id}" }) { album ->
                 val songs = all.songsOf(album)
                 Line(album.name, "${songs(songs.size)}, ${size(songs.sumOf { it.sizeBytes })}", { model.open(Page.OfAlbum(album)) }) { CoverArt(album.coverId) }

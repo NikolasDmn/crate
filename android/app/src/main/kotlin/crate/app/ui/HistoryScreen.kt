@@ -52,6 +52,8 @@ fun HistoryScreen(model: AppModel) {
     }
     // Songs that are no longer in the library are left out.
     val heard = remember(listens, catalog) { listens.orEmpty().mapNotNull { one -> catalog?.song(one.songId)?.let { one to it } } }
+    // Years of listening are a long list, so the days are worked out once.
+    val days = remember(heard) { heard.map { (listen, _) -> Instant.ofEpochMilli(listen.at).atZone(ZoneId.systemDefault()).toLocalDate() } }
     var span by rememberSaveable { mutableStateOf(Span.RECENT) }
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         TopBar("Listening history", model::back) {
@@ -73,26 +75,20 @@ fun HistoryScreen(model: AppModel) {
         if (listens != null && heard.isEmpty()) Message("Nothing played yet")
         val all = catalog
         if (span == Span.RECENT) LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
-            val songs = heard.map { it.second }
-            var day: LocalDate? = null
-            heard.forEachIndexed { index, (listen, song) ->
-                val date = Instant.ofEpochMilli(listen.at).atZone(ZoneId.systemDefault()).toLocalDate()
-                if (date != day) {
-                    day = date
-                    item(key = "day $date $index") {
+            itemsIndexed(heard, key = { index, (listen, _) -> "$index ${listen.at}" }) { index, (_, song) ->
+                val date = days[index]
+                Column {
+                    if (index == 0 || days[index - 1] != date) {
                         Row(Modifier.fillMaxWidth().padding(end = 8.dp), verticalAlignment = Alignment.Bottom) {
                             Heading(dayName(date), Modifier.weight(1f))
                             // That day again, in the order it was heard.
                             TextButton({
-                                val again = heard.filter { Instant.ofEpochMilli(it.first.at).atZone(ZoneId.systemDefault()).toLocalDate() == date }
-                                    .map { it.second }.asReversed()
+                                val again = heard.filterIndexed { i, _ -> days[i] == date }.map { it.second }.asReversed()
                                 model.player.play(again, 0, dayName(date))
                             }) { Label("Play", size = 14.5.sp, weight = FontWeight.SemiBold, color = Muted) }
                         }
                     }
-                }
-                item(key = "$index ${listen.at}") {
-                    SongLine(model, song, copies[song.id], now?.song?.id == song.id) { model.player.play(songs, index, "History") }
+                    SongLine(model, song, copies[song.id], now?.song?.id == song.id) { model.player.play(heard.map { it.second }, index, "History") }
                 }
             }
         } else if (all != null && listens != null) {

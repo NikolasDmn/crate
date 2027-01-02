@@ -156,6 +156,7 @@ fun AlbumScreen(model: AppModel, album: Album) {
         problem = null
         try {
             fetched = model.graph.server?.songs(album).orEmpty()
+            if (fetched.isEmpty()) problem = "No songs on this album"
         } catch (e: ServerError) {
             problem = model.explain(e)
         }

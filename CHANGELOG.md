@@ -187,6 +187,9 @@ All notable changes to this project are documented here. Format follows
 - A song added after the queue ran out is what plays next. Play started the old
   queue from the top instead.
 - Switching to another account drops the songs that were selected in the last one.
+- The listening history, the page with downloads and adding songs to a playlist stay
+  quick with years of history or a large library.
+- An album that has no songs any more says so. It said "Loading" for good.
 - With thousands of downloads the Android app works much less while it downloads.
   Covers are fetched a few at a time, and never twice at once, which could leave a
   broken picture.
