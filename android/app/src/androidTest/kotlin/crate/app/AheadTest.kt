@@ -5,7 +5,9 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.CacheWriter
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
@@ -25,6 +27,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 /** A train and a tunnel: songs the player has not reached yet are here before the connection goes. */
 @RunWith(AndroidJUnit4::class)
@@ -116,6 +120,75 @@ class AheadTest {
                 if ("connected to" in shell("cmd wifi status")) break
                 Thread.sleep(1_000)
             }
+        }
+    }
+
+    /** Hands out [real] a little at a time, and calls [before] each time. */
+    private class Slow(private val real: DataSource, private val before: () -> Unit, private val closed: () -> Unit = {}) : DataSource by real {
+        override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+            before()
+            return real.read(buffer, offset, minOf(length, 1_024))
+        }
+
+        override fun close() {
+            closed()
+            real.close()
+        }
+    }
+
+    @Test
+    fun aPickedSongGetsTheWholeConnection() {
+        ui.waitFor(hasTestTag("tab-Home"), 30_000)
+        ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }
+        val songs = ui.model.catalog.value!!.songs
+        val list = songs.filter { it.durationMs in 7_000..9_000 }.take(1) + songs.filter { it.durationMs in 2_000..4_000 }.take(3)
+        assertEquals(4, list.size)
+        ui.runOnUiThread { graph.downloads.remove(list) }
+        ui.waitUntil("the copies are gone", 30_000) { list.none { graph.downloads.copies.value.has(it) } }
+        val keys = list.map { graph.downloads.key(it.id) }
+        keys.forEach(graph::forgetStream)
+
+        val reads = AtomicInteger()
+        val closed = AtomicInteger()
+        val stuck = AtomicBoolean()
+        val ahead = CacheDataSource.Factory().setCache(graph.streamSource.createDataSource().cache).setUpstreamDataSourceFactory {
+            Slow(graph.source.createDataSource(), { reads.incrementAndGet(); Thread.sleep(200) }, { closed.incrementAndGet() })
+        }
+        val scope = CoroutineScope(Dispatchers.Main)
+        lateinit var player: ExoPlayer
+        try {
+            ui.runOnUiThread {
+                player = ExoPlayer.Builder(ui.activity)
+                    .setMediaSourceFactory(DefaultMediaSourceFactory(DataSource.Factory {
+                        Slow(graph.source.createDataSource(), { while (stuck.get()) Thread.sleep(50) })
+                    }))
+                    .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(5_500, 5_500, 500, 500).build()).build()
+                player.setMediaItems(list.map(::item))
+                player.prepare()
+                player.play()
+                scope.launch { LookAhead(ui.activity, graph, ahead::createDataSource).run { player } }
+            }
+            ui.waitUntil("a song is fetched ahead", 20_000) { reads.get() > 1 }
+            val before = closed.get()
+            stuck.set(true)
+            ui.runOnUiThread { player.seekToDefaultPosition(3) }
+            ui.waitUntil("fetching ahead stops", 10_000) { closed.get() > before }
+            val then = reads.get()
+            Thread.sleep(1_500)
+            assertEquals("nothing else is fetched while the picked song loads", then, reads.get())
+            stuck.set(false)
+            var plays = false
+            ui.waitUntil("the picked song plays", 20_000) {
+                ui.runOnUiThread { plays = player.playbackState != Player.STATE_BUFFERING && player.playerError == null }
+                plays
+            }
+        } finally {
+            stuck.set(false)
+            ui.runOnUiThread {
+                scope.cancel()
+                player.release()
+            }
+            keys.forEach(graph::forgetStream)
         }
     }
 

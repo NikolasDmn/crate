@@ -8,21 +8,30 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.CacheWriter
 import androidx.media3.exoplayer.DefaultLoadControl
 import crate.app.Graph
 import crate.app.has
 import crate.core.isVideo
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
 
 /**
  * Fetches the next songs whole while there is a connection, so music goes on through a tunnel.
  * The player itself holds the rest of the playing song (see [patientLoading]).
  */
-class LookAhead(private val context: Context, private val graph: Graph) {
+class LookAhead(
+    private val context: Context,
+    private val graph: Graph,
+    private val source: () -> CacheDataSource = graph.streamSource::createDataSource,
+) {
     private val network = context.getSystemService(ConnectivityManager::class.java)
 
     /** Runs until cancelled. [player] is asked again each time, as casting swaps it. Null while there is nothing to do here. */
@@ -33,18 +42,36 @@ class LookAhead(private val context: Context, private val graph: Graph) {
                 delay(PAUSE_MS)
                 continue
             }
-            val writer = CacheWriter(
-                graph.streamSource.createDataSource(), DataSpec.Builder().setUri(next.uri).setKey(next.key).build(), null, null,
-            )
-            try {
-                runInterruptible(Dispatchers.IO) { writer.cache() }
-            } catch (e: IOException) {
+            if (!fetch(next, player)) {
                 failed[next.key] = SystemClock.elapsedRealtime()
                 delay(PAUSE_MS)
+            }
+        }
+    }
+
+    /** False when the song can't be had. Somebody may pick another song meanwhile: that one gets the whole connection. */
+    private suspend fun fetch(next: Wanted, player: () -> Player?): Boolean = coroutineScope {
+        val writer = CacheWriter(source(), DataSpec.Builder().setUri(next.uri).setKey(next.key).build(), null, null)
+        val work = async(Dispatchers.IO) {
+            try {
+                runInterruptible { writer.cache() }
+                true
+            } catch (e: IOException) {
+                false
             } finally {
                 writer.cancel()
             }
         }
+        while (work.isActive) {
+            val playing = player()
+            if (playing != null && playing.playWhenReady && playing.playbackState == Player.STATE_BUFFERING) {
+                // What arrived of it stays, and the rest follows later.
+                work.cancelAndJoin()
+                return@coroutineScope true
+            }
+            withTimeoutOrNull(CHECK_MS) { work.join() }
+        }
+        work.await()
     }
 
     private class Wanted(val uri: android.net.Uri, val key: String)
@@ -93,6 +120,7 @@ class LookAhead(private val context: Context, private val graph: Graph) {
     }
 
     companion object {
+        private const val CHECK_MS = 250L
         private const val PAUSE_MS = 3_000L
         private const val AFTER_FAILURE_MS = 60_000L
         private const val ENOUGH_MS = 30_000L

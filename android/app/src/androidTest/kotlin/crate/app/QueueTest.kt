@@ -176,8 +176,13 @@ class QueueTest {
         try {
             val order = queued()
             ui.runOnUiThread { player.jumpTo(player.queue.value.entries.last()) }
-            ui.waitUntil("a new order", 20_000) { queued().let { it != order && it.toSet() == order.toSet() } }
-            assertTrue(player.queue.value.index == order.lastIndex && queued().takeLast(2) == order.takeLast(2))
+            // The new round can show for a moment before the old one is gone.
+            ui.waitUntil("a new order", 20_000) { queued().let { it != order && it.size == order.size && it.toSet() == order.toSet() } }
+            val mixed = player.queue.value
+            assertTrue(
+                "at ${mixed.index} of ${mixed.entries.size}",
+                mixed.index == order.lastIndex && mixed.entries.map { it.entry }.takeLast(2) == order.takeLast(2),
+            )
         } finally {
             repeats(Player.REPEAT_MODE_OFF)
             ui.runOnUiThread { player.toggle() }
