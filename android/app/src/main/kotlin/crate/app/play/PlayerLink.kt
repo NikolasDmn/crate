@@ -132,17 +132,17 @@ class PlayerLink(private val context: Context) {
 
     private fun casting(player: Player) = player.deviceInfo.playbackType == DeviceInfo.PLAYBACK_TYPE_REMOTE
 
-    /** A speaker has no shuffle switch of its own; the service keeps one. */
+    /**
+     * For a queue that comes in its order already. The service hears that first, or it would mix the songs again
+     * after the switch. A speaker has no switch of its own; the service keeps one.
+     */
     private fun setShuffle(player: MediaController, on: Boolean) {
-        if (casting(player)) {
-            val args = Bundle().apply {
-                putBoolean(PlaybackService.SHUFFLED, on)
-                putBoolean(PlaybackService.REORDER, false)
-            }
-            player.sendCustomCommand(PlaybackService.SHUFFLE, args)
-        } else {
-            player.shuffleModeEnabled = on
+        val inOrder = Bundle().apply {
+            putBoolean(PlaybackService.SHUFFLED, on)
+            putBoolean(PlaybackService.REORDER, false)
         }
+        player.sendCustomCommand(PlaybackService.SHUFFLE, inOrder)
+        if (!casting(player)) player.shuffleModeEnabled = on
     }
 
     private companion object {
@@ -184,13 +184,7 @@ class PlayerLink(private val context: Context) {
         val to = _earlier.value?.takeIf { kept -> kept.account == context.graph.accountKey } ?: return@act
         if (casting(it)) return@act
         _earlier.value = leaving(it)
-        // Told first that the songs are in their order already, so that the switch doesn't mix them again.
-        val inOrder = Bundle().apply {
-            putBoolean(PlaybackService.SHUFFLED, to.shuffle)
-            putBoolean(PlaybackService.REORDER, false)
-        }
-        it.sendCustomCommand(PlaybackService.SHUFFLE, inOrder)
-        it.shuffleModeEnabled = to.shuffle
+        setShuffle(it, to.shuffle)
         it.setMediaItems(to.entries.map { e -> e.song.toMediaItem(e.place, e.from, e.added) }, to.index, to.positionMs)
         it.prepare()
         it.play()

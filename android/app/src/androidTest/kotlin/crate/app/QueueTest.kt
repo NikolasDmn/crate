@@ -16,6 +16,7 @@ import androidx.media3.common.Player
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import crate.core.Similar
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -175,6 +176,8 @@ class QueueTest {
         repeats(Player.REPEAT_MODE_ALL)
         try {
             val order = queued()
+            Thread.sleep(1_000)
+            assertEquals("mixed once, not twice", order, queued())
             ui.runOnUiThread { player.jumpTo(player.queue.value.entries.last()) }
             // The new round can show for a moment before the old one is gone.
             ui.waitUntil("a new order", 20_000) { queued().let { it != order && it.size == order.size && it.toSet() == order.toSet() } }

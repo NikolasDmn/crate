@@ -532,12 +532,9 @@ class PlaybackService : MediaLibraryService() {
             return later { library ->
                 val pick = library?.pickFor(asked) ?: throw UnsupportedOperationException("Nothing to play")
                 pick.recent?.let(graph.settings::played)
-                if (casting) {
-                    queue.shuffled = pick.shuffle
-                    tellShuffle()
-                } else {
-                    player.shuffleModeEnabled = pick.shuffle
-                }
+                // Set first: the songs come in their order, and the switch would mix them again.
+                queue.shuffled = pick.shuffle
+                if (casting) tellShuffle() else player.shuffleModeEnabled = pick.shuffle
                 queue.queueOf(pick.items(), if (pick.shuffle) 0 else pick.start, 0)
             }
         }
