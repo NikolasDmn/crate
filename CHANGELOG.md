@@ -181,6 +181,13 @@ All notable changes to this project are documented here. Format follows
 
 ### Fixed
 
+- The web page catches up after the phone slept, the connection dropped or crate
+  restarted. Before, finished downloads could show as busy until a reload.
+- A song being added is no longer also listed as a playlist download that never ends.
+- A playlist removed while it downloads stays removed. It could come back on the
+  media server under another name.
+- An open playlist on the web page shows new songs by itself, and a double tap on
+  Back no longer leaves the page.
 - Headphones set to start the music leave a video, another player or a call alone.
 - Android Auto plays the song that was tapped also when the list changed since it
   was shown, as when the connection drops in between. It could play another one.

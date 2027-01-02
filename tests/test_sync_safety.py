@@ -154,3 +154,16 @@ def test_a_jellyfin_hiccup_does_not_make_a_second_playlist(jf, playlist, pool_tr
     status["code"] = 404  # really deleted on the server: make it again
     m3u.regenerate("mix")
     assert jf.created == 2
+
+
+def test_a_playlist_removed_while_it_is_filled_stays_removed(source, monkeypatch):
+    def removed_meanwhile(url, on_progress=None):
+        core.remove_playlist("mix")
+        return BatchResult(tracks=[], skipped=0, failed=0)
+
+    monkeypatch.setattr(core, "download_new_tracks", removed_meanwhile)
+    result = core.pull_playlist("http://example/pl")
+
+    assert "removed" in result.error
+    assert _items() == []
+    assert not settings.m3u_path("mix").exists()
