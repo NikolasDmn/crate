@@ -349,11 +349,13 @@ class PlaybackService : MediaLibraryService() {
         override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
             if (oldPosition.mediaItem?.queueEntry()?.entry != newPosition.mediaItem?.queueEntry()?.entry) {
                 queue.note(oldPosition.mediaItem, oldPosition.positionMs)
+                if (reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION) queue.heard(oldPosition.mediaItem)
             }
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
             if (playbackState == Player.STATE_READY) recovery.loaded()
+            if (playbackState == Player.STATE_ENDED) queue.heard(player.currentMediaItem)
         }
 
         override fun onPlayerError(error: PlaybackException) = recovery.on(error)

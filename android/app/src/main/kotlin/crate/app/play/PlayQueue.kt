@@ -56,6 +56,13 @@ class PlayQueue(private val context: Context, private val phone: ExoPlayer, priv
      */
     var shuffled = false
 
+    /** Entries that played to their end. They can lie ahead again once a queue has started over. */
+    private val heard = mutableSetOf<String>()
+
+    fun heard(item: MediaItem?) {
+        item?.queueEntry()?.let { heard += it.entry }
+    }
+
     /** The account whose queue went to the speaker. */
     private var castAccount = ""
 
@@ -95,7 +102,8 @@ class PlayQueue(private val context: Context, private val phone: ExoPlayer, priv
         val first = items.getOrNull(at) ?: return items
         val ahead = (player.currentMediaItemIndex + 1 until player.mediaItemCount).map { player.getMediaItemAt(it) } + if (casting) window.rest else emptyList()
         // The song that was picked now has its turn already.
-        val added = ahead.mapNotNull { it.queueEntry() }.filter { it.added && it.song.id != first.mediaId }
+        val added = ahead.mapNotNull { it.queueEntry() }.filter { it.added && it.entry !in heard && it.song.id != first.mediaId }
+        heard.clear()
         val place = first.queueEntry()?.place ?: 0.0
         val kept = added.mapIndexed { i, entry -> ready(entry.song.toMediaItem(place + (i + 1) / 10_000.0, entry.from, added = true)) }
         return items.take(at + 1) + kept + items.drop(at + 1)
