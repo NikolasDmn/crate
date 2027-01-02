@@ -148,6 +148,9 @@ class PlayerLink(private val context: Context) {
     private companion object {
         /** Shuffle leaves songs heard within this time for last. */
         const val LATELY_MS = 24 * 60 * 60_000L
+
+        /** Days of music. The whole queue is read and saved at every song, which a whole large library makes slow. */
+        const val LONGEST = 2_000
     }
 
     private fun act(block: (MediaController) -> Unit) {
@@ -198,7 +201,9 @@ class PlayerLink(private val context: Context) {
         remember(it, from)
         // Choosing a song in a list plays that list in its order.
         setShuffle(it, false)
-        it.setMediaItems(songs.mapIndexed { i, song -> song.toMediaItem(i.toDouble(), from) }, startAt, 0)
+        val first = (startAt - LONGEST / 10).coerceIn(0, (songs.size - LONGEST).coerceAtLeast(0))
+        val part = songs.subList(first, minOf(songs.size, first + LONGEST))
+        it.setMediaItems(part.mapIndexed { i, song -> song.toMediaItem((first + i).toDouble(), from) }, startAt - first, 0)
         it.prepare()
         it.play()
     }
@@ -217,7 +222,7 @@ class PlayerLink(private val context: Context) {
         remember(it, from)
         setShuffle(it, true)
         // Each keeps the place it had, for when shuffle is turned off.
-        val mixed = Shuffle.fresh(songs.indices.toList(), { i -> songs[i] }, since = System.currentTimeMillis() - LATELY_MS)
+        val mixed = Shuffle.fresh(songs.indices.toList(), { i -> songs[i] }, since = System.currentTimeMillis() - LATELY_MS).take(LONGEST)
         it.setMediaItems(mixed.map { i -> songs[i].toMediaItem(i.toDouble(), from) }, 0, 0)
         it.prepare()
         it.play()
