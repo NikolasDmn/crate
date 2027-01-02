@@ -87,7 +87,10 @@ class PlaybackService : MediaLibraryService() {
     override fun onCreate() {
         super.onCreate()
         phone = ExoPlayer.Builder(this, Renderers(this, shaper))
-            .setMediaSourceFactory(DefaultMediaSourceFactory(graph.playbackSource, DefaultExtractorsFactory().setConstantBitrateSeekingAlwaysEnabled(true)))
+            .setMediaSourceFactory(
+                DefaultMediaSourceFactory(graph.playbackSource, DefaultExtractorsFactory().setConstantBitrateSeekingAlwaysEnabled(true))
+                    .setLoadErrorHandlingPolicy(Recovery.Retries),
+            )
             .setLoadControl(LookAhead.patientLoading(this))
             .setAudioAttributes(
                 AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),
