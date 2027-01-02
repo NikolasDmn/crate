@@ -26,7 +26,7 @@ data class CrateLink(val baseUrl: String, val key: String) {
 
 /** What the crate server has switched on. */
 @Serializable
-data class Extras(val youtube: Boolean = false, val upgrades: Boolean = false, val cast: Boolean = false, val guests: Boolean = false) {
+data class Extras(val youtube: Boolean = false, val upgrades: Boolean = false, val cast: Boolean = false, val guests: Boolean = false, val queue: Boolean = false) {
     /** A speaker can be given a link to a YouTube song. Older servers can't. */
     val speakersPlayVideos get() = youtube && cast
 }
@@ -66,8 +66,11 @@ sealed interface Keeping {
     data class Failed(val why: String) : Keeping
 }
 
-/** What a guest asked on the page crate shows them: to [search] for something, or to add the [song]. */
-data class GuestAsk(val id: String, val guest: String, val search: String?, val song: String?)
+/**
+ * What a guest asked on the page crate shows them: to [search] for something, or to add the [song].
+ * From crate's own web page comes a song only, and a [video] from YouTube with all that is known of it.
+ */
+data class GuestAsk(val id: String, val guest: String, val search: String?, val song: String?, val video: Song? = null)
 
 /** The optional crate server. The player works the same without one. */
 class CrateServer(val link: CrateLink, private val http: OkHttpClient) {
@@ -78,13 +81,16 @@ class CrateServer(val link: CrateLink, private val http: OkHttpClient) {
     fun owns(url: HttpUrl) = url.scheme == base.scheme && url.host == base.host && url.port == base.port &&
         url.encodedPath.startsWith(base.encodedPath + API)
 
-    suspend fun extras(): Extras = get("about").let { Extras(youtube = it.bool("youtube") == true, upgrades = it.bool("upgrades") == true, cast = it.bool("cast") == true, guests = it.bool("guests") == true) }
+    suspend fun extras(): Extras = get("about").let { Extras(youtube = it.bool("youtube") == true, upgrades = it.bool("upgrades") == true, cast = it.bool("cast") == true, guests = it.bool("guests") == true, queue = it.bool("queue") == true) }
 
     // --- Guests ---
 
-    /** Opens a guest page on crate and returns the secret in its address: [token], when that page existed before. */
-    suspend fun openGuests(token: String = ""): String =
-        post("guests") { put("token", token) }.str("token") ?: throw ServerError.Failed("Unexpected reply")
+    /**
+     * Opens a guest page on crate and returns the secret in its address: [token], when that page existed before.
+     * With [own] there is no page. Then songs come from crate's web page, from whoever is signed in there as this phone's person.
+     */
+    suspend fun openGuests(token: String = "", own: Boolean = false): String =
+        post("guests") { put("token", token); put("own", own) }.str("token") ?: throw ServerError.Failed("Unexpected reply")
 
     fun guestPage(token: String): String = base.newBuilder().addPathSegments("guest/$token").build().toString()
 
@@ -97,6 +103,7 @@ class CrateServer(val link: CrateLink, private val http: OkHttpClient) {
                 id = ask.str("id") ?: return@mapNotNull null, guest = ask.str("guest").orEmpty(),
                 search = ask.str("q").takeIf { ask.str("kind") == "search" },
                 song = ask.str("song").takeIf { ask.str("kind") == "add" },
+                video = ask.str("video")?.let { video(it, ask) },
             )
         }
     }
@@ -155,16 +162,20 @@ class CrateServer(val link: CrateLink, private val http: OkHttpClient) {
     /** Songs on YouTube Music that the library does not have. */
     suspend fun searchVideos(typed: String): List<Song> =
         (get("youtube/search", "q" to typed)["songs"] as? JsonArray).objects().mapNotNull { found ->
-            val artist = found.str("artist") ?: "Unknown artist"
-            Song(
-                id = VIDEO + (found.str("video_id") ?: return@mapNotNull null),
-                title = found.str("title") ?: "Unknown title",
-                artist = artist, albumArtist = artist,
-                albumId = "", album = found.str("album") ?: "YouTube",
-                durationMs = found.long("duration_ms") ?: 0,
-                coverId = found.str("art")?.takeIf { it.startsWith("https://") },
-            )
+            video(found.str("video_id") ?: return@mapNotNull null, found)
         }.distinctBy { it.id } // YouTube may name a song twice, and a list on screen takes each only once
+
+    private fun video(id: String, about: JsonObject): Song {
+        val artist = about.str("artist") ?: "Unknown artist"
+        return Song(
+            id = VIDEO + id,
+            title = about.str("title") ?: "Unknown title",
+            artist = artist, albumArtist = artist,
+            albumId = "", album = about.str("album") ?: "YouTube",
+            durationMs = about.long("duration_ms") ?: 0,
+            coverId = about.str("art")?.takeIf { it.startsWith("https://") },
+        )
+    }
 
     /** Waits until crate has fetched the song, and returns where its audio is. */
     suspend fun audioOf(songId: String): HttpUrl {

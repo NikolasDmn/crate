@@ -6,7 +6,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.runBlocking
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
@@ -54,6 +56,35 @@ class CrateServerTest {
 
         crate.closeGuests(token)
         assertTrue("ended" in ask(page).await())
+        crate.leave()
+    }
+
+    @Test fun `a song picked on the web page reaches the phone`(): Unit = runBlocking {
+        assumeTrue(address.isNotEmpty())
+        val crate = CrateServer(CrateServer.connect("$address/", code(), "At a desk", http), http)
+        assertTrue(crate.extras().queue)
+        val token = crate.openGuests(own = true)
+        fun pick(song: String) = async(Dispatchers.IO) {
+            val request = okhttp3.Request.Builder().url("$address/listen/api/queue").post(song.toRequestBody("application/json".toMediaType())).build()
+            http.newCall(request).execute().use { it.code }
+        }
+
+        val asked = mutableListOf<GuestAsk>()
+        val serving = launch(Dispatchers.IO) {
+            serveAsks(crate, token, own = true) { ask ->
+                asked += ask
+                crate.answerGuest(token, ask.id, said = "added")
+            }
+        }
+        assertEquals(200, pick("""{"item_id":"abc123"}""").await())
+        assertEquals(200, pick("""{"video_id":"video000001","title":"Lantern","artist":"Ada","duration_ms":1000}""").await())
+        serving.cancel()
+        assertEquals(listOf("abc123", null), asked.map { it.song })
+        val video = asked.last().video!!
+        assertTrue(video.isVideo)
+        assertEquals("Lantern by Ada, 1000", "${video.title} by ${video.artist}, ${video.durationMs}")
+        crate.closeGuests(token)
+        assertEquals(409, pick("""{"item_id":"abc123"}""").await())
         crate.leave()
     }
 

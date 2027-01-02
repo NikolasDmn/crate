@@ -305,6 +305,9 @@ computer, and can be added to the home screen. Playing is the app's job.
   put it on a playlist. A song you already own is added at once; one from YouTube is
   first checked against your library by name, then downloaded, and checked again by
   sound. Whichever copy you own is the one that is added.
+- **Add to phone's queue**, in the same menu, plays a song on your phone after the
+  others you added. The phone takes it while the app is open, or while it plays on
+  Wi-Fi. Each person reaches only their own phone.
 - **Activity.** Imports and added songs with live progress. Admins also see how the
   scheduled jobs went, which songs the swap left alone, and the trash: songs
   removed by a swap or a prune stay restorable for `TRASH_DAYS` days.
@@ -691,7 +694,7 @@ plain JSON API: everything the UI does, you can script.
 | `GET` | `/fingerprint/status` | Progress of the library fingerprint index. |
 | `POST` | `/fingerprint/index` | Look for new library songs to fingerprint now. A no-op if a pass is already running. |
 | `POST` | `/jellyfin/scan` | Manually trigger a Jellyfin library scan. |
-| | `/listen/api/...` | What the web page uses: search, playlists and their songs, added songs, upgrades, trash, scheduled jobs, connected phones and the extras' switches. |
+| | `/listen/api/...` | What the web page uses: search, playlists and their songs, added songs, the phone's queue, upgrades, trash, scheduled jobs, connected phones and the extras' switches. |
 | | `/app/api/...` | What the phone app uses, with the phone's own key. |
 | | `/guest/{token}` | The guests' page. |
 | `GET` | `/health` | Liveness check (includes the running version). Also used by the Docker `HEALTHCHECK`. |

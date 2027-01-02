@@ -96,6 +96,17 @@ class ExtrasTest {
         ui.waitFor(hasText("Start"))
         ui.waitUntil("the notification is gone", 10_000) { !told() }
 
+        // The same from crate's own web page, picked by whoever owns this phone.
+        val picking = URL("http://10.0.2.2:8124/listen/api/queue").openConnection() as HttpURLConnection
+        picking.doOutput = true
+        picking.setRequestProperty("Content-Type", "application/json")
+        picking.outputStream.use { it.write("""{"item_id":"${wanted.id}"}""".toByteArray()) }
+        assertEquals(200, picking.responseCode)
+        ui.waitUntil("the song from the web page is next", 10_000) {
+            ui.model.player.queue.value.upcoming.firstOrNull()?.let { it.song.id == wanted.id && it.added && !it.byGuest } == true
+        }
+        ui.runOnUiThread { ui.model.player.clearUpcoming() }
+
         // A song from YouTube that is played a lot by now. Asking for its FLAC ends at the stand-in for Lidarr.
         URL("http://10.0.2.2:8124/test/upgrade?video=video000002").readText()
         ui.findSetting(SettingsPart.CONNECTIONS, "FLAC upgrades")

@@ -52,31 +52,9 @@ class GuestDesk(
         return "added"
     }
 
-    /**
-     * Answers what guests ask on crate's page, until it is cancelled. The phone loses its connection now and
-     * then, and crate forgets its pages when it restarts: the same page is opened again, as its code is on a wall.
-     */
-    suspend fun serve(crate: CrateServer, token: String, onLost: (Boolean) -> Unit = {}): Unit = coroutineScope {
-        var tries = 0
-        while (true) {
-            try {
-                val asks = crate.guestAsks(token)
-                tries = 0
-                onLost(false)
-                asks.forEach { ask -> launch { answer(crate, token, ask) } }
-            } catch (e: ServerError.Gone) {
-                if (tries++ > 0) delay(WAIT)
-                try {
-                    crate.openGuests(token)
-                } catch (e: ServerError) {
-                    onLost(true)
-                }
-            } catch (e: ServerError) {
-                if (tries++ > 0) onLost(true)
-                delay(minOf(WAIT * tries, LONGEST_WAIT))
-            }
-        }
-    }
+    /** Answers what guests ask on crate's page, until it is cancelled. */
+    suspend fun serve(crate: CrateServer, token: String, onLost: (Boolean) -> Unit = {}): Unit =
+        serveAsks(crate, token, onLost = onLost) { answer(crate, token, it) }
 
     private suspend fun answer(crate: CrateServer, token: String, ask: GuestAsk) = try {
         if (ask.song != null) crate.answerGuest(token, ask.id, said = take(ask.guest, ask.song))
@@ -91,7 +69,39 @@ class GuestDesk(
         const val MOST_IN_ALL = 300
         const val MOST_KEPT = 1_000
         const val MOST_FOUND = 40
-        const val WAIT = 2_000L
-        const val LONGEST_WAIT = 20_000L
     }
 }
+
+/**
+ * Fetches what is asked on crate and hands it to [answer], until it is cancelled. The phone loses its connection now
+ * and then, and crate forgets its pages when it restarts: the same page is opened again, as its code is on a wall.
+ * [ready] is waited for before each look.
+ */
+suspend fun serveAsks(
+    crate: CrateServer, token: String, own: Boolean = false, ready: suspend () -> Unit = {},
+    onLost: (Boolean) -> Unit = {}, answer: suspend (GuestAsk) -> Unit,
+): Unit = coroutineScope {
+    var tries = 0
+    while (true) {
+        ready()
+        try {
+            val asks = crate.guestAsks(token)
+            tries = 0
+            onLost(false)
+            asks.forEach { ask -> launch { answer(ask) } }
+        } catch (e: ServerError.Gone) {
+            if (tries++ > 0) delay(WAIT)
+            try {
+                crate.openGuests(token, own)
+            } catch (e: ServerError) {
+                onLost(true)
+            }
+        } catch (e: ServerError) {
+            if (tries++ > 0) onLost(true)
+            delay(minOf(WAIT * tries, LONGEST_WAIT))
+        }
+    }
+}
+
+private const val WAIT = 2_000L
+private const val LONGEST_WAIT = 20_000L

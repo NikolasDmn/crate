@@ -102,10 +102,15 @@ class PlayQueue(private val context: Context, private val phone: ExoPlayer, priv
     }
 
     /** After everything else that was added by hand. False when a speaker is on that can't play it. */
-    fun addFromGuest(song: Song): Boolean {
+    fun addFromGuest(song: Song) = add(song, GUESTS)
+
+    /** From crate's web page, which is as good as by hand. */
+    fun addFromPage(song: Song) = add(song, null)
+
+    private fun add(song: Song, from: String?): Boolean {
         val now = player.currentMediaItem?.queueEntry()
         if (now == null) {
-            player.setMediaItem(ready(song.toMediaItem(from = GUESTS, added = true)))
+            player.setMediaItem(ready(song.toMediaItem(from = from ?: song.album, added = true)))
             player.prepare()
             player.play()
             return true
@@ -113,7 +118,7 @@ class PlayQueue(private val context: Context, private val phone: ExoPlayer, priv
         val at = player.currentMediaItemIndex
         val ahead = (at + 1 until player.mediaItemCount).takeWhile { player.getMediaItemAt(it).queueEntry()?.added == true }.size
         // Stays next to the playing song when shuffle is turned off.
-        val items = adding(listOf(ready(song.toMediaItem(now.place + (1 + ahead) / 10_000.0, GUESTS, added = true))))
+        val items = adding(listOf(ready(song.toMediaItem(now.place + (1 + ahead) / 10_000.0, from ?: now.from, added = true))))
         player.addMediaItems(at + 1 + ahead, items)
         return items.isNotEmpty()
     }

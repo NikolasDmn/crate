@@ -546,6 +546,16 @@ async function openSheet(track, from = null) {
   } catch (err) { list.replaceChildren(h("li", { class: "hint error" }, err.message)); }
 }
 $("#sheet-back").addEventListener("click", closeTop);
+$("#act-queue").addEventListener("click", async () => {
+  const track = state.sheetTrack;
+  closeTop();
+  if (!track) return;
+  const body = { title: (track.title || "").slice(0, 300), artist: (track.artist || "").slice(0, 300), duration_ms: Math.round(track.duration_ms || 0) };
+  if (track.item_id) body.item_id = track.item_id; else body.video_id = track.video_id;
+  if (!body.item_id && !body.video_id) { toast("That song can't be added."); return; }
+  try { await L("/queue", { method: "POST", body }); toast("Added to your phone's queue"); }
+  catch (err) { toast(err.message); }
+});
 $("#act-remove").addEventListener("click", async () => {
   const track = state.sheetTrack, p = state.sheetFrom;
   closeTop();
