@@ -23,9 +23,11 @@ object Similar {
             return genre * 3 + artist * 2
         }
         val fromServer = suggested.mapNotNull(library::song)
+        // Liked and often played songs come up more, but never always. Chance is drawn once for each song, before
+        // sorting: drawn anew for each comparison, it makes the sort contradict itself and fail.
         val own = library.songs.map { it to fits(it) }.filter { it.second > 0 }
-            // Liked and often played songs come up more, but never always.
-            .sortedByDescending { (song, fit) -> fit + (if (song.favourite) 0.5 else 0.0) + minOf(song.plays, 10) * 0.03 + chance.nextDouble() * 1.5 }
+            .map { (song, fit) -> song to fit + (if (song.favourite) 0.5 else 0.0) + minOf(song.plays, 10) * 0.03 + chance.nextDouble() * 1.5 }
+            .sortedByDescending { it.second }
             .map { it.first }
 
         val picked = mutableListOf<Song>()
