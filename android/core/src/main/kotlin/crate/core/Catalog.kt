@@ -118,6 +118,7 @@ data class Catalog(
 
     companion object {
         private val marks = Regex("\\p{Mn}+")
+        private val voiced = Regex("[\\u3041-\\u30ff][\\u3099\\u309a]")
         private val other = Regex("[^\\p{L}\\p{N}]+")
 
         /** Lower case, without accents or punctuation, so "sigur ros" finds "Sigur Rós". */
@@ -142,7 +143,9 @@ data class Catalog(
         }
 
         internal fun plainAny(text: String): String =
-            java.text.Normalizer.normalize(text, java.text.Normalizer.Form.NFD).replace(marks, "").replace("'", "").replace("’", "")
+            // In Japanese the two dots make another letter, "ga" and not "ka", so those stay.
+            java.text.Normalizer.normalize(text, java.text.Normalizer.Form.NFD)
+                .replace(voiced) { java.text.Normalizer.normalize(it.value, java.text.Normalizer.Form.NFC) }.replace(marks, "").replace("'", "").replace("’", "")
                 .replace(other, " ").trim().lowercase()
 
         fun sortName(name: String) = plain(name).removePrefix("the ")

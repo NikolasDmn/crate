@@ -263,7 +263,7 @@ private fun JumpTile(model: AppModel, catalog: Catalog, what: Any, modifier: Mod
 @Composable
 private fun Resume(model: AppModel, now: NowPlaying) {
     val tone = coverTone(now.song.coverId)
-    val position = position(model, now)
+    val position = position(model, now).longValue
     Row(
         Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp))
             .background(Brush.linearGradient(listOf(tone, tone.shade(0.6f))))

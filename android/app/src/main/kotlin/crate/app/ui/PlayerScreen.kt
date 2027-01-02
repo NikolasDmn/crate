@@ -278,7 +278,7 @@ internal fun Progress(model: AppModel, now: NowPlaying) {
     val soft = Paper.copy(alpha = 0.82f)
     Column {
         var dragged by remember(now.entry.entry) { mutableStateOf<Float?>(null) }
-        val position = position(model, now)
+        var position by position(model, now)
         val length = now.durationMs.coerceAtLeast(1).toFloat()
         val shown = dragged ?: position.toFloat().coerceIn(0f, length)
         val wave = waveform(model, now)
@@ -287,7 +287,9 @@ internal fun Progress(model: AppModel, now: NowPlaying) {
             description = "${clock(shown.toLong())} of ${clock(now.durationMs)}",
             onDrag = { dragged = it * length },
             onSeek = {
-                model.player.seek((it * length).toLong())
+                // Shown at once, so the bar doesn't go back for a moment.
+                position = (it * length).toLong()
+                model.player.seek(position)
                 dragged = null
             },
             wave = wave,
@@ -380,7 +382,7 @@ private fun QueuePage(model: AppModel, now: NowPlaying, tone: Color) {
             CoverArt(now.song.coverId, Modifier.size(64.dp), 8.dp)
             Column(Modifier.weight(1f).padding(start = 14.dp)) {
                 Label(now.song.title, size = 18.sp, weight = FontWeight.SemiBold)
-                Label("${now.song.artist}, ${clock(now.durationMs - position(model, now))} left", size = 14.sp, color = Paper.copy(alpha = 0.82f))
+                Label("${now.song.artist}, ${clock(now.durationMs - position(model, now).longValue)} left", size = 14.sp, color = Paper.copy(alpha = 0.82f))
             }
         }
         val earlier by model.player.earlier.collectAsStateWithLifecycle()
@@ -399,7 +401,7 @@ private fun QueuePage(model: AppModel, now: NowPlaying, tone: Color) {
                 "${songs(upcoming.size)} left, ${length(upcoming.map { it.song })}" +
                     // When it will all be over, which only means something while it plays through once.
                     if (!now.isPlaying || now.repeat != Player.REPEAT_MODE_OFF) "" else {
-                        val left = now.durationMs - position(model, now) + upcoming.sumOf { it.song.durationMs }
+                        val left = now.durationMs - position(model, now).longValue + upcoming.sumOf { it.song.durationMs }
                         ", ends ${DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(System.currentTimeMillis() + left))}"
                     },
                 Modifier.weight(1f).padding(start = 16.dp, end = 8.dp, bottom = 6.dp), 14.sp, color = Paper.copy(alpha = 0.82f),
@@ -459,7 +461,7 @@ private fun LyricsPage(model: AppModel, now: NowPlaying) {
         }
     }
     val found = lines
-    val position = position(model, now)
+    val position = position(model, now).longValue
     val timed = found.orEmpty().any { it.atMs != null }
     val current = if (timed) found.orEmpty().indexOfLast { (it.atMs ?: Long.MAX_VALUE) <= position + 200 } else -1
     val state = rememberLazyListState()
