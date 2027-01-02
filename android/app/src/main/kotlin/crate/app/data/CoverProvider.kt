@@ -39,7 +39,7 @@ class CoverProvider : ContentProvider() {
         val part = File.createTempFile("cover", null, to.parentFile)
         try {
             context!!.graph.http.newCall(Request.Builder().url(address).build()).execute().use { answer ->
-                if (!answer.isSuccessful) throw IOException("No cover")
+                if (!answer.isSuccessful || context!!.graph.isMessage(answer.header("Content-Type"))) throw IOException("No cover")
                 part.outputStream().use { answer.body.byteStream().copyTo(it) }
             }
             part.renameTo(to)

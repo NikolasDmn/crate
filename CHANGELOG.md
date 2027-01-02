@@ -190,6 +190,9 @@ All notable changes to this project are documented here. Format follows
 - The listening history, the page with downloads and adding songs to a playlist stay
   quick with years of history or a large library.
 - An album that has no songs any more says so. It said "Loading" for good.
+- The widget shows the cover of a song from YouTube. A server's error message is no
+  longer kept as a cover for Android Auto and the widget, and a song without a cover
+  no longer keeps the colour of the one before.
 - With thousands of downloads the Android app works much less while it downloads.
   Covers are fetched a few at a time, and never twice at once, which could leave a
   broken picture.
