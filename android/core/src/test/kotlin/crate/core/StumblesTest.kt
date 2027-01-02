@@ -13,8 +13,8 @@ class StumblesTest {
 
     @Test
     fun `waits longer and longer for a connection, then gives up`() {
-        val waits = List(7) { next(Why.LOST) }
-        assertEquals(listOf(2, 5, 10, 20, 30, 60, 60).map { Step.Again(it) }, waits)
+        val waits = List(13) { next(Why.LOST) }
+        assertEquals((listOf(2, 5, 10, 20, 30) + List(8) { 60 }).map { Step.Again(it) }, waits)
         assertEquals(Step.Stop, next(Why.LOST))
         stumbles.loaded()
         assertEquals(Step.Again(2), next(Why.LOST))

@@ -112,6 +112,10 @@ class AheadTest {
             val here = fresh.drop(2).maxBy { it.durationMs }
             ui.runOnUiThread { ui.model.player.play(listOf(absent, here), 0, "A tunnel") }
             ui.waitUntil("the song that is here plays", 20_000) { ui.model.player.now.value?.let { it.isPlaying && it.song.id == here.id } == true }
+
+            // With nothing here to go on with, it waits for the connection.
+            ui.runOnUiThread { ui.model.player.play(listOf(absent), 0, "A longer tunnel") }
+            ui.waitUntil("it can't load", 20_000) { ui.model.player.problem.value != null }
         } finally {
             shell("svc wifi enable")
             shell("svc data enable")
@@ -120,6 +124,9 @@ class AheadTest {
                 if ("connected to" in shell("cmd wifi status")) break
                 Thread.sleep(1_000)
             }
+        }
+        ui.waitUntil("music comes back by itself", 60_000) {
+            ui.model.player.now.value?.isPlaying == true
         }
     }
 

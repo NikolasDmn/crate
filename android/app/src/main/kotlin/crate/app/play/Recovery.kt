@@ -2,6 +2,7 @@ package crate.app.play
 
 import android.content.Context
 import android.net.ConnectivityManager
+import android.os.PowerManager
 import androidx.media3.common.DeviceInfo
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -18,11 +19,13 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** Keeps the music going when a song doesn't play. [Stumbles] has the rules. Main thread only. */
 class Recovery(context: Context, private val scope: CoroutineScope, private val player: () -> Player) {
     private val graph = context.graph
     private val network = context.getSystemService(ConnectivityManager::class.java)
+    private val power = context.getSystemService(PowerManager::class.java)
     private val stumbles = Stumbles()
     private var again: Job? = null
 
@@ -59,8 +62,25 @@ class Recovery(context: Context, private val scope: CoroutineScope, private val 
         again?.cancel()
         again = scope.launch {
             if (step.fresh && key != null) withContext(Dispatchers.IO) { graph.forgetStream(key) }
-            delay(step.afterS * 1_000L)
-            if (player.playWhenReady && player.playerError != null) player.prepare()
+            // A player that stopped doesn't keep the phone awake, and a sleeping phone would not try again.
+            val awake = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "crate:again")
+            awake.acquire(step.afterS * 1_000L + 5_000)
+            try {
+                await(player, step.afterS * 1_000L)
+                if (player.playWhenReady && player.playerError != null) player.prepare()
+                delay(1_000) // from here on the player keeps it awake
+            } finally {
+                if (awake.isHeld) awake.release()
+            }
+        }
+    }
+
+    /** Waits this long, or until the phone is out of the tunnel. Pausing ends it. */
+    private suspend fun await(player: Player, ms: Long) {
+        withTimeoutOrNull(ms) {
+            while (player.playWhenReady && network.activeNetwork != null) delay(500)
+            while (player.playWhenReady && network.activeNetwork == null) delay(500)
+            delay(500) // a new connection needs a moment
         }
     }
 
