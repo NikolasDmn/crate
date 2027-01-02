@@ -185,6 +185,27 @@ class QueueTest {
     }
 
     @Test
+    fun aHugeListIsQueuedAroundTheSongThatWasPicked() {
+        ui.waitFor(hasTestTag("tab-Home"), 30_000)
+        ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }
+        val songs = ui.model.catalog.value!!.songs.take(9)
+        val huge = List(15_000) { songs[it % songs.size] }
+        val player = ui.model.player
+        fun place() = player.queue.value.run { entries.getOrNull(index)?.place }
+        for (at in listOf(0, 7_001, 11_999)) {
+            ui.runOnUiThread { player.play(huge, at, "Huge $at") }
+            ui.waitUntil("song $at", 60_000) { player.queue.value.entries.firstOrNull()?.from == "Huge $at" && place() == at.toDouble() }
+            assertTrue(player.queue.value.entries.size == 5_000)
+            assertTrue(player.queue.value.run { entries[index].song.id } == huge[at].id)
+        }
+        ui.runOnUiThread { player.shuffled(huge, "Huge, mixed") }
+        ui.waitUntil("mixed", 60_000) { player.queue.value.entries.let { it.size == 5_000 && it.first().from == "Huge, mixed" } }
+        ui.runOnUiThread { player.toggle(); player.play(songs.take(2), 0, "Short") }
+        ui.waitUntil("a short one again", 60_000) { player.queue.value.entries.size == 2 }
+        ui.runOnUiThread { player.toggle() }
+    }
+
+    @Test
     fun musicGoesOnWhenAskedTo() {
         ui.waitFor(hasTestTag("tab-Home"), 30_000)
         ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }
