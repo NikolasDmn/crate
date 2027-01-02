@@ -526,6 +526,12 @@ def obtain(video_id: str, report: Report) -> dict:
 
     report("downloading", "Downloading…")
     with downloader.pool_lock():
+        with db.get_conn() as conn:
+            here = db.get_pool_track(conn, video_id) is not None
+        if here:  # another request fetched it meanwhile
+            return {"source": "pool", "video_id": video_id, "how": "from your crate"}
+        # Nobody has it, so a line in the archive is left over, as from a library copy that is gone.
+        downloader.remove_from_archive(video_id)
         batch = downloader.download_new_tracks(url)
         core.finish_downloads(batch)
     if not batch.tracks:
@@ -545,6 +551,7 @@ def obtain(video_id: str, report: Report) -> dict:
                 artist=cand.artist,
                 duration_ms=cand.duration_ms,
             )
+            db.set_video_link(conn, video_id, external_id)
         _discard_fresh_download(track.video_id)
         with downloader.pool_lock():
             downloader.add_to_archive(video_id)

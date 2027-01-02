@@ -20,6 +20,7 @@ from crate import (
     tagging,
     ytmusic,
 )
+from crate.config import settings
 from crate.downloader import DownloadedTrack
 
 
@@ -271,6 +272,33 @@ def test_a_fingerprint_match_after_download_uses_the_library_copy_and_removes_th
     with db.get_conn() as conn:
         assert db.get_pool_track(conn, "vid00000001") is None
         assert [r["server_item_id"] for r in db.playlist_items_for(conn, slug)] == ["lib-9"]
+
+
+def test_a_song_whose_library_copy_is_gone_can_be_added_again(music_root, candidate, monkeypatch):
+    fake = Fake(music_root, monkeypatch)
+    # Like yt-dlp, which passes over what the archive lists.
+    real = downloader.download_new_tracks
+    monkeypatch.setattr(
+        downloader, "download_new_tracks",
+        lambda url: real(url) if url[-11:] not in downloader._read_archive_ids(settings.archive_path)
+        else downloader.BatchResult(tracks=[], skipped=1, failed=0),
+    )
+    monkeypatch.setattr(fingerprint, "available", lambda: True)
+    monkeypatch.setattr(fingerprint, "pool_fingerprint", lambda vid, path: [1, 2, 3])
+    monkeypatch.setattr(
+        fingerprint, "best_library_match",
+        lambda fp, ms: fingerprint.LibraryMatch(candidate=candidate(item_id="lib-9"), similarity=None),
+    )
+    listen.add_video(listen.create_playlist("Mix")["slug"], "vid00000001", lambda *a: None)
+    with db.get_conn() as conn:
+        assert db.get_video_link(conn, "vid00000001") is not None
+
+    monkeypatch.setattr(media, "get_track", lambda item_id: None)
+    monkeypatch.setattr(fingerprint, "best_library_match", lambda fp, ms: None)
+    with db.get_conn() as conn:
+        db.delete_video_link(conn, "vid00000001")  # as it was left before links were kept here
+    assert "downloaded" in listen.add_video(listen.create_playlist("Other")["slug"], "vid00000001", lambda *a: None)
+    assert fake.downloads == 2
 
 
 def test_a_failed_fingerprint_check_just_keeps_the_download(music_root, monkeypatch):

@@ -134,7 +134,10 @@ def remove_from_archive(video_id: str) -> None:
         return
     lines = archive_path.read_text().splitlines()
     kept = [line for line in lines if line.strip().split()[-1:] != [video_id]]
-    archive_path.write_text("\n".join(kept) + ("\n" if kept else ""))
+    # In one step: cut off halfway, it would read as if nothing had been downloaded yet.
+    fresh = archive_path.with_name(archive_path.name + ".new")
+    fresh.write_text("\n".join(kept) + ("\n" if kept else ""))
+    fresh.replace(archive_path)
 
 
 def unique_names(artist: str | None) -> str | None:
