@@ -194,6 +194,21 @@ class Settings(context: Context, private val history: History) {
 
     fun played(recent: Recent) = change { it.copy(recent = (listOf(recent) + (it.recent - recent)).take(12)) }
 
+    /**
+     * A playlist made on the phone gets another id once its server has it. The lists here go along, or its downloads
+     * and its heart would be switched off. True when something changed.
+     */
+    fun follow(arrived: Map<String, String>): Boolean {
+        fun Set<String>.moved() = mapTo(mutableSetOf()) { arrived[it] ?: it }
+        fun Choices.moved() = copy(
+            kept = kept.moved(), loved = loved.moved(),
+            recent = recent.map { if (it.kind == Recent.Kind.PLAYLIST) it.copy(id = arrived[it.id] ?: it.id) else it }.distinct(),
+        )
+        if (choices.value.let { it.moved() == it }) return false
+        change { it.moved() }
+        return true
+    }
+
     fun keptBy(account: String): Set<String> = listsOf(account).kept
 
     /** Brings back what belongs to this account and puts the last one's away. Preferences are shared. */

@@ -182,23 +182,26 @@ class CrateHub(private val context: Context, private val graph: Graph, private v
                     change { all -> all.map { if (it.song.id == task.song.id) it.copy(problem = state.why) else it } }
                     _news.tryEmit("Couldn’t add ${task.song.title}")
                 }
-                is Keeping.Ready -> arrived(task.song.id, state.songId)
+                is Keeping.Ready -> if (!arrived(task.song.id, state.songId)) return false
             }
         }
         return true
     }
 
-    private suspend fun arrived(videoId: String, songId: String) {
+    /** False when the music server can't be reached now. The song stays a task until it can. */
+    private suspend fun arrived(videoId: String, songId: String): Boolean {
         // Read again: it may have been put on another playlist while it was on its way.
-        val task = _tasks.value.firstOrNull { it.song.id == videoId } ?: return
+        val task = _tasks.value.firstOrNull { it.song.id == videoId } ?: return true
         val mine = account
         graph.sync.sync(everything = true).join()
-        if (account != mine) return
-        val store = graph.store.value ?: return
+        if (account != mine) return true
+        val store = graph.store.value ?: return true
+        if (store.catalog.value?.song(songId) == null && graph.sync.state.value.noServer) return false
         task.playlists.forEach { id -> store.editPlaylist(id) { if (songId in it) it else it + songId } }
         drop(task)
         if (task.playlists.isNotEmpty()) graph.sync.soon()
         if (task.download) store.catalog.value?.song(songId)?.let { graph.downloads.download(listOf(it)) }
         _news.tryEmit("${task.song.title} is in your library")
+        return true
     }
 }

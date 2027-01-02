@@ -106,7 +106,9 @@ class Downloads(
         val kept = graph.settings.keptBy(account)
         val copies = everyone[account].orEmpty()
         val songs = (catalog.playlists.filter { it.id in kept }.flatMap { catalog.songsOf(it) } + AutoKeep.songs(catalog, kept)).distinctBy { it.id }
-        val missing = songs.filter { it.id !in copies }
+        // One that failed is tried again as well, also outside those playlists: the server was likely away for a moment.
+        val failed = copies.values.filter { it.state == PhoneCopy.State.FAILED }.mapNotNull { catalog.song(it.song.id) }
+        val missing = (songs.filter { it.id !in copies } + failed).distinctBy { it.id }
         if (missing.isNotEmpty() && ready) download(missing, account)
         // A song already here can be given another cover by the server.
         catalog.songs.filter { it.id in copies }.mapNotNull { it.coverId }.distinct().forEach { keepCover(it, account) }

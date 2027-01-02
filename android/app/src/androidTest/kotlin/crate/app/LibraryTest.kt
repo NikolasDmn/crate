@@ -193,4 +193,26 @@ class LibraryTest {
         ui.tapText("Short lived")
         ui.waitUntil("made again", 30_000) { onServer("Short lived")?.size == 3 }
     }
+
+    @Test
+    fun aNewPlaylistKeepsItsDownloadsAndItsHeart() {
+        ui.waitFor(hasTestTag("tab-Home"), 30_000)
+        ui.waitUntil("the library", 60_000) { ui.model.catalog.value?.songs.orEmpty().size > 8 }
+        val store = graph.store.value!!
+        var made = ""
+        ui.runOnUiThread {
+            made = store.createPlaylist("Brand new", ui.model.catalog.value!!.songs.take(1).map { it.id })
+            graph.settings.change { it.copy(kept = it.kept + made, loved = it.loved + made) }
+            graph.sync.soon()
+        }
+        ui.waitUntil("the lists know its new id", 30_000) {
+            val id = store.settled(made)
+            val choices = graph.settings.choices.value
+            id != made && id in choices.kept && id in choices.loved && made !in choices.kept + choices.loved
+        }
+        ui.runOnUiThread {
+            graph.settings.change { it.copy(kept = it.kept - store.settled(made), loved = it.loved - store.settled(made)) }
+            store.deletePlaylist(made)
+        }
+    }
 }

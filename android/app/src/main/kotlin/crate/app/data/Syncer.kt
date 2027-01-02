@@ -102,10 +102,10 @@ class Syncer(context: Context, private val graph: Graph) {
         _state.value = _state.value.copy(running = true)
         try {
             val done = attempt(store) { withContext(Dispatchers.Default) { store.sync(server, everything) } }
-            if (done && isShown(store)) {
-                graph.downloads.keepUp()
-                checkWrites()
-            }
+            if (!isShown(store)) return
+            // With only one change refused, the rest of the library is up to date.
+            if (done || _state.value.problem is ServerError.Failed) graph.downloads.keepUp()
+            if (done) checkWrites()
         } finally {
             if (isShown(store)) _state.value = _state.value.copy(running = false)
         }

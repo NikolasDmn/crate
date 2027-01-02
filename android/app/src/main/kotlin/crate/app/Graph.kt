@@ -50,6 +50,9 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -240,6 +243,11 @@ class Graph(context: Context) {
         val saved = secrets.accounts()
         _accounts.value = saved.sessions.map { account(it) }
         show(account(saved.active.orEmpty()) ?: _accounts.value.firstOrNull())
+        scope.launch {
+            store.collectLatest { store ->
+                store?.waiting?.map { it.arrived }?.distinctUntilChanged()?.collect { if (settings.follow(it)) downloads.keepUp() }
+            }
+        }
     }
 
     private fun account(session: Session) = Account(
